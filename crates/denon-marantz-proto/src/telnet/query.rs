@@ -722,9 +722,16 @@ const LIST_QUERIES: [&str; 10] = [
     "CV?",
 ];
 
-/// True if the answer to the query is a list that ends with an `END` line.
-pub(super) fn is_list_query(query: &str) -> bool {
-    LIST_QUERIES.contains(&query)
+/// Returns true if the answer to the query text is a list that ends with an
+/// `END` line, for example `SSFUN ?` (last line `SSFUN END`) or `CV?` (last
+/// line `CVEND`).
+///
+/// Exact text only, as [`Query::text`] gives it. False for queries whose
+/// answer has no end line, such as `PSSWL ?` or `Z2CV?`, for unknown texts,
+/// and for lists whose end line is not confirmed on a receiver or in a spec.
+#[must_use]
+pub fn is_list_query(text: &str) -> bool {
+    LIST_QUERIES.contains(&text)
 }
 
 /// The texts that the answers to the queries of this brand start with.
@@ -1155,6 +1162,15 @@ mod tests {
     fn every_list_query_is_a_known_query() {
         for list in LIST_QUERIES {
             assert!(QUERIES.iter().any(|entry| entry.text == list), "{list}");
+        }
+    }
+
+    #[test]
+    fn other_texts_are_not_list_queries() {
+        for text in [
+            "PSSWL ?", "Z2CV?", "Z3CV?", "CV", "CV ?", "ssfun ?", "SSFUN ? ", "",
+        ] {
+            assert!(!is_list_query(text), "{text}");
         }
     }
 
