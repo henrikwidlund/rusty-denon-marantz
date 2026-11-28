@@ -14,6 +14,7 @@ use super::{
 };
 use crate::error::Error;
 use crate::identify::{Identified, identify, identify_on};
+use crate::ids::same_serial;
 
 /// Most services that are used. An announcement can name any number of them.
 const MAX_SERVICES: usize = 64;
@@ -131,10 +132,14 @@ pub async fn discover_all(config: &DiscoveryConfig) -> Result<Vec<DiscoveredRece
 ///
 /// ```no_run
 /// # async fn example() -> Result<(), denon_marantz::Error> {
-/// use denon_marantz::{DiscoveryConfig, discover_all_until};
+/// use denon_marantz::{DiscoveryConfig, ReceiverIds, discover_all_until};
 ///
+/// let stored = ReceiverIds {
+///     mac_address: None,
+///     serial_number: Some("ABC0123456789"),
+/// };
 /// let found = discover_all_until(&DiscoveryConfig::default(), |r| {
-///     r.serial_number.as_deref() == Some("ABC0123456789")
+///     stored.same(r.ids()) == Some(true)
 /// })
 /// .await?;
 /// # Ok(())
@@ -221,11 +226,6 @@ fn join(
     }
     sort_by_address(&mut all);
     all
-}
-
-/// True if both have the same serial number, and it has some text.
-fn same_serial(first: Option<&str>, second: Option<&str>) -> bool {
-    matches!((first.map(str::trim), second.map(str::trim)), (Some(a), Some(b)) if !a.is_empty() && a == b)
 }
 
 /// Browses until the wait is over, and adds each receiver to `receivers` as

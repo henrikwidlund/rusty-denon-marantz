@@ -78,6 +78,7 @@ mod command;
 #[cfg(feature = "http")]
 mod details;
 mod error;
+mod ids;
 mod pacer;
 
 #[cfg(feature = "http")]
@@ -127,6 +128,7 @@ pub use denon_marantz_proto::{
 pub use error::{Error, ToneBlocker};
 #[cfg(feature = "heos")]
 pub use heos_link::{HeosFailure, HeosPlayer, HeosPlayerStatus};
+pub use ids::{InvalidMacAddress, MacAddress, ReceiverIds};
 pub use pacer::{Adaptive, Pacer, Pacing};
 
 #[cfg(feature = "http")]

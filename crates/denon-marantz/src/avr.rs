@@ -42,6 +42,7 @@ use crate::error::Error;
 use crate::heos_link::{HeosLink, HeosOwner, HeosPlayer, HeosPlayerStatus};
 use crate::http::{HttpClient, HttpConfig};
 use crate::identify::{Identified, TypeProof, identify, identify_on};
+use crate::ids::ReceiverIds;
 use crate::pacer::Pacing;
 use crate::priority::Priority;
 use crate::sound_control::SoundControl;
@@ -323,8 +324,9 @@ pub struct Info {
     pub friendly_name: String,
     /// Version of the communication API. See [`Info::has_heos`].
     pub comm_api_version: Option<String>,
-    /// MAC address of the wired network, as 12 hexadecimal digits without
-    /// separators.
+    /// MAC address of the wired network, as the receiver gives it: usually 12
+    /// hexadecimal digits without separators. Compare it with
+    /// [`ReceiverIds::same`].
     pub mac_address: Option<String>,
     /// The receiver supports Dirac Live.
     pub dirac_live: bool,
@@ -362,6 +364,16 @@ pub struct Info {
 }
 
 impl Info {
+    /// The MAC address and the serial number, to compare receivers with
+    /// [`ReceiverIds::same`].
+    #[must_use]
+    pub fn ids(&self) -> ReceiverIds<'_> {
+        ReceiverIds {
+            mac_address: self.mac_address.as_deref(),
+            serial_number: self.serial_number.as_deref(),
+        }
+    }
+
     /// Returns true if the device information lists a DAB tuner band.
     #[must_use]
     pub const fn has_dab(&self) -> bool {
@@ -3016,6 +3028,16 @@ mod tests {
     use denon_marantz_proto::{DeviceFeature, RemoteKey, SoundSettingValue, ValueRange};
 
     use super::*;
+
+    #[test]
+    fn ids_have_the_mac_address_and_the_serial_number() {
+        let mut info = test_info("0301", Brand::Denon, None);
+        info.mac_address = Some("0123456789AB".into());
+        info.serial_number = Some("S1".into());
+        let ids = info.ids();
+        assert_eq!(ids.mac_address, Some("0123456789AB"));
+        assert_eq!(ids.serial_number, Some("S1"));
+    }
 
     #[test]
     fn generation_hides_older_commands() {

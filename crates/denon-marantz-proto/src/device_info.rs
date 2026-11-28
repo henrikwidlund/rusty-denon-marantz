@@ -24,8 +24,8 @@ pub struct DeviceInfo<'a> {
     pub dirac_live: bool,
     /// Kind of device, for example `AV RECEIVER`. Older receivers have none.
     pub category: Option<Cow<'a, str>>,
-    /// MAC address of the wired network, as 12 hexadecimal digits without
-    /// separators.
+    /// MAC address of the wired network, as the receiver gives it: usually 12
+    /// hexadecimal digits without separators.
     pub mac_address: Option<Cow<'a, str>>,
     /// Brand from `BrandCode`. Older receivers have none.
     pub brand: Option<Brand>,

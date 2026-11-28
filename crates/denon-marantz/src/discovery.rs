@@ -16,6 +16,7 @@ use tokio::time::Instant;
 use crate::error::Error;
 use crate::http::{HttpClient, HttpConfig};
 use crate::identify::{TypeProof, identify, identify_on};
+use crate::ids::ReceiverIds;
 
 #[cfg(feature = "mdns")]
 mod mdns;
@@ -126,12 +127,25 @@ pub struct DiscoveredReceiver {
     /// Serial number from the device description, or from the mDNS
     /// announcement (`did`) if it has none. `None` if it is blank.
     pub serial_number: Option<String>,
-    /// MAC address of the wired network from the device information, as 12
-    /// hexadecimal digits without separators.
+    /// MAC address of the wired network from the device information, as the
+    /// receiver gives it: usually 12 hexadecimal digits without separators.
+    /// Compare it with [`ReceiverIds::same`].
     pub mac_address: Option<String>,
     /// Whether the answers proved the receiver type. [`TypeProof::Failed`]
     /// also if no port answered.
     pub type_proof: TypeProof,
+}
+
+impl DiscoveredReceiver {
+    /// The MAC address and the serial number, to compare receivers with
+    /// [`ReceiverIds::same`].
+    #[must_use]
+    pub fn ids(&self) -> ReceiverIds<'_> {
+        ReceiverIds {
+            mac_address: self.mac_address.as_deref(),
+            serial_number: self.serial_number.as_deref(),
+        }
+    }
 }
 
 /// Looks for receivers with SSDP.
@@ -174,10 +188,14 @@ pub async fn discover(config: &DiscoveryConfig) -> Result<Vec<DiscoveredReceiver
 ///
 /// ```no_run
 /// # async fn example() -> Result<(), denon_marantz::Error> {
-/// use denon_marantz::{DiscoveryConfig, discover_until};
+/// use denon_marantz::{DiscoveryConfig, ReceiverIds, discover_until};
 ///
+/// let stored = ReceiverIds {
+///     mac_address: Some("01:23:45:67:89:AB"),
+///     serial_number: None,
+/// };
 /// let found = discover_until(&DiscoveryConfig::default(), |r| {
-///     r.mac_address.as_deref() == Some("0123456789AB")
+///     stored.same(r.ids()) == Some(true)
 /// })
 /// .await?;
 /// # Ok(())
@@ -462,6 +480,16 @@ mod tests {
             mac_address: None,
             type_proof: TypeProof::Read,
         }
+    }
+
+    #[test]
+    fn ids_have_the_mac_address_and_the_serial_number() {
+        let mut r = receiver("host");
+        r.mac_address = Some("0123456789AB".to_owned());
+        r.serial_number = Some("S1".to_owned());
+        let ids = r.ids();
+        assert_eq!(ids.mac_address, Some("0123456789AB"));
+        assert_eq!(ids.serial_number, Some("S1"));
     }
 
     #[test]

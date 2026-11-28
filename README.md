@@ -682,6 +682,11 @@ HTTP until telnet is open.
 values, connect again with the new `Info` and store it. The `serde` feature
 makes `Info` serializable.
 
+To find the stored receiver in a search, for example after its address
+changed, compare `stored.ids().same(found.ids())`. It compares the MAC
+addresses, else the serial numbers. It gives `None` if neither can be
+compared.
+
 `avr.missing_sources()` tells which HTTP sources the receiver does not have,
 for example a page that answered 404. Store it with `Info` and pass it to
 `AvrBuilder::missing`. Then a new `Avr` does not ask them again, and
