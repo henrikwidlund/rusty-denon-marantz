@@ -71,6 +71,15 @@
 //! HTTP, the values that the command changed are read, see
 //! `AvrBuilder::follow_up_read`.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+// Some doc links point to items behind the telnet or heos feature.
+// Without both features these links cannot resolve, so the lint is off.
+// CI checks the links with all features and with only telnet and heos.
+#![cfg_attr(
+    not(all(feature = "telnet", feature = "heos")),
+    allow(rustdoc::broken_intra_doc_links)
+)]
+
 #[cfg(feature = "http")]
 mod channels;
 #[cfg(feature = "http")]

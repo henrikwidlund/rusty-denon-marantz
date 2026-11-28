@@ -54,8 +54,10 @@ Describe breaking changes in the PR and explain why they are needed.
     RUSTFLAGS="-D warnings" cargo clippy --locked --workspace --all-targets --all-features
     cargo test --locked --workspace --all-features
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features telnet,heos
     cargo deny check
-    for f in "" telnet http discovery mdns telnet,http; do
+    for f in "" telnet http discovery mdns telnet,http serde http,serde heos telnet,heos; do
+      RUSTFLAGS="-D warnings" cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
       cargo check --locked -p denon-marantz --no-default-features --features "$f"
     done
     ```

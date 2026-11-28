@@ -830,7 +830,7 @@ and `identify` log without a span when user code calls them.
 - [SECURITY.md](SECURITY.md): how to report a security problem.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the crates and the
   connections fit together.
-- API documentation: run `cargo doc --open` in the repository.
+- API documentation: run `cargo doc --open --all-features` in the repository.
 
 ## Development
 
@@ -839,6 +839,7 @@ cargo fmt --all --check
 RUSTFLAGS="-D warnings" cargo clippy --locked --workspace --all-targets --all-features
 cargo test --locked --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features telnet,heos
 cargo deny check
 cargo audit
 for f in "" telnet http discovery mdns telnet,http serde http,serde heos telnet,heos; do

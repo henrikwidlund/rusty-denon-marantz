@@ -74,5 +74,9 @@ required-features = ["telnet"]
 name = "start"
 required-features = ["telnet"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [lints]
 workspace = true

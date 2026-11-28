@@ -61,6 +61,13 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+      # Broken doc links are only reported when telnet and heos are both on.
+      # This build has no discovery, mdns or serde, so a link to their items fails.
+      - name: Docs without discovery, mdns and serde
+        run: cargo doc --locked -p denon-marantz --no-deps --no-default-features --features telnet,heos
+        env:
+          RUSTDOCFLAGS: -D warnings
+
       # The fuzz crate is its own workspace. A check builds on stable, cargo-fuzz is not needed.
       - name: Fuzz targets
         run: |

@@ -1,5 +1,7 @@
 //! Sans-IO protocol for Denon and Marantz AV receivers.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
 #[macro_use]
 mod macros;
 
