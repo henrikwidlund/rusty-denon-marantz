@@ -234,6 +234,24 @@ fn invalid(document: &[u8], position: u64, what: &'static str) -> Error {
     }
 }
 
+/// The text without white space at the start and the end. It does not
+/// allocate.
+pub(crate) fn trimmed(value: Cow<'_, str>) -> Cow<'_, str> {
+    match value {
+        Cow::Borrowed(text) => Cow::Borrowed(text.trim()),
+        Cow::Owned(mut text) => {
+            text.truncate(text.trim_end().len());
+            text.drain(..text.len() - text.trim_start().len());
+            Cow::Owned(text)
+        }
+    }
+}
+
+/// The trimmed text. `None` if it is blank.
+pub(crate) fn non_blank(value: Cow<'_, str>) -> Option<Cow<'_, str>> {
+    Some(trimmed(value)).filter(|value| !value.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +300,22 @@ mod tests {
             .collect();
         assert_eq!(found, ["1", "2", ""]);
         assert_eq!(node.descendants("y").count(), 0);
+    }
+
+    #[test]
+    fn trimmed_borrows_text_without_outer_white_space() {
+        assert!(matches!(
+            trimmed(Cow::Borrowed("a b")),
+            Cow::Borrowed("a b")
+        ));
+        assert!(matches!(
+            trimmed(Cow::Borrowed(" a b\t")),
+            Cow::Borrowed("a b")
+        ));
+        assert_eq!(trimmed(Cow::Owned(" a b\t".to_owned())), "a b");
+        assert_eq!(non_blank(Cow::Borrowed(" a ")).as_deref(), Some("a"));
+        assert_eq!(non_blank(Cow::Borrowed(" \t\n")), None);
+        assert_eq!(non_blank(Cow::Borrowed("")), None);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use crate::brand::Brand;
 use crate::error::Error;
-use crate::xml::{Child, Node, check_well_formed};
+use crate::xml::{Child, Node, check_well_formed, non_blank, trimmed};
 
 /// Device types that carry the model and serial number of a receiver.
 const DEVICE_TYPES: [&str; 2] = [
@@ -25,7 +25,8 @@ pub struct DeviceDescription<'a> {
     pub manufacturer: Cow<'a, str>,
     /// Model, for example `Denon AVR-X1600H`.
     pub model_name: Option<Cow<'a, str>>,
-    /// Serial number. `None` if it is blank.
+    /// Serial number. Trimmed; `None` if the receiver gives none or only
+    /// white space.
     pub serial_number: Option<Cow<'a, str>>,
     /// Name that the user sees, for example `Denon AVR-X1600H`.
     pub friendly_name: Option<Cow<'a, str>>,
@@ -65,7 +66,7 @@ impl<'a> DeviceDescription<'a> {
         Ok(Self {
             manufacturer,
             model_name: text(&part, "modelName"),
-            serial_number: text(&part, "serialNumber").filter(|serial| !serial.is_empty()),
+            serial_number: text(&part, "serialNumber").and_then(non_blank),
             friendly_name: text(&part, "friendlyName"),
             presentation_url: text(&part, "presentationURL"),
         })
@@ -92,7 +93,8 @@ impl<'a> DeviceDescription<'a> {
 }
 
 /// The device that has the model data: the device itself, or the first
-/// device in its list that is a supported type and has a serial number.
+/// device in its list that is a supported type and has a `serialNumber`
+/// element.
 fn find_part(device: Child<'_>) -> Option<Child<'_>> {
     if is_supported_type(&device) {
         return Some(device);
@@ -111,13 +113,7 @@ fn is_supported_type(device: &Child<'_>) -> bool {
 
 /// Text of a child element, trimmed.
 fn text<'a>(device: &Child<'a>, name: &str) -> Option<Cow<'a, str>> {
-    let value = device.node().child(name)?.node().text()?;
-    let trimmed = value.trim();
-    if trimmed.len() == value.len() {
-        Some(value)
-    } else {
-        Some(Cow::Owned(trimmed.to_owned()))
-    }
+    device.node().child(name)?.node().text().map(trimmed)
 }
 
 #[cfg(test)]

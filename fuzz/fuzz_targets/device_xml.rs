@@ -1,13 +1,22 @@
 //! The device information and the device description. The settings request
-//! from the listed queries must never fail.
+//! from the listed queries must never fail. The ids are trimmed and never
+//! blank.
 #![no_main]
 
 use denon_marantz_proto::appcommand::{SettingsPart, write_settings_request};
 use denon_marantz_proto::{DeviceDescription, DeviceInfo, is_old_model_page};
 use libfuzzer_sys::fuzz_target;
 
+/// The id is trimmed and not empty.
+fn check_id(id: Option<&str>) {
+    if let Some(id) = id {
+        assert!(!id.is_empty() && id.trim() == id, "{id:?}");
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     if let Ok(info) = DeviceInfo::parse(data) {
+        check_id(info.mac_address.as_deref());
         for range in info.ranges.all() {
             assert!(range.min_tenths <= range.max_tenths, "{range:?}");
             assert_ne!(range.step_tenths, Some(0), "{range:?}");
@@ -38,6 +47,7 @@ fuzz_target!(|data: &[u8]| {
         let _ = is_old_model_page(data);
     }
     if let Ok(description) = DeviceDescription::parse(data) {
+        check_id(description.serial_number.as_deref());
         let _ = description.brand();
         let _ = description.into_owned();
     }

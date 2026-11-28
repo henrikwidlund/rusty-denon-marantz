@@ -47,9 +47,15 @@ fn other_player(line: &str) -> Reply {
 
 /// The lines of [`other_player`].
 fn other_player_lines(line: &str) -> Vec<String> {
+    lines_with_serial(line, "YYY")
+}
+
+/// Answers from the recorded data, with this serial number for the player.
+fn lines_with_serial(line: &str, serial: &str) -> Vec<String> {
+    let serial = format!(r#""serial": "{serial}""#);
     answer_lines(name(line))
         .into_iter()
-        .map(|line| line.replace(r#""serial": "XXX""#, r#""serial": "YYY""#))
+        .map(|line| line.replace(r#""serial": "XXX""#, &serial))
         .collect()
 }
 
@@ -181,6 +187,15 @@ async fn the_player_is_found_by_the_serial_number() {
     let heos = Fake::start(from_data).await;
     let (avr, _http) = avr_with(&heos).await;
     assert_eq!(avr.info().serial_number.as_deref(), Some("XXX"));
+    let mut status = avr.watch_heos_status();
+    avr.heos_connect().await.unwrap();
+    status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
+}
+
+#[tokio::test]
+async fn a_padded_player_serial_number_matches() {
+    let heos = Fake::start(|line| Reply::Lines(lines_with_serial(line, " XXX "))).await;
+    let (avr, _http) = avr_with(&heos).await;
     let mut status = avr.watch_heos_status();
     avr.heos_connect().await.unwrap();
     status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;

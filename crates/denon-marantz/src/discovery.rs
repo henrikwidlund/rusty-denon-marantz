@@ -125,11 +125,13 @@ pub struct DiscoveredReceiver {
     /// Name that the user gave the receiver.
     pub friendly_name: Option<String>,
     /// Serial number from the device description, or from the mDNS
-    /// announcement (`did`) if it has none. `None` if it is blank.
+    /// announcement (`did`) if it has none. Trimmed; `None` if the receiver
+    /// gives none or only white space.
     pub serial_number: Option<String>,
-    /// MAC address of the wired network from the device information, as the
-    /// receiver gives it: usually 12 hexadecimal digits without separators.
-    /// Compare it with [`ReceiverIds::same`].
+    /// MAC address of the wired network from the device information, in the
+    /// form the receiver gives it: usually 12 hexadecimal digits without
+    /// separators. Trimmed; `None` if the receiver gives none or only white
+    /// space. Compare it with [`ReceiverIds::same`].
     pub mac_address: Option<String>,
     /// Whether the answers proved the receiver type. [`TypeProof::Failed`]
     /// also if no port answered.

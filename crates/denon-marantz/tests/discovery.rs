@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use common::{
     AV_RECEIVER_INFO, Fake, FakeSsdp, Reply, SOUND_BAR_INFO, avr_x_receiver,
-    avr_x_receiver_with_info, ssdp_answer,
+    avr_x_receiver_with_info, receiver_with_blank_ids, ssdp_answer,
 };
 use denon_marantz::{DiscoveryConfig, Error, LocationPolicy, TypeProof, discover, discover_until};
 use denon_marantz_proto::{Brand, ReceiverType};
@@ -61,6 +61,16 @@ async fn a_receiver_that_answers_is_found() {
             "{target}"
         );
     }
+}
+
+#[tokio::test]
+async fn blank_ids_are_none() {
+    let http = receiver_with_blank_ids().await;
+    let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
+    let found = discover(&config(&ssdp, &http)).await.unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].serial_number, None);
+    assert_eq!(found[0].mac_address, None);
 }
 
 #[tokio::test]

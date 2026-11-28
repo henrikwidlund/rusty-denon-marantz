@@ -9,8 +9,9 @@ use common::{
     UPDATE_ANSWER, appcommand0300_answer, appcommand0300_item, appcommand0300_requests,
     avr_x_receiver, avr_x_receiver_with_info, builder, config, friendly_name_answer,
     is_friendly_name_request, output_settings_item, receiver_with_audyssey,
-    receiver_with_info_and_signal_answers, receiver_with_info_that_refuses_tone_control,
-    receiver_with_signal_answers, web_interface_with_pages,
+    receiver_with_blank_ids, receiver_with_info_and_signal_answers,
+    receiver_with_info_that_refuses_tone_control, receiver_with_signal_answers,
+    web_interface_with_pages,
 };
 use denon_marantz::{Avr, Error, ListedQueries, PageStatus, TypeProof, UpdateMethod};
 use denon_marantz_proto::{
@@ -272,6 +273,14 @@ async fn marantz_description_gives_the_brand() {
     assert_eq!(avr.info().model_name.as_deref(), Some("Marantz NR1711"));
     // The answer had no name, so the one from the description is used.
     assert_eq!(avr.info().friendly_name, "Marantz Kitchen");
+}
+
+#[tokio::test]
+async fn blank_ids_are_none() {
+    let fake = receiver_with_blank_ids().await;
+    let avr = connect(&fake, ReceiverType::AvrX).await.unwrap();
+    assert_eq!(avr.info().serial_number, None);
+    assert_eq!(avr.info().mac_address, None);
 }
 
 #[tokio::test]

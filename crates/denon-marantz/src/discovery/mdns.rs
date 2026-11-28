@@ -465,6 +465,15 @@ mod tests {
     }
 
     #[test]
+    fn the_did_is_trimmed_and_blank_is_none() {
+        let address = ["192.168.1.20".parse::<IpAddr>().unwrap()];
+        let padded = Announced::from_parts(address, |key| (key == "did").then_some(" d1 "));
+        assert_eq!(padded.unwrap().did.as_deref(), Some("d1"));
+        let blank = Announced::from_parts(address, |key| (key == "did").then_some(" \t"));
+        assert_eq!(blank.unwrap().did, None);
+    }
+
+    #[test]
     fn a_public_address_is_never_used() {
         let public = ["93.184.216.34", "2001:db8::1"].map(|a| a.parse::<IpAddr>().unwrap());
         assert_eq!(Announced::from_parts(public, |_| None), None);

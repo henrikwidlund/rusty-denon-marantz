@@ -318,14 +318,16 @@ pub struct Info {
     pub manufacturer: Option<String>,
     /// Model from the device description.
     pub model_name: Option<String>,
-    /// Serial number from the device description. `None` if it is blank.
+    /// Serial number from the device description. Trimmed; `None` if the
+    /// receiver gives none or only white space.
     pub serial_number: Option<String>,
     /// Name that the user gave the receiver.
     pub friendly_name: String,
     /// Version of the communication API. See [`Info::has_heos`].
     pub comm_api_version: Option<String>,
-    /// MAC address of the wired network, as the receiver gives it: usually 12
-    /// hexadecimal digits without separators. Compare it with
+    /// MAC address of the wired network, in the form the receiver gives it:
+    /// usually 12 hexadecimal digits without separators. Trimmed; `None` if
+    /// the receiver gives none or only white space. Compare it with
     /// [`ReceiverIds::same`].
     pub mac_address: Option<String>,
     /// The receiver supports Dirac Live.

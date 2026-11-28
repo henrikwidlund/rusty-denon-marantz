@@ -405,6 +405,31 @@ pub(crate) async fn avr_x_receiver() -> Fake {
     avr_x_receiver_with_info(AVR_X_INFO).await
 }
 
+/// A receiver whose serial number and MAC address are only white space.
+pub(crate) async fn receiver_with_blank_ids() -> Fake {
+    let description = String::from_utf8_lossy(DESCRIPTION)
+        .replace(
+            "<serialNumber>XXX</serialNumber>",
+            "<serialNumber> \t </serialNumber>",
+        )
+        .into_bytes();
+    let info = String::from_utf8_lossy(AVR_X_INFO)
+        .replace(
+            "<MacAddress>0123456789AB</MacAddress>",
+            "<MacAddress> </MacAddress>",
+        )
+        .into_bytes();
+    assert_ne!(description, DESCRIPTION);
+    assert_ne!(info, AVR_X_INFO);
+    Fake::start(move |seen| match seen.path.as_str() {
+        "/goform/Deviceinfo.xml" => Reply::Body(info.clone()),
+        "/description.xml" => Reply::Body(description.clone()),
+        "/goform/AppCommand.xml" => Reply::Body(b"<rx><cmd/></rx>".to_vec()),
+        _ => Reply::Status(404),
+    })
+    .await
+}
+
 /// Like [`avr_x_receiver`], with this device information.
 pub(crate) async fn avr_x_receiver_with_info(info: &'static [u8]) -> Fake {
     avr_x_receiver_with_pages(info, &[]).await

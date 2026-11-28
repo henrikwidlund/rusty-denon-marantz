@@ -21,8 +21,9 @@ pub struct Service<'a> {
 }
 
 impl<'a> Service<'a> {
-    /// Reads the text records. `property` gives the value of a key. An empty
-    /// value is the same as a missing one.
+    /// Reads the text records. `property` gives the value of a key. Values are
+    /// trimmed. A value that is empty or only white space is the same as a
+    /// missing one.
     #[must_use]
     pub fn from_properties(property: impl Fn(&str) -> Option<&'a str>) -> Self {
         let get = |key| {

@@ -123,7 +123,7 @@ impl ReceiverIds<'_> {
 }
 
 /// True if both have the same serial number that is not blank.
-#[cfg(feature = "mdns")]
+#[cfg(any(feature = "mdns", feature = "heos"))]
 pub(crate) fn same_serial(first: Option<&str>, second: Option<&str>) -> bool {
     matches!(
         (first.and_then(non_blank), second.and_then(non_blank)),

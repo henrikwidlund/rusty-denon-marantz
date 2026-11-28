@@ -15,6 +15,7 @@ use tokio::task::{AbortHandle, JoinHandle};
 use tracing::{Instrument, Span};
 
 use crate::error::Error;
+use crate::ids::same_serial;
 
 /// State of the HEOS player of the receiver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -651,7 +652,7 @@ struct Watched {
 }
 
 /// How the player of the receiver is found: by its address, else by the
-/// serial number.
+/// serial number. Serial numbers are trimmed, and a blank one never matches.
 struct Match {
     addresses: Vec<IpAddr>,
     serial: Option<String>,
@@ -667,10 +668,9 @@ impl Match {
         });
         by_address
             .or_else(|| {
-                let serial = self.serial.as_deref()?;
-                players
-                    .iter()
-                    .find(|state| state.player.serial.as_deref() == Some(serial))
+                players.iter().find(|state| {
+                    same_serial(self.serial.as_deref(), state.player.serial.as_deref())
+                })
             })
             .map(PlayerState::pid)
     }

@@ -6,7 +6,7 @@ use crate::brand::Brand;
 use crate::capabilities::{self, DeviceFeatures, DeviceRanges};
 use crate::error::Error;
 use crate::values::TunerBand;
-use crate::xml::{Node, check_well_formed};
+use crate::xml::{Node, check_well_formed, non_blank};
 
 /// URL path of `Deviceinfo.xml`.
 pub const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
@@ -24,8 +24,9 @@ pub struct DeviceInfo<'a> {
     pub dirac_live: bool,
     /// Kind of device, for example `AV RECEIVER`. Older receivers have none.
     pub category: Option<Cow<'a, str>>,
-    /// MAC address of the wired network, as the receiver gives it: usually 12
-    /// hexadecimal digits without separators.
+    /// MAC address of the wired network, in the form the receiver gives it:
+    /// usually 12 hexadecimal digits without separators. Trimmed; `None` if
+    /// the receiver gives none or only white space.
     pub mac_address: Option<Cow<'a, str>>,
     /// Brand from `BrandCode`. Older receivers have none.
     pub brand: Option<Brand>,
@@ -369,7 +370,7 @@ impl<'a> DeviceInfo<'a> {
             device_zones: text("DeviceZones").and_then(|zones| zones.trim().parse().ok()),
             dirac_live: root.contains_descendant("DiracLive"),
             category: text("CategoryName"),
-            mac_address: text("MacAddress"),
+            mac_address: text("MacAddress").and_then(non_blank),
             brand: text("BrandCode").and_then(|code| Brand::from_code(&code)),
             tuner: TunerInfo::parse(root),
             quick_select_count: quick_select_count(root),
@@ -486,6 +487,16 @@ mod tests {
         assert_eq!(info.quick_select_count, None);
         assert_eq!(info.queries, None);
         assert!(!info.is_avr_x());
+    }
+
+    #[test]
+    fn mac_address_is_trimmed_and_blank_is_none() {
+        let padded = DeviceInfo::parse(b"<D><MacAddress> 0123456789AB\n</MacAddress></D>").unwrap();
+        assert_eq!(padded.mac_address.as_deref(), Some("0123456789AB"));
+        let blank = DeviceInfo::parse(b"<D><MacAddress> </MacAddress></D>").unwrap();
+        assert_eq!(blank.mac_address, None);
+        let empty = DeviceInfo::parse(b"<D><MacAddress/></D>").unwrap();
+        assert_eq!(empty.mac_address, None);
     }
 
     #[test]
