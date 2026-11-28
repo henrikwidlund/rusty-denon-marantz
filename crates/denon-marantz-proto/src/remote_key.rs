@@ -42,6 +42,11 @@ pub enum RemoteKey {
     /// Switches Dolby Atmos on and off. Main zone only.
     /// Some receivers show "not available".
     DolbyAtmosToggle,
+    /// Goes to the next input mode of the source, for example from auto to
+    /// HDMI. Main zone only. [`Command::SetInputMode`] sets one mode.
+    ///
+    /// [`Command::SetInputMode`]: crate::telnet::Command::SetInputMode
+    InputModeSelect,
     /// Turns HDMI control (CEC) on. Main zone only.
     HdmiCecOn,
     /// Turns HDMI control (CEC) off. Main zone only.
@@ -109,6 +114,7 @@ impl RemoteKey {
             Self::Rewind => (DenonScope::Zone, 976),
             Self::FastForward => (DenonScope::Zone, 979),
             Self::DolbyAtmosToggle => (DenonScope::Main, 348),
+            Self::InputModeSelect => (DenonScope::Main, 352),
             Self::HdmiCecOn => (DenonScope::Main, 826),
             Self::HdmiCecOff => (DenonScope::Main, 827),
             Self::Digit(0) => (DenonScope::Zone, 25),
@@ -141,6 +147,7 @@ impl RemoteKey {
             Self::Rewind => "RCRC52705003",
             Self::FastForward => "RCRC52705203",
             Self::DolbyAtmosToggle => "RCRC51606425",
+            Self::InputModeSelect => "RCRC51600101",
             Self::HdmiCecOn => "RCRC51608408",
             Self::HdmiCecOff => "RCRC51608409",
             Self::Digit(_)
@@ -251,6 +258,14 @@ mod tests {
             text(RemoteKey::DolbyAtmosToggle, Brand::Denon, Zone::Zone2),
             Err(Error::UnsupportedKey)
         );
+        assert_eq!(
+            text(RemoteKey::InputModeSelect, Brand::Denon, Zone::Main).unwrap(),
+            "RCKSK0410352"
+        );
+        assert_eq!(
+            text(RemoteKey::InputModeSelect, Brand::Denon, Zone::Zone3),
+            Err(Error::UnsupportedKey)
+        );
     }
 
     #[test]
@@ -271,6 +286,10 @@ mod tests {
         assert_eq!(
             text(RemoteKey::HdmiCecOff, Brand::Marantz, Zone::Main).unwrap(),
             "RCRC51608409"
+        );
+        assert_eq!(
+            text(RemoteKey::InputModeSelect, Brand::Marantz, Zone::Main).unwrap(),
+            "RCRC51600101"
         );
         assert_eq!(
             text(RemoteKey::PageUp, Brand::Marantz, Zone::Zone2),

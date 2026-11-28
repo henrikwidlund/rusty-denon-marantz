@@ -78,9 +78,9 @@
 //! net-random-toggle, net-up, net-down, net-left, net-right, net-enter, net-page-next,
 //! net-page-previous, net-preset N, net-store N (N is 1 to 56), net-preset-names,
 //! key NAME (next, previous, repeat-off, repeat-one, repeat-all, random-on,
-//! random-off, page-up, page-down, rewind, fast-forward, atmos, cec-on,
-//! cec-off, digit-0 to digit-9, volume-0db, volume-minus-20db,
-//! volume-minus-40db), denon-code NUMBER, marantz-code DIGITS.
+//! random-off, page-up, page-down, rewind, fast-forward, atmos,
+//! input-mode-select, cec-on, cec-off, digit-0 to digit-9, volume-0db,
+//! volume-minus-20db, volume-minus-40db), denon-code NUMBER, marantz-code DIGITS.
 //!
 //! The events can have personal data, for example a title that plays.
 
@@ -1184,6 +1184,7 @@ fn remote_key(name: &str) -> Result<RemoteKey, String> {
         "rewind" => RemoteKey::Rewind,
         "fast-forward" => RemoteKey::FastForward,
         "atmos" => RemoteKey::DolbyAtmosToggle,
+        "input-mode-select" => RemoteKey::InputModeSelect,
         "cec-on" => RemoteKey::HdmiCecOn,
         "cec-off" => RemoteKey::HdmiCecOff,
         "volume-0db" => RemoteKey::MasterVolume0Db,

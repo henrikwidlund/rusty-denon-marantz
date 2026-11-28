@@ -60,11 +60,13 @@ pub enum Command<'a> {
     /// telnet name, for example `CD`. `SOURCE` ends REC SELECT. Older
     /// receivers only.
     RecordSource(&'a str),
-    /// Plays.
+    /// Plays (`NS9A`). Only the older protocol specs of Denon and Marantz
+    /// list `NS9A`, `NS9B` and `NS9C`. The current specs list none of them,
+    /// but the library writes them for all receivers.
     Play,
-    /// Pauses.
+    /// Pauses (`NS9B`). See [`Command::Play`] for the specs.
     Pause,
-    /// Stops.
+    /// Stops (`NS9C`). See [`Command::Play`] for the specs.
     Stop,
     /// Controls the network audio of older receivers.
     NetworkAudio(NetworkAudioCommand),
