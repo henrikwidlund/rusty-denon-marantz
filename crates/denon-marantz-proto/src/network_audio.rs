@@ -7,6 +7,9 @@ use crate::error::Error;
 /// Highest preset number of network audio.
 pub(crate) const MAX_NETWORK_PRESET: u8 = 56;
 
+/// Start of the command that saves a network audio preset.
+pub(crate) const STORE_PRESET: &str = "NSC";
+
 /// Repeat mode of network audio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -93,7 +96,7 @@ impl NetworkAudioCommand {
             Self::PagePrevious => "NS9Y",
             Self::PresetNames => "NSH",
             Self::Preset(number) => return write_preset(out, "NSB", number),
-            Self::StorePreset(number) => return write_preset(out, "NSC", number),
+            Self::StorePreset(number) => return write_preset(out, STORE_PRESET, number),
         };
         out.push_str(text);
         Ok(())

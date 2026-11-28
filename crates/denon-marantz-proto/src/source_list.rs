@@ -47,6 +47,16 @@ impl SourceInfo {
             video_input: None,
         }
     }
+
+    /// The name to show for the source: [`SourceInfo::name`], else
+    /// [`SourceInfo::default_name`], else [`SourceInfo::code`].
+    #[must_use]
+    pub fn shown_name(&self) -> &str {
+        self.name
+            .as_deref()
+            .or(self.default_name.as_deref())
+            .unwrap_or(&self.code)
+    }
 }
 
 /// The sources of a receiver, in the order that the receiver reports them.
@@ -216,6 +226,16 @@ fn set_text(slot: &mut Option<String>, value: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_name_falls_back_to_default_name_and_code() {
+        let mut source = SourceInfo::new("MPLAY");
+        assert_eq!(source.shown_name(), "MPLAY");
+        source.default_name = Some("Media Player".to_owned());
+        assert_eq!(source.shown_name(), "Media Player");
+        source.name = Some("Apple TV".to_owned());
+        assert_eq!(source.shown_name(), "Apple TV");
+    }
 
     #[test]
     fn names_follow_events() {

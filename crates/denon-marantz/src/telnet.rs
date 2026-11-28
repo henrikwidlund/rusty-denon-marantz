@@ -116,11 +116,11 @@ pub struct TelnetConfig {
     /// signal queries are sent. If another client asked only for the
     /// resolution, the other video values can stay old. Only receivers with
     /// `CommApiVers` 0301 or higher get checks, see
-    /// [`Info::has_heos`](crate::Info::has_heos). The main zone counts as on
-    /// when the state says so, for example after its power line came. The
-    /// video queries are left out while a video read waits for its write or
-    /// its answers. A query that was not answered three times in a row is
-    /// left out until a line for it comes. It must be above
+    /// [`Info::has_signal_check`](crate::Info::has_signal_check). The main
+    /// zone counts as on when the state says so, for example after its power
+    /// line came. The video queries are left out while a video read waits
+    /// for its write or its answers. A query that was not answered three
+    /// times in a row is left out until a line for it comes. It must be above
     /// [`TelnetConfig::answer_quiet`], so that a query usually counts as not
     /// answered before the next check. A random wait of up to 0.5 s is added
     /// to each time. `None` turns the checks off. The default is 5 s.
@@ -373,8 +373,7 @@ struct Queries {
     offered: Offered,
     /// The tuner has DAB: the DAB queries go with the tuner queries.
     dab: bool,
-    /// The receiver follows the current specs, see [`Info::has_heos`]. Only
-    /// such receivers get signal checks.
+    /// The receiver gets signal checks, see [`Info::has_signal_check`].
     signal_check: bool,
 }
 
@@ -386,7 +385,7 @@ impl Queries {
             groups,
             offered: info.offered(),
             dab: info.has_dab(),
-            signal_check: info.has_heos(),
+            signal_check: info.has_signal_check(),
         }
     }
 
@@ -1267,6 +1266,21 @@ impl Queue {
         }
     }
 
+    /// Adds queries that a caller asks for, see [`Queue::add`]. Their answers
+    /// are shown also when they repeat the last value, so the filter is
+    /// cleared. An empty list changes nothing, also not the filter.
+    fn ask<Q: Into<Cow<'static, str>>>(
+        &mut self,
+        filter: &mut DuplicateFilter,
+        queries: impl IntoIterator<Item = Q>,
+    ) {
+        let mut queries = queries.into_iter().peekable();
+        if queries.peek().is_some() {
+            filter.clear();
+            self.add(queries);
+        }
+    }
+
     /// Adds queries that wait for a write. A query that already waits is not
     /// added again, so repeated requests cannot make the queue grow without
     /// limit.
@@ -1436,16 +1450,13 @@ impl Worker {
                         queue.start_missed.clear();
                     }
                     Some(Request::RefreshGroup(group)) => {
-                        filter.clear();
                         let queries = self.queries;
-                        queue.add(
+                        queue.ask(
+                            &mut filter,
                             group_queries(queries.brand, group).filter(|query| queries.wanted(query)),
                         );
                     }
-                    Some(Request::Queries(queries)) => {
-                        filter.clear();
-                        queue.add(queries);
-                    }
+                    Some(Request::Queries(queries)) => queue.ask(&mut filter, queries),
                     Some(Request::Synced { done, deadline, start }) => {
                         queue.add_waiter(done, deadline, start);
                     }

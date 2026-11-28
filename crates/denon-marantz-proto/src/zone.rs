@@ -80,6 +80,16 @@ impl ReceiverType {
         }
     }
 
+    /// Returns false if a receiver of this type has no HEOS: a
+    /// [`ReceiverType::Avr`] receiver is too old. For the other types,
+    /// [`SpecGeneration::has_heos`](crate::SpecGeneration::has_heos) tells.
+    /// The type `Avr` is also used when nothing proves the type, and then
+    /// this can be wrong.
+    #[must_use]
+    pub const fn may_have_heos(self) -> bool {
+        !matches!(self, Self::Avr)
+    }
+
     /// HTTP port of the UPnP description.
     #[must_use]
     pub const fn description_port(self) -> u16 {
@@ -102,6 +112,13 @@ impl ReceiverType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_avr_receivers_have_no_heos() {
+        assert!(!ReceiverType::Avr.may_have_heos());
+        assert!(ReceiverType::AvrX.may_have_heos());
+        assert!(ReceiverType::AvrX2016.may_have_heos());
+    }
 
     #[test]
     fn zone_names_round_trip() {

@@ -274,6 +274,17 @@ impl DiracFilter {
             _ => None,
         }
     }
+
+    /// The slot number: 1, 2 or 3. `None` for [`DiracFilter::Off`].
+    #[must_use]
+    pub const fn slot_number(self) -> Option<u8> {
+        match self {
+            Self::Off => None,
+            Self::Slot1 => Some(1),
+            Self::Slot2 => Some(2),
+            Self::Slot3 => Some(3),
+        }
+    }
 }
 
 code_enum! {
@@ -723,6 +734,15 @@ mod tests {
         assert_eq!(AudioRestorer::from_code("MED"), Some(AudioRestorer::Medium));
         assert_eq!(PictureMode::IsfNight.code(), "NGT");
         assert_eq!(DiracFilter::Slot3.code(), "3");
+        for &filter in DiracFilter::ALL {
+            let number = filter.slot_number();
+            assert_eq!(
+                number.and_then(DiracFilter::from_slot_number),
+                number.map(|_| filter)
+            );
+        }
+        assert_eq!(DiracFilter::Off.slot_number(), None);
+        assert_eq!(DiracFilter::Slot3.slot_number(), Some(3));
         assert_eq!(ColorSpace::from_code("9"), None);
         assert_eq!(ColorSpace::from_code("0"), None);
         assert_eq!(

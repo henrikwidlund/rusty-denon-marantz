@@ -45,17 +45,19 @@ pub struct PlayerState {
     /// While the play state is not known, the item is shown, but it can be
     /// old: the device also reports this state for a station that plays.
     pub now_playing: Option<Arc<NowPlaying<'static>>>,
-    /// Position in what plays, from the last progress event. `None` until
-    /// the first event, after what plays changed, after a stop, and when the
-    /// play state becomes not known.
+    /// Position in what plays, from the last progress event, or from the
+    /// time that the player started or ended playing. `None` until the first
+    /// event, after what plays changed, after a stop, and when the play state
+    /// becomes not known.
     ///
     /// In the first seconds after `AirPlay` starts, the position can jump.
     /// A progress event with a position or length that is not valid (a
     /// negative number that the device sends without a sign) is skipped.
     pub progress: Option<Progress>,
-    /// When [`PlayerState::progress`] last changed. The device sends the
-    /// position every few seconds: while the player plays, add the time since
-    /// then to the position.
+    /// When [`PlayerState::progress`] last changed, or when the player started
+    /// or ended playing. The device sends the position every few seconds:
+    /// while the player plays, add the time since then to the position, as
+    /// [`PlayerState::position_ms_at`] does.
     pub progress_at: Option<Instant>,
     /// Repeat mode. `None` until it is read.
     pub repeat: Option<RepeatMode>,
@@ -86,6 +88,28 @@ impl PlayerState {
     #[must_use]
     pub fn pid(&self) -> PlayerId {
         self.player.pid
+    }
+
+    /// The position in milliseconds at the time `now`:
+    /// [`PlayerState::progress`], plus the time since
+    /// [`PlayerState::progress_at`] while the player plays.
+    /// It is not more than the length, if the length is known. `None` while
+    /// there is no position, see [`PlayerState::progress`].
+    #[must_use]
+    pub fn position_ms_at(&self, now: Instant) -> Option<u64> {
+        let progress = self.progress?;
+        let elapsed = match (self.play_state, self.progress_at) {
+            (Some(PlayState::Play), Some(at)) => {
+                u64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(u64::MAX)
+            }
+            _ => 0,
+        };
+        let position = progress.position_ms.saturating_add(elapsed);
+        Some(if progress.duration_ms > 0 {
+            position.min(progress.duration_ms)
+        } else {
+            position
+        })
     }
 
     /// Repeat and shuffle modes, or `None` until both are read.
@@ -136,7 +160,8 @@ pub enum Change {
     PlayState(PlayerId),
     /// What a player plays changed.
     NowPlaying(PlayerId),
-    /// The position in what a player plays changed.
+    /// The position in what a player plays changed, or the time that it
+    /// counts from, see [`PlayerState::progress_at`].
     Progress(PlayerId),
     /// The repeat or shuffle mode of a player changed.
     PlayMode(PlayerId),
@@ -151,6 +176,30 @@ pub enum Change {
         /// Error text that can be shown to the user.
         error: Box<str>,
     },
+}
+
+impl Change {
+    /// The player that the change is about. `None` for a change of the list
+    /// of players.
+    #[must_use]
+    pub const fn player(&self) -> Option<PlayerId> {
+        match self {
+            Self::Players | Self::PlayersNotRead => None,
+            Self::PlayState(pid)
+            | Self::NowPlaying(pid)
+            | Self::Progress(pid)
+            | Self::PlayMode(pid)
+            | Self::Queue(pid)
+            | Self::PlaybackError { pid, .. } => Some(*pid),
+        }
+    }
+
+    /// Returns true if the change can concern this player: it is about this
+    /// player, or about the list of players.
+    #[must_use]
+    pub fn concerns_player(&self, pid: PlayerId) -> bool {
+        self.player().is_none_or(|player| player == pid)
+    }
 }
 
 /// The state, its changes, the events and the connection status.
@@ -240,15 +289,30 @@ impl Shared {
     }
 
     /// A stop or a state that is not known (`None`) also clears the progress.
-    /// The device sends no progress event for it.
+    /// The device sends no progress event for it. When the player starts or
+    /// ends playing, the progress gets the position at this time, so that
+    /// [`PlayerState::position_ms_at`] does not count a pause. Both give a
+    /// [`Change::Progress`].
     pub(crate) fn set_play_state(&self, pid: PlayerId, play_state: Option<PlayState>) {
         self.update(pid, |state| {
             let cleared =
                 matches!(play_state, None | Some(PlayState::Stop)) && state.clear_progress();
+            let playing = Some(PlayState::Play);
+            let mut moved = false;
+            if (state.play_state == playing) != (play_state == playing) {
+                let now = Instant::now();
+                if let (Some(position_ms), Some(progress)) =
+                    (state.position_ms_at(now), state.progress.as_mut())
+                {
+                    progress.position_ms = position_ms;
+                    state.progress_at = Some(now);
+                    moved = true;
+                }
+            }
             let changed = set(&mut state.play_state, play_state);
             [
                 changed.then_some(Change::PlayState(pid)),
-                cleared.then_some(Change::Progress(pid)),
+                (cleared || moved).then_some(Change::Progress(pid)),
             ]
         });
     }
@@ -393,6 +457,51 @@ mod tests {
     use denon_marantz_heos_proto::{MediaType, SourceId};
 
     use super::*;
+
+    #[test]
+    fn changes_tell_their_player() {
+        let pid = PlayerId(1);
+        assert_eq!(Change::Progress(pid).player(), Some(pid));
+        assert_eq!(Change::Players.player(), None);
+        let error = Change::PlaybackError {
+            pid,
+            error: "x".into(),
+        };
+        assert_eq!(error.player(), Some(pid));
+        assert!(error.concerns_player(pid));
+        assert!(!error.concerns_player(PlayerId(2)));
+        assert!(Change::PlayersNotRead.concerns_player(PlayerId(2)));
+    }
+
+    #[test]
+    fn position_moves_on_only_while_playing() {
+        let start = Instant::now();
+        let later = start + Duration::from_secs(3);
+        let mut state = PlayerState::new(player(1, "A"));
+        assert_eq!(state.position_ms_at(later), None);
+        state.progress = Some(Progress {
+            position_ms: 10_000,
+            duration_ms: 12_000,
+        });
+        state.progress_at = Some(start);
+        state.play_state = Some(PlayState::Pause);
+        assert_eq!(state.position_ms_at(later), Some(10_000));
+        state.play_state = Some(PlayState::Play);
+        assert_eq!(
+            state.position_ms_at(start + Duration::from_secs(1)),
+            Some(11_000)
+        );
+        // Not past the length.
+        assert_eq!(state.position_ms_at(later), Some(12_000));
+        // A live station has no length.
+        state.progress = Some(Progress {
+            position_ms: 10_000,
+            duration_ms: 0,
+        });
+        assert_eq!(state.position_ms_at(later), Some(13_000));
+        // At the time of the event, nothing is added.
+        assert_eq!(state.position_ms_at(start), Some(10_000));
+    }
 
     fn player(pid: i64, name: &str) -> Player<'_> {
         Player {
@@ -561,6 +670,36 @@ mod tests {
         shared.set_progress(pid, at(0));
         shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "B")));
         assert_eq!(time(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pause_does_not_move_the_position() {
+        let shared = Shared::new();
+        let pid = PlayerId(1);
+        shared.set_players(vec![player(1, "A")]);
+        let position = || shared.read(|states| states[0].position_ms_at(Instant::now()));
+        shared.set_play_state(pid, Some(PlayState::Play));
+        shared.set_progress(
+            pid,
+            Progress {
+                position_ms: 1000,
+                duration_ms: 100_000,
+            },
+        );
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let mut receiver = shared.view().subscribe_changes();
+        shared.set_play_state(pid, Some(PlayState::Pause));
+        assert_eq!(position(), Some(3000));
+        assert_eq!(
+            changes(&mut receiver),
+            [Change::PlayState(pid), Change::Progress(pid)]
+        );
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert_eq!(position(), Some(3000));
+        shared.set_play_state(pid, Some(PlayState::Play));
+        assert_eq!(position(), Some(3000));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(position(), Some(4000));
     }
 
     #[test]

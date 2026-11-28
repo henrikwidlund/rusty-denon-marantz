@@ -685,7 +685,9 @@ makes `Info` serializable.
 To find the stored receiver in a search, for example after its address
 changed, compare `stored.ids().same(found.ids())`. It compares the MAC
 addresses, else the serial numbers. It gives `None` if neither can be
-compared.
+compared. Store `info.stable_ids()` as the id of the receiver: it gives the
+MAC address, or the serial number of an old receiver, and does not change
+from one to the other.
 
 `avr.missing_sources()` tells which HTTP sources the receiver does not have,
 for example a page that answered 404. Store it with `Info` and pass it to

@@ -131,6 +131,13 @@ impl SpecGeneration {
         }
     }
 
+    /// Returns true if receivers of this generation have HEOS: only
+    /// [`SpecGeneration::Current`].
+    #[must_use]
+    pub const fn has_heos(self) -> bool {
+        matches!(self, Self::Current)
+    }
+
     const fn bit(self) -> Option<u8> {
         match self {
             Self::Denon2013 => Some(D13),
@@ -235,6 +242,13 @@ mod tests {
         assert_eq!(of(Some("x"), Brand::Denon), G::Unknown);
         assert_eq!(of(None, Brand::Denon), G::Unknown);
         assert_eq!(G::of_version(Some(301), Brand::Denon), G::Current);
+        assert!(G::Current.has_heos());
+        assert!(
+            KNOWN
+                .iter()
+                .chain(&[G::Unknown])
+                .all(|g| g.has_heos() == (*g == G::Current))
+        );
         assert_eq!(G::of_version(None, Brand::Marantz), G::Unknown);
     }
 

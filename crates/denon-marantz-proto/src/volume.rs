@@ -77,9 +77,17 @@ impl Volume {
     /// Creates a volume from dB. Rounds to the nearest 0.5 dB.
     /// Returns `None` if the value is out of range or not a number.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Range is checked before the cast.
     pub fn from_db_rounded(db: f32) -> Option<Self> {
-        let steps = ((db + 80.0) * 2.0).round();
+        Self::from_db_above_min_rounded(db + 80.0)
+    }
+
+    /// Creates a volume from dB above -80 dB, from 0.0 to 98.0. Rounds to the
+    /// nearest 0.5 dB. Returns `None` if the value is out of range or not a
+    /// number.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Range is checked before the cast.
+    pub fn from_db_above_min_rounded(db: f32) -> Option<Self> {
+        let steps = (db * 2.0).round();
         if (0.0..=196.0).contains(&steps) {
             Some(Self(steps as u8))
         } else {
@@ -90,7 +98,14 @@ impl Volume {
     /// Volume in dB.
     #[must_use]
     pub fn db(self) -> f32 {
-        f32::from(self.0) / 2.0 - 80.0
+        self.db_above_min() - 80.0
+    }
+
+    /// Volume in dB above -80 dB, from 0.0 to 98.0. Receivers show this form
+    /// when the volume display is set to absolute.
+    #[must_use]
+    pub fn db_above_min(self) -> f32 {
+        f32::from(self.0) / 2.0
     }
 
     /// Volume in steps of 0.5 dB above -80 dB.
@@ -253,6 +268,18 @@ mod tests {
         assert_eq!(Volume::from_db_rounded(18.3), None);
         assert_eq!(Volume::from_db_rounded(f32::NAN), None);
         assert_eq!(Volume::from_half_db_above_min(197), None);
+    }
+
+    #[test]
+    fn db_above_min_is_db_plus_80() {
+        let volume = Volume::from_db_above_min_rounded(43.3).unwrap();
+        assert_eq!(volume.db_above_min(), 43.5);
+        assert_eq!(volume.db(), -36.5);
+        assert_eq!(Volume::MIN.db_above_min(), 0.0);
+        assert_eq!(Volume::MAX.db_above_min(), 98.0);
+        assert_eq!(Volume::from_db_above_min_rounded(-0.3), None);
+        assert_eq!(Volume::from_db_above_min_rounded(98.3), None);
+        assert_eq!(Volume::from_db_above_min_rounded(f32::NAN), None);
     }
 
     proptest::proptest! {

@@ -42,7 +42,7 @@ use crate::error::Error;
 use crate::heos_link::{HeosLink, HeosOwner, HeosPlayer, HeosPlayerStatus};
 use crate::http::{HttpClient, HttpConfig};
 use crate::identify::{Identified, TypeProof, identify, identify_on};
-use crate::ids::ReceiverIds;
+use crate::ids::{MacAddress, ReceiverIds, non_blank};
 use crate::pacer::Pacing;
 use crate::priority::Priority;
 use crate::sound_control::SoundControl;
@@ -376,6 +376,68 @@ impl Info {
         }
     }
 
+    /// The id to store for the receiver, to find it again with
+    /// [`ReceiverIds::same`]. Only one field is set: the MAC address if it is
+    /// valid, else the serial number for a [`ReceiverType::Avr`] receiver.
+    /// Compare ids with [`ReceiverIds::same`], not as text: the MAC address
+    /// is in the form that the receiver gives. When the id is a MAC address,
+    /// [`ReceiverIds::same`] gives `None` if the other ids have no valid MAC
+    /// address, for example a `DiscoveredReceiver` whose type is not proven.
+    ///
+    /// A [`ReceiverType::Avr`] receiver usually has no `Deviceinfo.xml`, so
+    /// it gives no MAC address, and its serial number is the only id.
+    /// Receivers of the other types list the MAC address in `Deviceinfo.xml`.
+    /// One without a valid MAC address gets no id, so the stored id never
+    /// changes from the serial number to the MAC address.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MissingId::TypeNotProven`] if nothing proves the receiver
+    /// type ([`TypeProof::is_proven`]), [`MissingId::MacAddress`] if a
+    /// receiver of another type than [`ReceiverType::Avr`] has no valid MAC
+    /// address, and [`MissingId::SerialNumber`] if a [`ReceiverType::Avr`]
+    /// receiver has neither a valid MAC address nor a serial number.
+    pub fn stable_ids(&self) -> Result<ReceiverIds<'_>, MissingId> {
+        if !self.type_proof.is_proven() {
+            return Err(MissingId::TypeNotProven);
+        }
+        if let Some(mac) = self.mac_address.as_deref()
+            && MacAddress::parse(mac).is_some()
+        {
+            return Ok(ReceiverIds {
+                mac_address: Some(mac),
+                serial_number: None,
+            });
+        }
+        if self.receiver_type != ReceiverType::Avr {
+            return Err(MissingId::MacAddress);
+        }
+        let serial = self.serial_number.as_deref().and_then(non_blank);
+        let serial = serial.ok_or(MissingId::SerialNumber)?;
+        Ok(ReceiverIds {
+            mac_address: None,
+            serial_number: Some(serial),
+        })
+    }
+
+    /// The name to show for the receiver: [`Info::friendly_name`], else
+    /// [`Info::model_name`], else [`Info::host`]. A blank name is skipped.
+    /// White space at the start and the end is removed. When the receiver
+    /// gives no name, the friendly name is already a name built from the
+    /// brand, so the model name is used only for a blank friendly name.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        [
+            Some(self.friendly_name.as_str()),
+            self.model_name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty())
+        .unwrap_or(&self.host)
+    }
+
     /// Returns true if the device information lists a DAB tuner band.
     #[must_use]
     pub const fn has_dab(&self) -> bool {
@@ -386,7 +448,15 @@ impl Info {
     /// 0301 or higher.
     #[must_use]
     pub fn has_heos(&self) -> bool {
-        self.spec_generation() == SpecGeneration::Current
+        self.spec_generation().has_heos()
+    }
+
+    /// Returns true if the telnet connection checks the video signal when
+    /// `TelnetConfig::signal_check` is set. Only receivers with HEOS
+    /// ([`Info::has_heos`]) get the checks.
+    #[must_use]
+    pub fn has_signal_check(&self) -> bool {
+        self.has_heos()
     }
 
     /// The protocol specs that the receiver follows, from
@@ -627,6 +697,24 @@ impl Info {
     }
 }
 
+/// The receiver gave no id to store, see [`Info::stable_ids`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum MissingId {
+    /// Nothing proves the receiver type, so a missing MAC address can be a
+    /// failed read.
+    #[error("nothing proves the receiver type")]
+    TypeNotProven,
+    /// The receiver is not a [`ReceiverType::Avr`] receiver and gave no
+    /// valid MAC address.
+    #[error("the receiver gave no valid MAC address")]
+    MacAddress,
+    /// The [`ReceiverType::Avr`] receiver gave no valid MAC address and no
+    /// serial number.
+    #[error("the receiver gave no valid MAC address and no serial number")]
+    SerialNumber,
+}
+
 /// HTTP sources that the receiver does not have, see
 /// [`Avr::missing_sources`].
 ///
@@ -634,7 +722,8 @@ impl Info {
 /// new [`Avr`] does not ask these sources again. The `serde` feature adds
 /// `Serialize` and `Deserialize`. The field names are the stored names. A
 /// field that is not in the stored value is false, and an unknown field is
-/// ignored.
+/// ignored. Combine two with `|`: a source is missing if one of them says
+/// so.
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
@@ -655,6 +744,31 @@ pub struct MissingSources {
     pub video_page: bool,
     /// The channels page of the web interface answered 404.
     pub channels_page: bool,
+}
+
+impl std::ops::BitOr for MissingSources {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        let Self {
+            appcommand0300,
+            tone_control,
+            video_page,
+            channels_page,
+        } = self;
+        Self {
+            appcommand0300: appcommand0300 | other.appcommand0300,
+            tone_control: tone_control | other.tone_control,
+            video_page: video_page | other.video_page,
+            channels_page: channels_page | other.channels_page,
+        }
+    }
+}
+
+impl std::ops::BitOrAssign for MissingSources {
+    fn bitor_assign(&mut self, other: Self) {
+        *self = *self | other;
+    }
 }
 
 /// A set of [`Avr`] methods that read values over HTTP, see
@@ -1977,9 +2091,13 @@ impl Avr {
     /// [`Error::InvalidCommand`] if the text of a raw query is empty or has a
     /// control character. Returns [`Error::NotConnected`] if the telnet
     /// connection is not open. Nothing is asked if there is an error. The
-    /// queue limit of [`Avr::telnet_send`] does not apply here.
+    /// queue limit of [`Avr::telnet_send`] does not apply here. An empty
+    /// list asks nothing and returns `Ok`, also without a connection.
     #[cfg(feature = "telnet")]
     pub async fn telnet_ask(&self, what: &[Ask<'_>]) -> Result<(), Error> {
+        if what.is_empty() {
+            return Ok(());
+        }
         let brand = self.info.brand;
         let mut queries: Vec<std::borrow::Cow<'static, str>> = Vec::with_capacity(what.len());
         for ask in what {
@@ -2012,7 +2130,7 @@ impl Avr {
     /// is called. Queries of features that [`Info::features`] does not list,
     /// that [`Info::spec_generation`] does not have, or of a zone that the
     /// receiver does not have (see [`Info::zone_count`]), are not sent. A
-    /// group can then be empty.
+    /// group can then be empty, and then nothing changes.
     ///
     /// The receiver does not send the values that depend on a changed value,
     /// for example the Dirac Live filters of another speaker preset. A caller
@@ -3039,6 +3157,51 @@ mod tests {
         let ids = info.ids();
         assert_eq!(ids.mac_address, Some("0123456789AB"));
         assert_eq!(ids.serial_number, Some("S1"));
+    }
+
+    #[test]
+    fn stable_id_is_the_mac_address_or_the_serial_number_of_old_receivers() {
+        fn fields(info: &Info) -> Result<(Option<&str>, Option<&str>), MissingId> {
+            info.stable_ids()
+                .map(|ids| (ids.mac_address, ids.serial_number))
+        }
+        let mut info = test_info("0301", Brand::Denon, None);
+        info.serial_number = Some("S1".into());
+        assert_eq!(fields(&info), Err(MissingId::MacAddress));
+        info.mac_address = Some("01:23:45:67:89:ab".into());
+        assert_eq!(fields(&info), Ok((Some("01:23:45:67:89:ab"), None)));
+        info.receiver_type = ReceiverType::Avr;
+        assert_eq!(fields(&info), Ok((Some("01:23:45:67:89:ab"), None)));
+        info.mac_address = Some("not a MAC".into());
+        assert_eq!(fields(&info), Ok((None, Some("S1"))));
+        // The stored id finds the receiver again.
+        let found = ReceiverIds {
+            mac_address: None,
+            serial_number: Some(" S1 "),
+        };
+        assert_eq!(info.stable_ids().unwrap().same(found), Some(true));
+        info.type_proof = TypeProof::OldModelPage;
+        assert_eq!(fields(&info), Ok((None, Some("S1"))));
+        info.serial_number = None;
+        assert_eq!(fields(&info), Err(MissingId::SerialNumber));
+        info.type_proof = TypeProof::Failed;
+        assert_eq!(fields(&info), Err(MissingId::TypeNotProven));
+    }
+
+    #[test]
+    fn stable_ids_and_display_name() {
+        let mut info = test_info("0301", Brand::Denon, None);
+        assert_eq!(info.stable_ids().err(), Some(MissingId::MacAddress));
+        assert_eq!(info.display_name(), "receiver");
+        info.model_name = Some("AVR-X1000".into());
+        assert_eq!(info.display_name(), "AVR-X1000");
+        info.friendly_name = " Living room ".into();
+        assert_eq!(info.display_name(), "Living room");
+        info.mac_address = Some("0123456789AB".into());
+        assert_eq!(
+            info.stable_ids().map(|ids| ids.mac_address),
+            Ok(Some("0123456789AB"))
+        );
     }
 
     #[test]

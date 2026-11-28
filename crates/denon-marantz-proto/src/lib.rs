@@ -64,7 +64,7 @@ pub use device_info::{
     DEVICE_INFO_PATH, DeviceInfo, ListedQueries, TunerBands, TunerInfo, is_avr_x_model,
     is_old_model_page,
 };
-pub use device_settings::DeviceSettingValue;
+pub use device_settings::{DeviceSettingValue, bluetooth_level_db};
 pub use error::Error;
 pub use general_menu::{
     GeneralPage, GeneralPart, GeneralSettings, Language, TriggerAssignment, TriggerItem,
@@ -111,9 +111,9 @@ pub use state::{Change, DeviceState, DiracSlot, Setting, State, ZoneState};
 pub use system_settings::{NetworkControl, SYSTEM_SETTINGS_PATH, SystemSettings};
 pub use tone::ToneLevel;
 pub use tuner::{
-    DAB_QUERIES, DabState, HD_RADIO_QUERIES, HdRadioState, TUNER_PRESETS_QUERY, TUNER_QUERIES,
-    TUNER_STATUS_PATH, TunerCommand, TunerFrequency, TunerPage, TunerPreset, TunerState,
-    station_name_query,
+    DAB_QUERIES, DabState, HD_RADIO_QUERIES, HdRadioState, MAX_TUNER_PRESET, TUNER_PRESETS_QUERY,
+    TUNER_QUERIES, TUNER_STATUS_PATH, TunerCommand, TunerFrequency, TunerPage, TunerPreset,
+    TunerState, station_name_query,
 };
 pub use values::{
     AspectRatio, AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, AutoStandby,

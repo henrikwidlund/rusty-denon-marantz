@@ -39,8 +39,15 @@ pub const TUNER_PRESETS_QUERY: &str = "OPTPN ?";
 /// Path of the status page of the tuner.
 pub const TUNER_STATUS_PATH: &str = "/goform/formTuner_TunerXml.xml";
 
-/// Highest preset number of the tuner.
-const MAX_PRESET: u8 = 56;
+/// Highest preset number of the tuner. Lettered presets A1 to G8 are
+/// numbers 1 to 56 too.
+pub const MAX_TUNER_PRESET: u8 = 56;
+
+/// Start of the command that saves a tuner preset.
+pub(crate) const STORE_PRESET: &str = "TPANMEM";
+
+/// Start of the command that saves an HD Radio preset.
+pub(crate) const HD_STORE_PRESET: &str = "TPHDMEM";
 
 /// Highest frequency in hundredths: six digits.
 const MAX_HUNDREDTHS: u32 = 999_999;
@@ -491,7 +498,7 @@ fn parse_preset(text: &str) -> Option<u8> {
     }
     text.parse()
         .ok()
-        .filter(|number| (1..=MAX_PRESET).contains(number))
+        .filter(|number| (1..=MAX_TUNER_PRESET).contains(number))
 }
 
 /// Replaces the value. Returns true if it was different.
@@ -602,10 +609,10 @@ impl TunerCommand {
             Self::PresetDown => out.push_str("TPANDOWN"),
             Self::PresetOff => out.push_str("TPANOFF"),
             Self::Preset(number) => write_preset(out, "TPAN", number)?,
-            Self::StorePreset(number) => write_preset(out, "TPANMEM", number)?,
+            Self::StorePreset(number) => write_preset(out, STORE_PRESET, number)?,
             Self::LetteredPreset(number) => write_lettered_preset(out, "TPAN", number)?,
             Self::StoreLetteredPreset(number) => {
-                write_lettered_preset(out, "TPANMEM", number)?;
+                write_lettered_preset(out, STORE_PRESET, number)?;
             }
             Self::HdFrequencyUp => out.push_str("TFHDUP"),
             Self::HdFrequencyDown => out.push_str("TFHDDOWN"),
@@ -631,10 +638,10 @@ impl TunerCommand {
             Self::HdPresetUp => out.push_str("TPHDUP"),
             Self::HdPresetDown => out.push_str("TPHDDOWN"),
             Self::HdPreset(number) => write_preset(out, "TPHD", number)?,
-            Self::HdStorePreset(number) => write_preset(out, "TPHDMEM", number)?,
+            Self::HdStorePreset(number) => write_preset(out, HD_STORE_PRESET, number)?,
             Self::HdLetteredPreset(number) => write_lettered_preset(out, "TPHD", number)?,
             Self::HdStoreLetteredPreset(number) => {
-                write_lettered_preset(out, "TPHDMEM", number)?;
+                write_lettered_preset(out, HD_STORE_PRESET, number)?;
             }
             Self::DabDrc(drc) => {
                 out.push_str("DADRC ");
@@ -669,7 +676,7 @@ fn write_lettered_preset(out: &mut String, start: &str, number: u8) -> Result<()
 }
 
 const fn check_preset(number: u8) -> Result<(), Error> {
-    if number == 0 || number > MAX_PRESET {
+    if number == 0 || number > MAX_TUNER_PRESET {
         return Err(Error::ValueOutOfRange {
             what: "tuner preset",
         });

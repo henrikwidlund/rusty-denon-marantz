@@ -130,9 +130,10 @@ pub use denon_marantz_heos as heos;
 pub use denon_marantz_proto as proto;
 pub use denon_marantz_proto::{
     Brand, Change, Channel, ChannelLayout, ChannelLevel, DeviceFeature, DeviceFeatures,
-    DeviceRanges, DeviceState, InOut, ListedQueries, MAX_QUICK_SELECT, NowPlaying, PlayingKind,
-    ReceiverType, Setting, SignalState, SoundModeEntry, SpecFeature, SpecGeneration, State,
-    ToneLevel, TunerBands, TunerInfo, ValueRange, VideoColor, Volume, Zone, ZoneRanges, ZoneState,
+    DeviceRanges, DeviceState, InOut, ListedQueries, MAX_QUICK_SELECT, MAX_TUNER_PRESET,
+    NowPlaying, PlayingKind, ReceiverType, Setting, SignalState, SoundModeEntry, SpecFeature,
+    SpecGeneration, State, ToneLevel, TunerBands, TunerInfo, ValueRange, VideoColor, Volume, Zone,
+    ZoneRanges, ZoneState,
 };
 pub use error::{Error, ToneBlocker};
 #[cfg(feature = "heos")]
@@ -144,9 +145,9 @@ pub use pacer::{Adaptive, Pacer, Pacing};
 pub use audyssey::Audyssey;
 #[cfg(feature = "http")]
 pub use avr::{
-    Avr, AvrBuilder, FollowUpRead, HeosStart, HttpReads, Info, InfoCheck, MissingSources,
-    StartOptions, StartPages, StartReport, StartStopper, Started, TelnetStart, TelnetSync,
-    UpdateMethod,
+    Avr, AvrBuilder, FollowUpRead, HeosStart, HttpReads, Info, InfoCheck, MissingId,
+    MissingSources, StartOptions, StartPages, StartReport, StartStopper, Started, TelnetStart,
+    TelnetSync, UpdateMethod,
 };
 #[cfg(feature = "http")]
 pub use denon_marantz_proto::RemoteKey;

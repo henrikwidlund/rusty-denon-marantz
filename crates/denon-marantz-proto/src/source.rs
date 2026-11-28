@@ -49,6 +49,32 @@ pub fn telnet_to_display_source(code: &str) -> &str {
         .map_or(code, |(_, display)| display)
 }
 
+/// The source text that the state keeps for the telnet name of an `SI`
+/// event, for example `Internet Radio` for `IRADIO`. Spaces at the end are
+/// ignored. `None` for an empty name.
+#[must_use]
+pub fn source_text(code: &str) -> Option<&str> {
+    let code = code.trim_end();
+    (!code.is_empty()).then(|| telnet_to_display_source(code))
+}
+
+/// Returns true if a source of the state is the source with this telnet
+/// name.
+///
+/// The state keeps a source by its telnet name, by its display name
+/// (see [`source_text`]) or, after an HTTP read, by its XML name (see
+/// [`xml_to_telnet_source`]). Spaces at the end are ignored. A name that the
+/// user gave the source does not match.
+#[must_use]
+pub fn source_matches(state_source: &str, code: &str) -> bool {
+    let Some(text) = source_text(code) else {
+        return false;
+    };
+    let code = code.trim_end();
+    let state_source = state_source.trim_end();
+    state_source == code || state_source == text || xml_to_telnet_source(state_source) == code
+}
+
 /// Telnet command code to select a source by its display name.
 #[must_use]
 pub fn display_to_select_code(name: &str) -> Option<&'static str> {
@@ -215,6 +241,26 @@ mod tests {
     fn telnet_names_map_to_display() {
         assert_eq!(telnet_to_display_source("IRP"), "Internet Radio");
         assert_eq!(telnet_to_display_source("CD"), "CD");
+    }
+
+    #[test]
+    fn source_text_trims_and_maps() {
+        assert_eq!(source_text("IRADIO  "), Some("Internet Radio"));
+        assert_eq!(source_text("CD"), Some("CD"));
+        assert_eq!(source_text("   "), None);
+        assert_eq!(source_text(""), None);
+    }
+
+    #[test]
+    fn state_sources_match_telnet_names() {
+        assert!(source_matches("CD", "CD"));
+        assert!(source_matches("Internet Radio", "IRADIO"));
+        assert!(source_matches("IRADIO", "IRADIO"));
+        assert!(source_matches("Blu-ray", "BD"));
+        assert!(source_matches("SAT/CBL ", "SAT/CBL"));
+        assert!(!source_matches("CD", "DVD"));
+        assert!(!source_matches("", ""));
+        assert!(!source_matches("Internet Radio", "SPOTIFY"));
     }
 
     #[test]

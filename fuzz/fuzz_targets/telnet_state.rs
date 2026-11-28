@@ -37,6 +37,7 @@ fn check_level(level: ChannelLevel) {
 
 fn check_ranges(state: &State) {
     let device = state.device();
+    assert!(device.bluetooth_level.is_none() || device.bluetooth_level_db().is_some());
     // A name that is missing or empty is `None`.
     assert!(device.quick_select_names.len() <= usize::from(MAX_QUICK_SELECT));
     for names in [&device.quick_select_names, &device.network_preset_names] {

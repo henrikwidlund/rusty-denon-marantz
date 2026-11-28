@@ -14,7 +14,7 @@
 use std::borrow::Cow;
 
 use crate::appcommand::Field;
-use crate::device_settings::BLUETOOTH_LEVELS;
+use crate::device_settings::{BLUETOOTH_LEVELS, bluetooth_level_db};
 use crate::general_menu::{GeneralPart, GeneralSettings};
 use crate::input_pages::SourceLevels;
 use crate::input_pages::{InputAssignment, SourceNames};
@@ -27,7 +27,9 @@ use crate::signal::SignalState;
 use crate::signal_pages::{AudioChannelsPage, VideoSignalPage};
 use crate::sound_mode_list::{SoundModeCategory, SoundModeList};
 use crate::sound_settings::SoundSettings;
-use crate::source::{playing_kind, telnet_to_display_source, xml_to_telnet_source};
+use crate::source::{
+    playing_kind, source_matches, source_text, telnet_to_display_source, xml_to_telnet_source,
+};
 use crate::source_list::SourceList;
 use crate::speaker_extras::{Playback2Ch, XlrAssign};
 use crate::speaker_setup::{SpeakerGroup, SpeakerSetup};
@@ -283,6 +285,15 @@ pub struct DiracSlot {
     pub kind: Option<String>,
 }
 
+impl DiracSlot {
+    /// Returns false if the receiver reported that the slot has no filter.
+    /// Returns true if it has one, or if the state does not know yet.
+    #[must_use]
+    pub const fn has_filter(&self) -> bool {
+        !matches!(self.imported, Some(false))
+    }
+}
+
 /// Values of the whole receiver.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceState {
@@ -450,6 +461,16 @@ fn set_channel_level(
 }
 
 impl DeviceState {
+    /// The Bluetooth output level in dB, from -50 to +10, see
+    /// [`DeviceState::bluetooth_level`].
+    #[must_use]
+    pub const fn bluetooth_level_db(&self) -> Option<i8> {
+        match self.bluetooth_level {
+            Some(level) => bluetooth_level_db(level),
+            None => None,
+        }
+    }
+
     /// Whether the trigger output is on, if the receiver has reported it.
     #[must_use]
     pub const fn trigger(&self, trigger: Trigger) -> Option<bool> {
@@ -466,13 +487,10 @@ impl DeviceState {
     /// any Dirac filter, not only by this one.
     #[must_use]
     pub fn dirac_art_active(&self) -> Option<bool> {
-        let slot = match self.dirac_filter? {
-            DiracFilter::Off => return Some(false),
-            DiracFilter::Slot1 => 0,
-            DiracFilter::Slot2 => 1,
-            DiracFilter::Slot3 => 2,
+        let Some(number) = self.dirac_filter?.slot_number() else {
+            return Some(false);
         };
-        let kind = self.dirac_slots[slot].kind.as_deref()?;
+        let kind = self.dirac_slots[usize::from(number - 1)].kind.as_deref()?;
         Some(kind.eq_ignore_ascii_case("ART"))
     }
 
@@ -483,7 +501,7 @@ impl DeviceState {
     pub fn dirac_filter_named(&self, name: &str) -> Option<DiracFilter> {
         let name = name.trim();
         let index = self.dirac_slots.iter().position(|slot| {
-            slot.imported != Some(false)
+            slot.has_filter()
                 && slot
                     .name
                     .as_deref()
@@ -570,16 +588,35 @@ impl State {
     /// as the source before.
     #[must_use]
     pub fn main_playing_kind(&self) -> Option<PlayingKind> {
+        playing_kind(self.main_source_found()?)
+    }
+
+    /// Returns true if the source of the main zone is the source with this
+    /// telnet name, see [`source_matches`](crate::source::source_matches). A
+    /// name that the user gave the source is first searched as in
+    /// [`State::main_playing_kind`], with the same limits.
+    #[must_use]
+    pub fn main_source_is(&self, code: &str) -> bool {
+        self.main_source_found()
+            .is_some_and(|source| source_matches(source, code))
+    }
+
+    /// The source of the main zone. A name that the user gave a source is
+    /// replaced by the telnet name of that source, see
+    /// [`State::main_playing_kind`].
+    fn main_source_found(&self) -> Option<&str> {
         let source = self.zone(Zone::Main).source.as_deref()?;
         if self.main_source_is_code {
-            return playing_kind(source);
+            return Some(source);
         }
-        self.device
-            .sources
-            .as_slice()
-            .iter()
-            .find(|info| info.name.as_deref() == Some(source))
-            .map_or_else(|| playing_kind(source), |info| playing_kind(&info.code))
+        Some(
+            self.device
+                .sources
+                .as_slice()
+                .iter()
+                .find(|info| info.name.as_deref() == Some(source))
+                .map_or(source, |info| &info.code),
+        )
     }
 
     /// Applies a telnet event. Returns what changed.
@@ -1396,11 +1433,7 @@ impl State {
     /// Applies an `SI` event: the telnet name of a source, for example `CD`.
     /// An empty name is ignored.
     fn apply_source_event(&mut self, zone: Zone, parameter: &str) -> Option<Change> {
-        let code = parameter.trim_end();
-        if code.is_empty() {
-            return None;
-        }
-        let source = telnet_to_display_source(code);
+        let source = source_text(parameter)?;
         self.main_source_change(zone, true, |z| set_text(&mut z.source, source))
     }
 
@@ -2723,6 +2756,22 @@ mod tests {
     }
 
     #[test]
+    fn main_source_is_finds_renamed_and_display_names() {
+        let mut state = State::new(false);
+        let main = Zone::Main;
+        assert!(!state.main_source_is("CD"));
+        state.apply_field(main, Field::InputFunc, Some("Apple TV"));
+        assert!(!state.main_source_is("MPLAY"));
+        state.apply_renamed_source("MPLAY", Some("Apple TV"));
+        assert!(state.main_source_is("MPLAY"));
+        assert!(!state.main_source_is("CD"));
+        state.apply_field(main, Field::InputFunc, Some("Blu-ray"));
+        assert!(state.main_source_is("BD"));
+        apply(&mut state, "SIIRADIO");
+        assert!(state.main_source_is("IRADIO"));
+    }
+
+    #[test]
     fn main_playing_kind_uses_the_telnet_name_of_an_si_event() {
         let mut state = State::new(false);
         let main = Zone::Main;
@@ -2944,6 +2993,10 @@ mod tests {
         assert_eq!(slots[0].kind.as_deref(), Some("BC"));
         assert_eq!(slots[1].name.as_deref(), Some("Dirac ART"));
         assert_eq!(slots[1].imported, None);
+        assert_eq!(
+            slots.each_ref().map(DiracSlot::has_filter),
+            [true, true, false]
+        );
         assert_eq!(slots[2].imported, Some(false));
         // A name of only spaces means the slot has none.
         assert_eq!(apply(&mut state, "OPDLSSL2NAME      "), slot(2));
@@ -3120,6 +3173,7 @@ mod tests {
         assert_eq!(apply(&mut state, "BTLEV 80"), changed(Setting::Bluetooth));
         assert_eq!(apply(&mut state, "BTLEV 80"), None);
         assert_eq!(state.device().bluetooth_level, Some(80));
+        assert_eq!(state.device().bluetooth_level_db(), Some(0));
         for line in ["BTLEV 29", "BTLEV 91", "BTLEV UP", "BTLEV ?", "BTLEV 8"] {
             assert_eq!(apply(&mut state, line), None, "{line}");
         }

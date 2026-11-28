@@ -17,7 +17,7 @@ use denon_marantz::{
     Ask, Avr, Blocker, Command, Error, Feature, PageStatus, Query, QueryGroup, SettingStatus,
     SkipReason, TelnetConfig, TelnetEvent, TelnetStatus, ToneBlocker,
 };
-use denon_marantz_proto::telnet::{Event, EventZone, state_queries};
+use denon_marantz_proto::telnet::{Event, EventZone, group_queries, state_queries};
 use denon_marantz_proto::{
     AudioRestorer, AudysseyDsx, AutoStandby, BluetoothOutputMode, Brand, Channel, ChannelLevel,
     DabDrc, DabStationOrder, DeviceFeature, DeviceFeatures, DigitalCodec, DimmerMode, DiracFilter,
@@ -918,6 +918,43 @@ async fn a_repeated_event_is_shown_again_after_a_refresh() {
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn an_empty_ask_does_nothing() {
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver().await;
+    let avr = builder(&http, ReceiverType::AvrX)
+        .telnet_config(telnet_config(telnet.port))
+        .connect()
+        .await
+        .unwrap();
+    // No connection is needed.
+    avr.telnet_ask(&[]).await.unwrap();
+    let mut events = avr.telnet_events();
+    avr.telnet_connect().await.unwrap();
+    telnet.send(b"SSINFSIGRES I 4K\r");
+    timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    avr.telnet_ask(&[]).await.unwrap();
+    // A group of queries that the receiver does not have is empty too.
+    assert!(
+        group_queries(Brand::Denon, QueryGroup::Older)
+            .all(|query| !SpecGeneration::Current.allows(query))
+    );
+    avr.telnet_refresh_group(QueryGroup::Older).await.unwrap();
+    // The sync request comes after the refresh request, so the worker has
+    // handled the refresh when it returns.
+    avr.telnet_sync().await.unwrap();
+    // The repeated event stays hidden.
+    telnet.send(b"SSINFSIGRES I 4K\r");
+    assert!(
+        timeout(Duration::from_millis(200), events.recv())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

@@ -11,6 +11,18 @@ use crate::values::{
 /// Bluetooth output levels: 30 is -50 dB, 80 is 0 dB and 90 is +10 dB.
 pub(crate) const BLUETOOTH_LEVELS: core::ops::RangeInclusive<u8> = 30..=90;
 
+/// The dB of a Bluetooth output level: 80 is 0 dB. `None` for a level
+/// outside 30 to 90.
+#[must_use]
+#[allow(clippy::cast_possible_wrap)] // The level is at most 90.
+pub const fn bluetooth_level_db(level: u8) -> Option<i8> {
+    if level >= *BLUETOOTH_LEVELS.start() && level <= *BLUETOOTH_LEVELS.end() {
+        Some(level as i8 - 80)
+    } else {
+        None
+    }
+}
+
 /// A setting of the whole receiver, with the value to set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -44,8 +56,8 @@ pub enum DeviceSettingValue {
     BluetoothLevelUp,
     /// Lowers the Bluetooth output level by one step.
     BluetoothLevelDown,
-    /// Sets the digital input mode. The text is from the integration of the
-    /// remote, the protocol spec has none.
+    /// Sets the digital input mode. Sends `DC<code>`. Only the older protocol
+    /// specs list this command.
     DigitalCodec(DigitalCodec),
     /// Calls favorite 1 to 4. Favorite 4 exists only on some older Marantz
     /// receivers.
@@ -128,6 +140,15 @@ const fn on_off(on: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bluetooth_level_db_is_level_minus_80() {
+        assert_eq!(bluetooth_level_db(30), Some(-50));
+        assert_eq!(bluetooth_level_db(80), Some(0));
+        assert_eq!(bluetooth_level_db(90), Some(10));
+        assert_eq!(bluetooth_level_db(29), None);
+        assert_eq!(bluetooth_level_db(91), None);
+    }
 
     #[test]
     fn texts() {

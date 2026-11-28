@@ -174,7 +174,7 @@ fn level_from_db(db: i8) -> Result<ToneLevel, Error> {
 }
 
 /// The main zone only takes levels from -6 to +6 dB.
-fn check_main_range(level: ToneLevel) -> Result<(), Error> {
+const fn check_main_range(level: ToneLevel) -> Result<(), Error> {
     if level.is_main_range() {
         Ok(())
     } else {

@@ -228,8 +228,8 @@ impl<'a> DeviceControl<'a> {
         self.send(DeviceSettingValue::IlluminationNext).await
     }
 
-    /// Sets the digital input mode. The text is from the integration of the
-    /// remote. The protocol spec has none.
+    /// Sets the digital input mode. Sends `DC<code>`. Only the older protocol
+    /// specs list this command.
     ///
     /// # Errors
     ///

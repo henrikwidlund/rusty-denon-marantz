@@ -133,7 +133,7 @@ pub(crate) fn same_serial(first: Option<&str>, second: Option<&str>) -> bool {
 
 /// The text without white space at the start and the end. `None` if it is
 /// blank.
-fn non_blank(text: &str) -> Option<&str> {
+pub(crate) fn non_blank(text: &str) -> Option<&str> {
     Some(text.trim()).filter(|t| !t.is_empty())
 }
 

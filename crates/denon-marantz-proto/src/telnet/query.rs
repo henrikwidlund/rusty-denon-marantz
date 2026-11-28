@@ -6,6 +6,7 @@ use crate::brand::Brand;
 use crate::sorted::{self, Keyed};
 use crate::values::PictureMode;
 use crate::zone::Zone;
+use crate::{network_audio, tuner};
 
 /// Asks for the power state of the main zone.
 pub const MAIN_ZONE_POWER_QUERY: &str = "ZM?";
@@ -433,6 +434,20 @@ pub fn query_for_command(line: &str) -> Option<Query> {
         .rev()
         .filter_map(|len| line.get(..len))
         .find_map(|start| sorted::find(&BY_PREFIX, (start, "")))
+}
+
+/// Returns true if a command line saves a preset: a tuner preset
+/// (`TPANMEM`), an HD Radio preset (`TPHDMEM`) or a network audio preset
+/// (`NSC`).
+#[must_use]
+pub fn is_preset_store(line: &str) -> bool {
+    [
+        tuner::STORE_PRESET,
+        tuner::HD_STORE_PRESET,
+        network_audio::STORE_PRESET,
+    ]
+    .iter()
+    .any(|start| line.starts_with(start))
 }
 
 /// The values of [`QUERIES`], sorted by text.
@@ -905,6 +920,27 @@ mod tests {
     use crate::telnet::Command;
 
     const BRANDS: [Brand; 2] = [Brand::Denon, Brand::Marantz];
+
+    #[test]
+    fn preset_store_lines_are_found() {
+        use crate::{NetworkAudioCommand, TunerCommand};
+        for command in [
+            Command::Tuner(TunerCommand::StorePreset(1)),
+            Command::Tuner(TunerCommand::StoreLetteredPreset(56)),
+            Command::Tuner(TunerCommand::HdStorePreset(1)),
+            Command::Tuner(TunerCommand::HdStoreLetteredPreset(56)),
+            Command::NetworkAudio(NetworkAudioCommand::StorePreset(1)),
+        ] {
+            let mut line = String::new();
+            command
+                .write_line(Brand::Denon, Zone::Main, &mut line)
+                .unwrap();
+            assert!(is_preset_store(&line), "{line}");
+        }
+        for line in ["TPAN01", "TPHD01", "NSB00", "NSH", "TPANMEN", ""] {
+            assert!(!is_preset_store(line), "{line}");
+        }
+    }
 
     #[test]
     fn commands_find_the_query_with_the_longest_start() {

@@ -43,8 +43,9 @@ impl ToneLevel {
 
     /// Level in dB.
     #[must_use]
-    pub fn db(self) -> i8 {
-        i8::try_from(self.0).unwrap_or(i8::MAX) - Self::MAX_DB
+    #[allow(clippy::cast_possible_wrap)] // The steps are at most 28.
+    pub const fn db(self) -> i8 {
+        self.0 as i8 - Self::MAX_DB
     }
 
     /// Returns true if the main zone accepts the level: from -6 dB to +6 dB.
@@ -95,6 +96,14 @@ impl fmt::Debug for ToneLevel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The main zone range can be used in const context.
+    const MAIN_DB: (i8, i8) = (ToneLevel::MAIN_MIN.db(), ToneLevel::MAIN_MAX.db());
+
+    #[test]
+    fn main_range_in_db() {
+        assert_eq!(MAIN_DB, (-6, 6));
+    }
 
     #[test]
     fn telnet_codes() {
