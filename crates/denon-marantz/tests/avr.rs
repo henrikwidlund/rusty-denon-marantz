@@ -10,13 +10,13 @@ use common::{
     avr_x_receiver, avr_x_receiver_with_info, builder, config, friendly_name_answer,
     is_friendly_name_request, output_settings_item, receiver_with_audyssey,
     receiver_with_blank_ids, receiver_with_info_and_signal_answers,
-    receiver_with_info_that_refuses_tone_control, receiver_with_signal_answers,
+    receiver_with_info_that_refuses_tone_control, receiver_with_signal_answers, src,
     web_interface_with_pages,
 };
 use denon_marantz::{Avr, Error, ListedQueries, PageStatus, TypeProof, UpdateMethod};
 use denon_marantz_proto::{
     AutoStandby, Availability, Brand, DimmerMode, EcoMode, HdmiOutput, NetworkControl, Power,
-    ReceiverType, SettingsGroup, ToneLevel, Volume, Zone,
+    ReceiverType, SettingsGroup, Source, ToneLevel, Volume, Zone, setting_names,
 };
 
 const OLD_STATUS: &[u8] = include_bytes!(
@@ -102,7 +102,7 @@ async fn update_reads_all_zones_with_one_request() {
     let main = state.zone(Zone::Main);
     assert_eq!(main.power, Some(Power::On));
     assert_eq!(main.auto_standby, Some(AutoStandby::Minutes60));
-    assert_eq!(main.source.as_deref(), Some("MPLAY"));
+    assert_eq!(main.source, Some(src("MPLAY")));
     assert_eq!(main.volume.map(Volume::db), Some(-36.5));
     assert_eq!(main.max_volume.map(Volume::db), Some(-10.0));
     assert_eq!(main.muted, Some(false));
@@ -110,7 +110,7 @@ async fn update_reads_all_zones_with_one_request() {
     let zone2 = state.zone(Zone::Zone2);
     assert_eq!(zone2.power, Some(Power::Off));
     assert_eq!(zone2.auto_standby, Some(AutoStandby::Off));
-    assert_eq!(zone2.source.as_deref(), Some("CD"));
+    assert_eq!(zone2.source, Some(src("CD")));
     assert_eq!(zone2.volume, Some(Volume::MIN));
     assert_eq!(zone2.max_volume, None);
     assert_eq!(zone2.muted, Some(true));
@@ -166,16 +166,16 @@ async fn connects_to_an_older_receiver_with_status_pages() {
     assert_eq!(main.power, Some(Power::On));
     assert_eq!(main.volume.map(Volume::db), Some(-70.0));
     assert_eq!(main.muted, Some(false));
-    assert_eq!(main.source.as_deref(), Some("SAT/CBL"));
+    assert_eq!(main.source, Some(src("SAT/CBL")));
     assert_eq!(main.sound_mode.as_deref(), Some("PLII CINEMA"));
     assert_eq!(state.zone(Zone::Zone2).power, Some(Power::Off));
     assert_eq!(state.zone(Zone::Zone2).volume.map(Volume::db), Some(-58.0));
     // The source lists of the status page.
     let sources = &state.device().sources;
-    assert_eq!(sources.name("SAT/CBL"), Some("CBL/SAT"));
-    assert_eq!(sources.name("MPLAY"), Some("MEDIA PLAYER"));
+    assert_eq!(sources.name(&src("SAT/CBL")), Some("CBL/SAT"));
+    assert_eq!(sources.name(&src("MPLAY")), Some("MEDIA PLAYER"));
     assert_eq!(
-        sources.get("BD").and_then(|source| source.in_use),
+        sources.get(&src("BD")).and_then(|source| source.in_use),
         Some(true)
     );
     assert_eq!(sources.as_slice().len(), 13);
@@ -475,11 +475,11 @@ async fn update_reads_the_source_names_and_the_hidden_sources() {
     avr.update().await.unwrap();
     let state = avr.snapshot();
     let sources = &state.device().sources;
-    // The XML names are the telnet codes in the list.
-    assert_eq!(sources.name("MPLAY"), Some("Apple TV"));
-    assert_eq!(sources.get("MPLAY").unwrap().in_use, Some(true));
-    assert_eq!(sources.name("CD"), None);
-    assert_eq!(sources.get("CD").unwrap().in_use, Some(false));
+    // The XML names give the sources of the list.
+    assert_eq!(sources.name(&src("MPLAY")), Some("Apple TV"));
+    assert_eq!(sources.get(&src("MPLAY")).unwrap().in_use, Some(true));
+    assert_eq!(sources.name(&src("CD")), None);
+    assert_eq!(sources.get(&src("CD")).unwrap().in_use, Some(false));
 }
 
 #[tokio::test]
@@ -637,9 +637,9 @@ async fn source_details_are_read_from_the_web_control_pages() {
     let result = avr.update_source_details().await.unwrap();
     assert!(result.assignments.is_read() && result.names.is_read());
     let state = avr.snapshot();
-    let apple = state.device().sources.get("MPLAY").unwrap();
+    let apple = state.device().sources.get(&src("MPLAY")).unwrap();
     assert_eq!(apple.hdmi_input.as_deref(), Some("2"));
-    let bluray = state.device().sources.get("BD").unwrap();
+    let bluray = state.device().sources.get(&src("BD")).unwrap();
     assert_eq!(bluray.default_name.as_deref(), Some("Blu-ray"));
     assert_eq!(bluray.auto_name.as_deref(), Some("UDP-203"));
     assert_eq!(state.device().sources.max_name_length(), Some(16));
@@ -662,7 +662,7 @@ async fn missing_source_pages_are_skipped_and_a_closed_port_is_an_error() {
     let result = avr.update_source_details().await.unwrap();
     assert!(!result.any_read());
     assert_eq!(result.assignments, PageStatus::NotFound);
-    assert!(avr.snapshot().device().sources.get("MPLAY").is_none());
+    assert!(avr.snapshot().device().sources.get(&src("MPLAY")).is_none());
 
     let port = common::CLOSED_PORT;
     let avr = builder(&receiver, ReceiverType::AvrX)
@@ -780,7 +780,7 @@ async fn settings_availability_are_read_from_the_web_control_pages() {
     let crossovers = state
         .device()
         .settings_availability
-        .item(SettingsGroup::Speakers, "Crossovers")
+        .setting(setting_names::speakers::CROSSOVERS)
         .unwrap();
     assert_eq!(crossovers.availability, Availability::Blocked);
     assert_eq!(crossovers.reason_code, Some(3));
@@ -836,14 +836,14 @@ async fn setting_details_are_read_from_the_detail_pages() {
     let settings = &state.device().settings_availability;
     assert_eq!(
         settings
-            .item(SettingsGroup::SurroundParameters, "DialogControl")
+            .setting(setting_names::surround_parameters::DIALOG_CONTROL)
             .unwrap()
             .availability,
         Availability::NotOffered
     );
     assert_eq!(
         settings
-            .item(SettingsGroup::OutputSettings, "HDMIUpscaler")
+            .setting(setting_names::output_settings::HDMI_UPSCALER)
             .unwrap()
             .availability,
         Availability::Blocked
@@ -998,7 +998,7 @@ async fn the_general_settings_are_read_from_their_pages() {
     let source = first
         .enabled()
         .find(|item| item.kind == TriggerItemKind::Source);
-    assert_eq!(source.unwrap().source, Some("BD"));
+    assert_eq!(source.unwrap().source, Some(Source::Bluray));
 }
 
 #[tokio::test]
@@ -1081,10 +1081,13 @@ async fn update_of_a_2016_receiver_reads_the_signal() {
     assert_eq!(signal.video.input.as_deref(), Some("4K50"));
     // `---` is no signal.
     assert_eq!(signal.video.output, None);
-    // The text of the receiver is trimmed, and the unit of the rate is left out.
+    // The text of the receiver is trimmed, and the rate is read as a number.
     assert_eq!(signal.audio_signal.as_deref(), Some("Dolby Atmos"));
     assert_eq!(signal.audio_sound.as_deref(), Some("Stereo"));
-    assert_eq!(signal.sampling_rate.as_deref(), Some("44.1"));
+    assert_eq!(
+        signal.sampling_rate.map(denon_marantz::SamplingRate::hz),
+        Some(44_100)
+    );
     assert_eq!(signal.channels.input.unwrap().to_string(), "2.0");
     assert_eq!(signal.channels.output.unwrap().to_string(), "2.1.1");
     // Audyssey values that are blank are unknown.

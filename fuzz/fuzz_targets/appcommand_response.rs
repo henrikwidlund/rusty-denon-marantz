@@ -57,7 +57,9 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let mut state = State::new(false);
-    for zone in [Zone::Main, Zone::Zone2, Zone::Zone3] {
+    // The zone fields come before the source names, so that the names search
+    // the sources of the zones again.
+    for zone in Zone::ALL {
         response.extract(&definitions[..expected], zone, |field, value| {
             state.apply_field(zone, field, value);
         });

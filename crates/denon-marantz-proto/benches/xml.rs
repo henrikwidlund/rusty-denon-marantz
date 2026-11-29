@@ -11,8 +11,8 @@ use denon_marantz_proto::appcommand::{
 use denon_marantz_proto::status_page::{Page, extract};
 use denon_marantz_proto::telnet::Command;
 use denon_marantz_proto::{
-    AudioChannelsPage, Brand, DeviceInfo, GroupAvailability, NowPlaying, SettingsGroup, State,
-    VideoSignalPage, Volume, Zone,
+    AudioChannelsPage, Brand, DeviceInfo, GroupAvailability, NowPlaying, SettingsGroup, Source,
+    State, VideoSignalPage, Volume, Zone,
 };
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -130,7 +130,7 @@ fn commands(c: &mut Criterion) {
             for command in [
                 Command::PowerOn,
                 Command::SetVolume(volume),
-                Command::SelectSource("GAME"),
+                Command::SelectSource(&Source::Game),
                 Command::Mute(true),
             ] {
                 line.clear();

@@ -13,7 +13,8 @@ categories = ["network-programming", "parser-implementations"]
 exclude = ["/tests", "/benches"]
 
 [features]
-# Serialize and Deserialize for the types that `denon-marantz` stores in `Info`.
+# Serialize and Deserialize for the types that `denon-marantz` stores in `Info`,
+# and for `Source`, `ListedQuery` and `SamplingRate`.
 serde = ["dep:serde"]
 
 [dependencies]
@@ -25,6 +26,7 @@ thiserror.workspace = true
 allocation-counter.workspace = true
 criterion.workspace = true
 proptest.workspace = true
+serde_json.workspace = true
 
 [[bench]]
 name = "telnet"

@@ -2,6 +2,8 @@
 //! with a documented range must stay in it.
 #![no_main]
 
+mod checks;
+
 use denon_marantz_proto::{
     AudioChannelsPage, BassSettings, GeneralPage, GroupAvailability, InputAssignment,
     LfeDistribution, Playback2Ch, SettingsGroup, SourceLevels, SourceNames, SpeakerTable, State,
@@ -74,4 +76,5 @@ fuzz_target!(|data: &[u8]| {
         }
         let _ = state.apply_source_levels(levels);
     }
+    checks::check_sources(&state);
 });

@@ -11,11 +11,11 @@ use common::{
     LOOPBACK_V6, LogBuffer, Reply, appcommand0300_answer, avr_x_receiver, avr_x_receiver_on,
     avr_x_receiver_with_info, avr_x_receiver_with_pages, builder, contains, fake_group_queries,
     fake_receiver_gets, output_settings_item, quick_follow_up, receiver_with_audyssey,
-    receiver_with_info_and_signal_answers, wait_until,
+    receiver_with_info_and_signal_answers, src, wait_until,
 };
 use denon_marantz::{
     Ask, AskWait, Avr, Blocker, Command, Error, Feature, PageStatus, Query, QueryGroup,
-    SettingStatus, SkipReason, TelnetConfig, TelnetEvent, TelnetStatus, ToneBlocker,
+    SettingStatus, SkipReason, Source, TelnetConfig, TelnetEvent, TelnetStatus, ToneBlocker,
 };
 use denon_marantz_proto::telnet::{Event, EventZone, group_queries, state_queries};
 use denon_marantz_proto::{
@@ -163,7 +163,7 @@ async fn settings_commands_over_http_read_no_settings_while_telnet_is_open() {
     avr.http_send(Zone::Main, Command::Raw("PSCINEMA EQ.OFF"))
         .await
         .unwrap();
-    avr.http_send(Zone::Main, Command::SelectSource("GAME"))
+    avr.http_send(Zone::Main, Command::SelectSource(&Source::Game))
         .await
         .unwrap();
     // Longer than the reads after the commands take.
@@ -222,7 +222,7 @@ async fn events_change_the_state() {
     let main = state.zone(Zone::Main);
     assert_eq!(main.volume.map(Volume::db), Some(-36.5));
     assert_eq!(main.muted, Some(true));
-    assert_eq!(main.source.as_deref(), Some("GAME"));
+    assert_eq!(main.source, Some(Source::Game));
     assert_eq!(main.sound_mode.as_deref(), Some("DOLBY ATMOS"));
     assert_eq!(state.zone(Zone::Zone2).power, Some(Power::On));
 }
@@ -1125,7 +1125,7 @@ async fn send_writes_the_command_for_the_zone() {
     avr.telnet_send(Zone::Zone2, Command::Mute(true))
         .await
         .unwrap();
-    avr.telnet_send(Zone::Main, Command::SelectSource("GAME"))
+    avr.telnet_send(Zone::Main, Command::SelectSource(&Source::Game))
         .await
         .unwrap();
     wait_until("the commands", || {
@@ -1464,7 +1464,7 @@ async fn zone_methods_send_the_commands_of_the_zone() {
     main.select_sound_mode("MOVIE").await.unwrap();
     zone2.set_mute(true).await.unwrap();
     zone2.volume_up().await.unwrap();
-    zone2.select_source("GAME").await.unwrap();
+    zone2.select_source(&Source::Game).await.unwrap();
     zone2.power_standby().await.unwrap();
     wait_until("the commands", || sent(&telnet).len() >= 7).await;
     let commands: Vec<String> = sent(&telnet)
@@ -1502,7 +1502,10 @@ async fn zone_methods_refuse_what_cannot_work() {
         );
         assert!(error.is_invalid_input());
     }
-    let error = zone2.select_source("").await.unwrap_err();
+    let error = zone2
+        .select_source(&Source::Other("".into()))
+        .await
+        .unwrap_err();
     assert_invalid_text(&error);
     // Only the queries after the connect went out.
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1793,8 +1796,15 @@ async fn device_methods_send_their_commands() {
     device.set_eco_mode(EcoMode::Auto).await.unwrap();
     device.set_remote_lock(true).await.unwrap();
     device.set_video_select(false).await.unwrap();
-    device.select_video_source("GAME").await.unwrap();
-    device.select_record_source("CD").await.unwrap();
+    device.select_video_source(&Source::Game).await.unwrap();
+    device.select_last_video_source().await.unwrap();
+    device.select_record_source(&Source::Cd).await.unwrap();
+    device.end_record_select().await.unwrap();
+    let error = device
+        .select_video_source(&Source::AirPlay)
+        .await
+        .unwrap_err();
+    assert!(error.is_invalid_input(), "{error:?}");
     device
         .set_panel_lock(PanelLock::PanelAndVolume)
         .await
@@ -1820,7 +1830,7 @@ async fn device_methods_send_their_commands() {
         .await
         .unwrap_err();
     assert!(error.is_unsupported(), "{error:?}");
-    wait_until("the commands", || commands_sent(&telnet).len() >= 14).await;
+    wait_until("the commands", || commands_sent(&telnet).len() >= 16).await;
     assert_eq!(
         commands_sent(&telnet),
         [
@@ -1830,7 +1840,9 @@ async fn device_methods_send_their_commands() {
             "SYREMOTE LOCK ON",
             "SVOFF",
             "SVGAME",
+            "SVLAST",
             "SRCD",
+            "SRSOURCE",
             "SYPANEL+V LOCK ON",
             "SYPANEL LOCK OFF",
             "MNCHL",
@@ -2859,16 +2871,16 @@ async fn source_events_fill_the_source_list() {
         avr.snapshot()
             .device()
             .sources
-            .get("TV")
+            .get(&src("TV"))
             .is_some_and(|source| source.in_use.is_some())
     })
     .await;
     let state = avr.snapshot();
     let sources = &state.device().sources;
-    assert_eq!(sources.name("MPLAY"), Some("Apple TV"));
-    assert_eq!(sources.name("TV"), Some("TV Audio"));
-    assert_eq!(sources.get("MPLAY").unwrap().in_use, Some(true));
-    assert_eq!(sources.get("TV").unwrap().in_use, Some(false));
+    assert_eq!(sources.name(&src("MPLAY")), Some("Apple TV"));
+    assert_eq!(sources.name(&src("TV")), Some("TV Audio"));
+    assert_eq!(sources.get(&src("MPLAY")).unwrap().in_use, Some(true));
+    assert_eq!(sources.get(&src("TV")).unwrap().in_use, Some(false));
     let change = changes.recv().await.unwrap();
     assert_eq!(change.setting, Setting::Sources);
 }
@@ -2897,7 +2909,7 @@ async fn now_playing_is_read_for_the_source_that_plays() {
     avr.telnet_connect().await.unwrap();
     let source = |name: &'static str| {
         wait_until("the source", || {
-            avr.snapshot().zone(Zone::Main).source.as_deref() == Some(name)
+            avr.snapshot().zone(Zone::Main).source == Some(src(name))
         })
     };
 
@@ -2979,7 +2991,7 @@ async fn an_ipv6_host_works_with_and_without_brackets() {
         avr.telnet_connect().await.unwrap();
         telnet.send(b"SINET\r");
         wait_until("the source", || {
-            avr.snapshot().zone(Zone::Main).source.as_deref() == Some("NET")
+            avr.snapshot().zone(Zone::Main).source == Some(src("NET"))
         })
         .await;
         let cover = avr.artwork_url().unwrap();
@@ -2996,21 +3008,21 @@ async fn now_playing_is_requested_for_the_source_that_plays() {
     // Nothing plays: nothing is sent.
     telnet.send(b"SICD\r");
     wait_until("the source", || {
-        avr.snapshot().zone(Zone::Main).source.as_deref() == Some("CD")
+        avr.snapshot().zone(Zone::Main).source == Some(src("CD"))
     })
     .await;
     avr.telnet_refresh_now_playing().await.unwrap();
     assert_eq!(asked("NSE\r"), 0);
     telnet.send(b"SINET\r");
     wait_until("the source", || {
-        avr.snapshot().zone(Zone::Main).source.as_deref() == Some("NET")
+        avr.snapshot().zone(Zone::Main).source == Some(src("NET"))
     })
     .await;
     avr.telnet_refresh_now_playing().await.unwrap();
     wait_until("the request", || telnet.received().contains("NSE\r")).await;
     telnet.send(b"SITUNER\r");
     wait_until("the source", || {
-        avr.snapshot().zone(Zone::Main).source.as_deref() == Some("TUNER")
+        avr.snapshot().zone(Zone::Main).source == Some(src("TUNER"))
     })
     .await;
     avr.telnet_refresh_now_playing().await.unwrap();
@@ -3036,7 +3048,7 @@ async fn refresh_uses_telnet_when_it_is_open_and_the_page_when_it_is_not() {
     avr.telnet_connect().await.unwrap();
     telnet.send(b"SINET\r");
     wait_until("the source", || {
-        avr.snapshot().zone(Zone::Main).source.as_deref() == Some("NET")
+        avr.snapshot().zone(Zone::Main).source == Some(src("NET"))
     })
     .await;
     avr.refresh_now_playing().await.unwrap();
@@ -3900,7 +3912,7 @@ async fn a_dab_tuner_is_asked_for_its_status_with_the_tuner() {
     // `SYSDA ?` ends with the same text.
     assert!(telnet.received().contains("\rDA ?\r"));
     wait_until("the source", || {
-        avr.snapshot().zone(Zone::Main).source.as_deref() == Some("TUNER")
+        avr.snapshot().zone(Zone::Main).source == Some(src("TUNER"))
     })
     .await;
     avr.telnet_refresh_now_playing().await.unwrap();

@@ -2,8 +2,8 @@
 
 use denon_marantz_proto::telnet::Command;
 use denon_marantz_proto::{
-    AutoStandby, MuteLevel, PowerOnVolume, RemoteKey, Sleep, SoundModeEntry, ToneLevel, Volume,
-    VolumeDisplay, VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio, ZoneSettingValue,
+    AutoStandby, MuteLevel, PowerOnVolume, RemoteKey, Sleep, SoundModeEntry, Source, ToneLevel,
+    Volume, VolumeDisplay, VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio, ZoneSettingValue,
 };
 
 use crate::avr::Avr;
@@ -143,14 +143,15 @@ impl<'a> ZoneControl<'a> {
         self.send(Command::VolumeDown).await
     }
 
-    /// Selects a source by its telnet name, for example `GAME`.
+    /// Selects a source, for example [`Source::Game`].
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidCommand`] if the name is empty or has a control
-    /// character. See also [`ZoneControl`].
-    pub async fn select_source(&self, name: &str) -> Result<(), Error> {
-        self.send(Command::SelectSource(name)).await
+    /// Returns [`Error::InvalidCommand`] for a source without a telnet name,
+    /// see [`Source::select_text`], or for a [`Source::Other`] whose text is
+    /// empty or has a control character. See also [`ZoneControl`].
+    pub async fn select_source(&self, source: &Source) -> Result<(), Error> {
+        self.send(Command::SelectSource(source)).await
     }
 
     /// Calls quick select 1 to 6 of the zone. A Marantz receiver calls it
@@ -191,7 +192,8 @@ impl<'a> ZoneControl<'a> {
     /// Returns [`Error::NoSoundMode`], and sends nothing, for another zone.
     /// See also [`ZoneControl`].
     pub async fn sound_mode_next(&self) -> Result<(), Error> {
-        self.select_sound_mode("RIGHT").await
+        self.check_sound_mode_zone()?;
+        self.send(Command::SoundModeNext).await
     }
 
     /// Selects the previous sound mode of the list of the receiver. Main zone
@@ -202,10 +204,13 @@ impl<'a> ZoneControl<'a> {
     /// Returns [`Error::NoSoundMode`], and sends nothing, for another zone.
     /// See also [`ZoneControl`].
     pub async fn sound_mode_previous(&self) -> Result<(), Error> {
-        self.select_sound_mode("LEFT").await
+        self.check_sound_mode_zone()?;
+        self.send(Command::SoundModePrevious).await
     }
 
-    /// Selects a sound mode by name, for example `MOVIE`.
+    /// Selects a sound mode by name, for example `MOVIE`. The name is sent as
+    /// it is. [`select_sound_mode_entry`](Self::select_sound_mode_entry)
+    /// selects a mode from the list of the receiver.
     ///
     /// # Errors
     ///
@@ -214,10 +219,17 @@ impl<'a> ZoneControl<'a> {
     /// [`Error::InvalidCommand`] if the name is empty or has a control
     /// character. See also [`ZoneControl`].
     pub async fn select_sound_mode(&self, name: &str) -> Result<(), Error> {
-        if self.zone != Zone::Main {
-            return Err(Error::NoSoundMode(self.zone));
-        }
+        self.check_sound_mode_zone()?;
         self.send(Command::SelectSoundMode(name)).await
+    }
+
+    /// Returns [`Error::NoSoundMode`] for a zone other than the main zone:
+    /// only the main zone has a sound mode.
+    const fn check_sound_mode_zone(&self) -> Result<(), Error> {
+        match self.zone {
+            Zone::Main => Ok(()),
+            zone => Err(Error::NoSoundMode(zone)),
+        }
     }
 
     /// Selects a sound mode that the receiver offers, from the list in the
@@ -232,9 +244,7 @@ impl<'a> ZoneControl<'a> {
     /// than the main zone. Returns [`Error::UnknownSoundMode`], and sends
     /// nothing, if the library has no code for the name of the mode.
     pub async fn select_sound_mode_entry(&self, entry: &SoundModeEntry) -> Result<(), Error> {
-        if self.zone != Zone::Main {
-            return Err(Error::NoSoundMode(self.zone));
-        }
+        self.check_sound_mode_zone()?;
         let code = entry
             .code()
             .ok_or_else(|| Error::UnknownSoundMode(entry.name.clone()))?;

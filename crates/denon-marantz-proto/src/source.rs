@@ -1,229 +1,305 @@
-//! Input source names.
+//! Input sources.
 //!
-//! Receivers report the display names of inputs in XML and the short names on
-//! telnet. These functions convert between them.
+//! Receivers report a source by its telnet name, for example `BD`, by its
+//! display name, for example `Internet Radio`, or by its name in the XML of
+//! the web interface, for example `Blu-ray`. [`Source`] is one value for all
+//! of these names.
+
+use core::fmt;
 
 use crate::now_playing::PlayingKind;
 
-/// Telnet source name for an input name from XML.
-///
-/// Returns the input unchanged if there is no special mapping.
-#[must_use]
-pub fn xml_to_telnet_source(name: &str) -> &str {
-    match name {
-        "TV AUDIO" => "TV",
-        "iPod/USB" => "USB/IPOD",
-        "Bluetooth" => "BT",
-        "Blu-ray" => "BD",
-        "CBL/SAT" => "SAT/CBL",
-        "NETWORK" => "NET",
-        "Media Player" => "MPLAY",
-        "AUX" => "AUX1",
-        "Tuner" | "FM" => "TUNER",
-        "SpotifyConnect" => "Spotify Connect",
-        other => other,
-    }
-}
+const NET: Option<PlayingKind> = Some(PlayingKind::NetAudio);
+const TUNER: Option<PlayingKind> = Some(PlayingKind::Tuner);
+const HD: Option<PlayingKind> = Some(PlayingKind::HdRadio);
+const NONE: Option<PlayingKind> = None;
 
-/// Telnet source names and their display names.
-const DISPLAY_NAMES: [(&str, &str); 5] = [
-    ("FAVORITES", "Favorites"),
-    ("FLICKR", "Flickr"),
-    ("IRADIO", "Internet Radio"),
-    ("SERVER", "Media Server"),
-    ("SPOTIFY", "Spotify"),
-];
+/// Defines [`Source`] from one table. Each row has the telnet name (`None` if
+/// no telnet name is known), the display name, the other names that
+/// receivers use for the source, and what the source plays.
+macro_rules! sources {
+    (
+        $(
+            $(#[$meta:meta])*
+            $variant:ident => $code:expr, $display:literal, [$($alias:literal),*], $kind:ident;
+        )+
+    ) => {
+        /// An input source.
+        ///
+        /// [`Source::from_name`] reads any name of a source. Two values are
+        /// equal if they are the same source, whatever name the receiver used.
+        /// The two telnet names of internet radio are two values:
+        /// [`Source::InternetRadio`] and [`Source::InternetRadioIrp`], see
+        /// [`Source::is_same`].
+        ///
+        /// With the `serde` feature a source is stored as its
+        /// [`Source::display_name`] and read with [`Source::from_name`].
+        /// [`Source::InternetRadioIrp`] is read back as
+        /// [`Source::InternetRadio`], see [`Source::is_same`].
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum Source {
+            $( $(#[$meta])* $variant, )+
+            /// A source that this type does not know, or a name that the user
+            /// gave a source, as the receiver wrote it. Spaces at the end are
+            /// removed. Use [`Source::from_name`] to make one: a value made
+            /// by hand with the name of a known source is not equal to that
+            /// source.
+            Other(Box<str>),
+        }
 
-/// Display name for a telnet source name.
-///
-/// Returns the input unchanged if there is no special mapping.
-#[must_use]
-pub fn telnet_to_display_source(code: &str) -> &str {
-    // `IRP` is a second name of internet radio.
-    if code == "IRP" {
-        return "Internet Radio";
-    }
-    DISPLAY_NAMES
-        .iter()
-        .find(|(telnet, _)| *telnet == code)
-        .map_or(code, |(_, display)| display)
-}
+        impl Source {
+            /// All sources that this type knows.
+            pub const KNOWN: &[Self] = &[ $( Self::$variant, )+ ];
 
-/// The source text that the state keeps for the telnet name of an `SI`
-/// event, for example `Internet Radio` for `IRADIO`. Spaces at the end are
-/// ignored. `None` for an empty name.
-#[must_use]
-pub fn source_text(code: &str) -> Option<&str> {
-    let code = code.trim_end();
-    (!code.is_empty()).then(|| telnet_to_display_source(code))
-}
+            /// The telnet name of a known source. `None` for
+            /// [`Source::Other`] and for a source without a known telnet name.
+            #[must_use]
+            pub const fn telnet_name(&self) -> Option<&'static str> {
+                match self {
+                    $( Self::$variant => $code, )+
+                    Self::Other(_) => None,
+                }
+            }
 
-/// Returns true if a source of the state is the source with this telnet
-/// name.
-///
-/// The state keeps a source by its telnet name, by its display name
-/// (see [`source_text`]) or, after an HTTP read, by its XML name (see
-/// [`xml_to_telnet_source`]). Spaces at the end are ignored. A name that the
-/// user gave the source does not match.
-#[must_use]
-pub fn source_matches(state_source: &str, code: &str) -> bool {
-    let Some(text) = source_text(code) else {
-        return false;
+            /// The name to show, for example `Internet Radio` for `IRADIO`.
+            /// It is the telnet name if the source has no other display name,
+            /// and the text of [`Source::Other`].
+            #[must_use]
+            pub fn display_name(&self) -> &str {
+                match self {
+                    $( Self::$variant => $display, )+
+                    Self::Other(text) => text,
+                }
+            }
+
+            /// Other names that receivers use for a known source, for example
+            /// `Blu-ray` for `BD`.
+            #[must_use]
+            pub const fn other_names(&self) -> &'static [&'static str] {
+                match self {
+                    $( Self::$variant => &[$($alias),*], )+
+                    Self::Other(_) => &[],
+                }
+            }
+
+            /// What the source plays, if it reports it.
+            #[must_use]
+            pub const fn playing_kind(&self) -> Option<PlayingKind> {
+                match self {
+                    $( Self::$variant => $kind, )+
+                    Self::Other(_) => None,
+                }
+            }
+        }
     };
-    let code = code.trim_end();
-    let state_source = state_source.trim_end();
-    state_source == code || state_source == text || xml_to_telnet_source(state_source) == code
 }
 
-/// Telnet command code to select a source by its display name.
-#[must_use]
-pub fn display_to_select_code(name: &str) -> Option<&'static str> {
-    // Online music is selected as `NET`.
-    if name == "Online Music" {
-        return Some("NET");
+sources! {
+    /// `CD`.
+    Cd => Some("CD"), "CD", [], NONE;
+    /// `PHONO`.
+    Phono => Some("PHONO"), "PHONO", [], NONE;
+    /// `TUNER`. The XML names are `Tuner` and `FM`.
+    Tuner => Some("TUNER"), "TUNER", ["Tuner", "FM"], TUNER;
+    /// `DVD`.
+    Dvd => Some("DVD"), "DVD", [], NONE;
+    /// `BD`. The XML name is `Blu-ray`.
+    Bluray => Some("BD"), "BD", ["Blu-ray"], NONE;
+    /// `TV`. The XML name is `TV AUDIO`.
+    Tv => Some("TV"), "TV", ["TV AUDIO"], NONE;
+    /// `SAT/CBL`. The XML name is `CBL/SAT`.
+    SatCbl => Some("SAT/CBL"), "SAT/CBL", ["CBL/SAT"], NONE;
+    /// `MPLAY`. The XML name is `Media Player`.
+    MediaPlayer => Some("MPLAY"), "MPLAY", ["Media Player"], NONE;
+    /// `GAME`.
+    Game => Some("GAME"), "GAME", [], NONE;
+    /// `GAME1`.
+    Game1 => Some("GAME1"), "GAME1", [], NONE;
+    /// `GAME2`.
+    Game2 => Some("GAME2"), "GAME2", [], NONE;
+    /// `8K`.
+    EightK => Some("8K"), "8K", [], NONE;
+    /// `HDRADIO`. The XML name is `HD Radio`.
+    HdRadio => Some("HDRADIO"), "HDRADIO", ["HD Radio"], HD;
+    /// `NET`. The XML name is `NETWORK`, and some receivers show it as
+    /// `Online Music`.
+    Net => Some("NET"), "NET", ["NETWORK", "Online Music"], NET;
+    /// `SPOTIFY`, shown as `Spotify`.
+    Spotify => Some("SPOTIFY"), "Spotify", [], NET;
+    /// `PANDORA`. That it reports what plays is not proven by a spec or a
+    /// capture.
+    Pandora => Some("PANDORA"), "PANDORA", [], NET;
+    /// `SIRIUSXM`. That it reports what plays is not proven by a spec or a
+    /// capture.
+    SiriusXm => Some("SIRIUSXM"), "SIRIUSXM", [], NET;
+    /// `SOURCE`: the source of the main zone, for zone 2 and zone 3. It
+    /// means nothing for the main zone. For the recording output it is the
+    /// same as [`Command::RecordSourceOff`](crate::telnet::Command::RecordSourceOff).
+    /// For video select on older Marantz receivers it is the video of the
+    /// selected source.
+    MainSource => Some("SOURCE"), "SOURCE", [], NONE;
+    /// `LASTFM`. That it reports what plays is not proven by a spec or a
+    /// capture.
+    LastFm => Some("LASTFM"), "LASTFM", [], NET;
+    /// `FLICKR`, shown as `Flickr`.
+    Flickr => Some("FLICKR"), "Flickr", [], NET;
+    /// `IRADIO`, shown as `Internet Radio`.
+    InternetRadio => Some("IRADIO"), "Internet Radio", [], NET;
+    /// `IRP`, a second telnet name of internet radio, shown as
+    /// `Internet Radio`.
+    InternetRadioIrp => Some("IRP"), "Internet Radio", [], NET;
+    /// `SERVER`, shown as `Media Server`.
+    MediaServer => Some("SERVER"), "Media Server", [], NET;
+    /// `FAVORITES`, shown as `Favorites`.
+    Favorites => Some("FAVORITES"), "Favorites", [], NET;
+    /// `AUX1`. The XML name is `AUX`.
+    Aux1 => Some("AUX1"), "AUX1", ["AUX"], NONE;
+    /// `AUX2`.
+    Aux2 => Some("AUX2"), "AUX2", [], NONE;
+    /// `AUX3`.
+    Aux3 => Some("AUX3"), "AUX3", [], NONE;
+    /// `AUX4`.
+    Aux4 => Some("AUX4"), "AUX4", [], NONE;
+    /// `AUX5`.
+    Aux5 => Some("AUX5"), "AUX5", [], NONE;
+    /// `AUX6`.
+    Aux6 => Some("AUX6"), "AUX6", [], NONE;
+    /// `AUX7`.
+    Aux7 => Some("AUX7"), "AUX7", [], NONE;
+    /// `BT`. The XML name is `Bluetooth`.
+    Bluetooth => Some("BT"), "BT", ["Bluetooth"], NET;
+    /// `USB/IPOD`. The XML name is `iPod/USB`.
+    UsbIpod => Some("USB/IPOD"), "USB/IPOD", ["iPod/USB"], NET;
+    /// `USB DIRECT`. USB, iPod and their direct modes use the network audio
+    /// display.
+    UsbDirect => Some("USB DIRECT"), "USB DIRECT", [], NET;
+    /// `IPOD DIRECT`. It uses the network audio display.
+    IpodDirect => Some("IPOD DIRECT"), "IPOD DIRECT", [], NET;
+    /// `CDR`. Older Marantz receivers.
+    Cdr => Some("CDR"), "CDR", [], NONE;
+    /// `FVP`. Older Marantz receivers.
+    Fvp => Some("FVP"), "FVP", [], NONE;
+    /// `IPD`. Older Marantz receivers. It uses the network audio display.
+    Ipd => Some("IPD"), "IPD", [], NET;
+    /// `MXPORT`. Older Marantz receivers. The XML name is `M-XPORT`.
+    MxPort => Some("MXPORT"), "MXPORT", ["M-XPORT"], NONE;
+    /// `NAPSTER`. Older Marantz receivers. That it reports what plays is not
+    /// proven by a spec or a capture.
+    Napster => Some("NAPSTER"), "NAPSTER", [], NET;
+    /// `OTP`. Older Marantz receivers.
+    Otp => Some("OTP"), "OTP", [], NONE;
+    /// `RHAPSODY`. Older Marantz receivers. That it reports what plays is not
+    /// proven by a spec or a capture.
+    Rhapsody => Some("RHAPSODY"), "RHAPSODY", [], NET;
+    /// `SAT`. Older Marantz receivers.
+    Sat => Some("SAT"), "SAT", [], NONE;
+    /// `SIRIUS`. Older Marantz receivers.
+    Sirius => Some("SIRIUS"), "SIRIUS", [], NONE;
+    /// `USB`. Older Marantz receivers. It uses the network audio display.
+    Usb => Some("USB"), "USB", [], NET;
+    /// `V.AUX`. Older Marantz receivers.
+    VAux => Some("V.AUX"), "V.AUX", [], NONE;
+    /// `VCR`. Older Marantz receivers.
+    Vcr => Some("VCR"), "VCR", [], NONE;
+    /// `AirPlay`. No telnet name is known.
+    AirPlay => None, "AirPlay", [], NET;
+    /// `Spotify Connect`. The XML name is `SpotifyConnect`. No telnet name is
+    /// known.
+    SpotifyConnect => None, "Spotify Connect", ["SpotifyConnect"], NET;
+    /// `Music Server`. No telnet name is known.
+    MusicServer => None, "Music Server", [], NET;
+    /// `NET/USB`. Older Marantz receivers.
+    NetUsb => Some("NET/USB"), "NET/USB", [], NET;
+}
+
+impl Source {
+    /// The known source with this telnet name, for example `BD`. Upper and
+    /// lower case are not the same. `None` for any other text.
+    #[must_use]
+    pub fn from_telnet(name: &str) -> Option<Self> {
+        Self::KNOWN
+            .iter()
+            .find(|source| source.telnet_name() == Some(name))
+            .cloned()
     }
-    DISPLAY_NAMES
-        .iter()
-        .find(|(_, display)| *display == name)
-        .map(|(telnet, _)| *telnet)
-}
 
-/// Source names that receivers accept on telnet.
-pub const TELNET_SOURCES: &[&str] = &[
-    "CD",
-    "PHONO",
-    "TUNER",
-    "DVD",
-    "BD",
-    "TV",
-    "SAT/CBL",
-    "MPLAY",
-    "GAME",
-    "GAME1",
-    "GAME2",
-    "8K",
-    "HDRADIO",
-    "NET",
-    "SPOTIFY",
-    "PANDORA",
-    "SIRIUSXM",
-    "SOURCE",
-    "LASTFM",
-    "FLICKR",
-    "IRADIO",
-    "IRP",
-    "SERVER",
-    "FAVORITES",
-    "AUX1",
-    "AUX2",
-    "AUX3",
-    "AUX4",
-    "AUX5",
-    "AUX6",
-    "AUX7",
-    "BT",
-    "USB/IPOD",
-    "USB DIRECT",
-    "IPOD DIRECT",
-    // Older Marantz receivers.
-    "CDR",
-    "FVP",
-    "IPD",
-    "MXPORT",
-    "NAPSTER",
-    "OTP",
-    "RHAPSODY",
-    "SAT",
-    "SIRIUS",
-    "USB",
-    "V.AUX",
-    "VCR",
-];
+    /// The source with this name: a telnet name, a display name or another
+    /// name of a known source, for example `Blu-ray` for [`Source::Bluray`].
+    /// ASCII upper and lower case are the same. Spaces at the end are
+    /// ignored. Any other text gives [`Source::Other`]. `None` for an empty
+    /// name.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.trim_end();
+        if name.is_empty() {
+            return None;
+        }
+        let found = Self::KNOWN.iter().find(|source| source.has_name(name));
+        Some(found.cloned().unwrap_or_else(|| Self::Other(name.into())))
+    }
 
-/// Returns true if receivers accept the name as a telnet source.
-#[must_use]
-pub fn is_telnet_source(name: &str) -> bool {
-    TELNET_SOURCES.contains(&name)
-}
+    /// Returns true if `name` is a name of the source, as in
+    /// [`Source::from_name`]. For [`Source::Other`] the text must be the same,
+    /// with the same case. Spaces at the end are ignored.
+    #[must_use]
+    pub fn has_name(&self, name: &str) -> bool {
+        let name = name.trim_end();
+        if let Self::Other(text) = self {
+            return **text == *name;
+        }
+        self.telnet_name()
+            .is_some_and(|code| code.eq_ignore_ascii_case(name))
+            || self.display_name().eq_ignore_ascii_case(name)
+            || self
+                .other_names()
+                .iter()
+                .any(|other| other.eq_ignore_ascii_case(name))
+    }
 
-/// Returns true for sources that play network audio. The name can be a
-/// display name or a telnet name. Some XML names are listed too. Use
-/// [`playing_kind`] to map all XML names.
-#[must_use]
-pub fn is_netaudio_source(name: &str) -> bool {
-    matches!(
-        name,
-        "AirPlay"
-            | "Online Music"
-            | "Media Server"
-            | "iPod/USB"
-            | "USB/IPOD"
-            | "Bluetooth"
-            | "BT"
-            | "Internet Radio"
-            | "IRADIO"
-            | "IRP"
-            | "SERVER"
-            | "Favorites"
-            | "FAVORITES"
-            | "SpotifyConnect"
-            | "Spotify Connect"
-            | "Spotify"
-            | "SPOTIFY"
-            | "Flickr"
-            | "FLICKR"
-            | "NET/USB"
-            | "Music Server"
-            | "NETWORK"
-            | "NET"
-            // USB, iPod and their direct modes use the network audio display.
-            | "USB"
-            | "IPD"
-            | "USB DIRECT"
-            | "IPOD DIRECT"
-            // Not proven by a spec or a capture.
-            | "PANDORA"
-            | "SIRIUSXM"
-            | "LASTFM"
-            | "NAPSTER"
-            | "RHAPSODY"
-    )
-}
+    /// The text that selects the source on telnet: the telnet name of a known
+    /// source, or the text of [`Source::Other`]. `None` for a known source
+    /// without a telnet name.
+    #[must_use]
+    pub fn select_text(&self) -> Option<&str> {
+        match self {
+            Self::Other(text) => Some(text),
+            known => known.telnet_name(),
+        }
+    }
 
-/// Returns true for the tuner source. The XML name `Tuner` is listed too. Use
-/// [`playing_kind`] to map all XML names.
-#[must_use]
-pub fn is_tuner_source(name: &str) -> bool {
-    matches!(name, "Tuner" | "TUNER")
-}
+    /// Returns true if both are the same input: equal, or the two telnet
+    /// names of internet radio ([`Source::InternetRadio`] and
+    /// [`Source::InternetRadioIrp`]).
+    #[must_use]
+    pub fn is_same(&self, other: &Self) -> bool {
+        self == other
+            || matches!(
+                (self, other),
+                (Self::InternetRadio, Self::InternetRadioIrp)
+                    | (Self::InternetRadioIrp, Self::InternetRadio)
+            )
+    }
 
-/// Returns true for the HD radio source.
-#[must_use]
-pub fn is_hd_tuner_source(name: &str) -> bool {
-    matches!(name, "HD Radio" | "HDRADIO")
-}
-
-/// What a source plays, if it reports it. The name can be a display name, an
-/// XML name or a telnet name.
-#[must_use]
-pub fn playing_kind(name: &str) -> Option<PlayingKind> {
-    let name = xml_to_telnet_source(name);
-    if is_netaudio_source(name) {
-        Some(PlayingKind::NetAudio)
-    } else if is_tuner_source(name) {
-        Some(PlayingKind::Tuner)
-    } else if is_hd_tuner_source(name) {
-        Some(PlayingKind::HdRadio)
-    } else {
-        None
+    /// Returns true for a source that reports what is playing, see
+    /// [`Source::playing_kind`].
+    #[must_use]
+    pub const fn reports_playing(&self) -> bool {
+        self.playing_kind().is_some()
     }
 }
 
-/// Returns true for sources that report what is playing. The name can be a
-/// display name, an XML name or a telnet name.
-#[must_use]
-pub fn is_playing_source(name: &str) -> bool {
-    playing_kind(name).is_some()
+/// The source with a name, for tests.
+#[cfg(test)]
+pub(crate) fn src(name: &str) -> Source {
+    Source::from_name(name).unwrap()
+}
+
+impl fmt::Display for Source {
+    /// Writes [`Source::display_name`].
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.display_name())
+    }
 }
 
 #[cfg(test)]
@@ -231,62 +307,91 @@ mod tests {
     use super::*;
 
     #[test]
-    fn xml_names_map_to_telnet() {
-        assert_eq!(xml_to_telnet_source("Blu-ray"), "BD");
-        assert_eq!(xml_to_telnet_source("FM"), "TUNER");
-        assert_eq!(xml_to_telnet_source("Game"), "Game");
+    fn names_give_the_same_source() {
+        for name in ["BD", "Blu-ray", "bd", "BD  "] {
+            assert_eq!(Source::from_name(name), Some(Source::Bluray), "{name}");
+        }
+        assert_eq!(Source::from_name("FM"), Some(Source::Tuner));
+        assert_eq!(Source::from_name("CBL/SAT"), Some(Source::SatCbl));
+        assert_eq!(
+            Source::from_name("Internet Radio"),
+            Some(Source::InternetRadio)
+        );
+        assert_eq!(Source::from_name("Online Music"), Some(Source::Net));
+        assert_eq!(Source::from_name("Game"), Some(Source::Game));
+        assert_eq!(
+            Source::from_name("Apple TV "),
+            Some(Source::Other("Apple TV".into()))
+        );
+        assert_eq!(Source::from_name("   "), None);
+        assert_eq!(Source::from_name(""), None);
     }
 
     #[test]
-    fn telnet_names_map_to_display() {
-        assert_eq!(telnet_to_display_source("IRP"), "Internet Radio");
-        assert_eq!(telnet_to_display_source("CD"), "CD");
+    fn telnet_names_are_exact() {
+        assert_eq!(Source::from_telnet("SAT/CBL"), Some(Source::SatCbl));
+        assert_eq!(Source::from_telnet("IRP"), Some(Source::InternetRadioIrp));
+        assert_eq!(Source::from_telnet("V.AUX"), Some(Source::VAux));
+        assert_eq!(Source::from_telnet("sat/cbl"), None);
+        assert_eq!(Source::from_telnet("Blu-ray"), None);
+        assert_eq!(Source::from_telnet("AirPlay"), None);
     }
 
     #[test]
-    fn source_text_trims_and_maps() {
-        assert_eq!(source_text("IRADIO  "), Some("Internet Radio"));
-        assert_eq!(source_text("CD"), Some("CD"));
-        assert_eq!(source_text("   "), None);
-        assert_eq!(source_text(""), None);
+    fn display_names() {
+        assert_eq!(Source::InternetRadioIrp.display_name(), "Internet Radio");
+        assert_eq!(Source::Cd.display_name(), "CD");
+        assert_eq!(Source::Spotify.to_string(), "Spotify");
+        assert_eq!(Source::Other("Kitchen".into()).to_string(), "Kitchen");
     }
 
     #[test]
-    fn state_sources_match_telnet_names() {
-        assert!(source_matches("CD", "CD"));
-        assert!(source_matches("Internet Radio", "IRADIO"));
-        assert!(source_matches("IRADIO", "IRADIO"));
-        assert!(source_matches("Blu-ray", "BD"));
-        assert!(source_matches("SAT/CBL ", "SAT/CBL"));
-        assert!(!source_matches("CD", "DVD"));
-        assert!(!source_matches("", ""));
-        assert!(!source_matches("Internet Radio", "SPOTIFY"));
+    fn select_texts() {
+        assert_eq!(Source::Net.select_text(), Some("NET"));
+        assert_eq!(Source::Other("XYZ".into()).select_text(), Some("XYZ"));
+        assert_eq!(Source::AirPlay.select_text(), None);
     }
 
     #[test]
-    fn select_codes() {
-        assert_eq!(display_to_select_code("Online Music"), Some("NET"));
-        assert_eq!(display_to_select_code("CD"), None);
+    fn other_names_only_match_the_same_text() {
+        let other = Source::Other("Kitchen".into());
+        assert!(other.has_name("Kitchen "));
+        assert!(!other.has_name("kitchen"));
+        assert!(Source::Bluray.has_name("blu-ray"));
+        assert!(!Source::Bluray.has_name("DVD"));
     }
 
     #[test]
-    fn source_groups() {
-        assert!(is_telnet_source("SAT/CBL"));
-        assert!(is_telnet_source("V.AUX"));
-        assert!(!is_telnet_source("sat/cbl"));
-        assert!(is_playing_source("TUNER"));
-        assert!(is_playing_source("HDRADIO"));
-        assert!(is_playing_source("NET"));
-        assert!(!is_playing_source("CD"));
+    fn names_are_unique() {
+        // A name must give one source only, or `from_name` depends on the
+        // order of the table. Both telnet names of internet radio have the
+        // same display name.
+        for (index, source) in Source::KNOWN.iter().enumerate() {
+            let names = source
+                .telnet_name()
+                .into_iter()
+                .chain([source.display_name()])
+                .chain(source.other_names().iter().copied());
+            for name in names {
+                for other in &Source::KNOWN[index + 1..] {
+                    let shared = *source == Source::InternetRadio
+                        && *other == Source::InternetRadioIrp
+                        && name == "Internet Radio";
+                    assert!(
+                        shared || !other.has_name(name),
+                        "{name}: {source:?} {other:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
     fn playing_kinds() {
-        assert_eq!(playing_kind("USB/IPOD"), Some(PlayingKind::NetAudio));
-        assert_eq!(playing_kind("Internet Radio"), Some(PlayingKind::NetAudio));
-        assert_eq!(playing_kind("TUNER"), Some(PlayingKind::Tuner));
-        assert_eq!(playing_kind("FM"), Some(PlayingKind::Tuner));
-        for code in [
+        assert_eq!(Source::UsbIpod.playing_kind(), Some(PlayingKind::NetAudio));
+        assert_eq!(Source::Tuner.playing_kind(), Some(PlayingKind::Tuner));
+        assert_eq!(Source::HdRadio.playing_kind(), Some(PlayingKind::HdRadio));
+        for name in [
             "USB",
             "IPD",
             "USB DIRECT",
@@ -296,12 +401,17 @@ mod tests {
             "LASTFM",
             "NAPSTER",
             "RHAPSODY",
+            "AirPlay",
+            "SpotifyConnect",
+            "Music Server",
+            "NET/USB",
+            "Media Server",
         ] {
-            assert_eq!(playing_kind(code), Some(PlayingKind::NetAudio), "{code}");
+            let source = Source::from_name(name).unwrap();
+            assert_eq!(source.playing_kind(), Some(PlayingKind::NetAudio), "{name}");
         }
-        assert!(is_playing_source("FM"));
-        assert!(is_playing_source("SPOTIFY"));
-        assert_eq!(playing_kind("HD Radio"), Some(PlayingKind::HdRadio));
-        assert_eq!(playing_kind("CD"), None);
+        assert!(Source::Spotify.reports_playing());
+        assert!(!Source::Cd.reports_playing());
+        assert!(!Source::Other("Car Radio".into()).reports_playing());
     }
 }

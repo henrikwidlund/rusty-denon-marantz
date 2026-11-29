@@ -68,10 +68,9 @@ use std::time::{Duration, Instant};
 
 use denon_marantz::proto::MultiEq;
 use denon_marantz::proto::Power;
-use denon_marantz::proto::source::display_to_select_code;
 use denon_marantz::{
-    Avr, Command, FollowUpRead, QueryGroup, StartOptions, State, TelnetStart, ToneLevel, Volume,
-    Zone,
+    Avr, Command, FollowUpRead, QueryGroup, Source, StartOptions, State, TelnetStart, ToneLevel,
+    Volume, Zone,
 };
 use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
 use tracing_subscriber::EnvFilter;
@@ -127,7 +126,7 @@ async fn undo_pending(avr: &Avr) {
 struct Original {
     volume: Volume,
     muted: bool,
-    source: Option<String>,
+    source: Option<Source>,
     sound_mode: Option<String>,
     bass: Option<i8>,
     dynamic_eq: Option<bool>,
@@ -414,16 +413,17 @@ async fn effects(
         )
         .await;
     }
-    // The state can hold the display name or the telnet name of the source.
-    let current = original
-        .source
-        .as_deref()
-        .map(|name| display_to_select_code(name).unwrap_or(name));
+    let current = original.source.as_ref();
     let other = source
-        .filter(|code| Some(*code) != current)
-        .map(str::to_owned);
+        .and_then(Source::from_name)
+        .filter(|other| current.is_none_or(|current| !other.is_same(current)));
     if let (Some(other), Some(current)) = (other, current) {
-        let home = original.source.clone();
+        let is_home = |s: &State| {
+            s.zone(Zone::Main)
+                .source
+                .as_ref()
+                .is_some_and(|source| source.is_same(current))
+        };
         // The receiver can ignore a source command about 3 s after another one,
         // so the source is put back after 6 s at the latest.
         effect_in(
@@ -433,8 +433,8 @@ async fn effects(
             &format!("source {other}"),
             Command::SelectSource(&other),
             Command::SelectSource(current),
-            |s| s.zone(Zone::Main).source != home,
-            |s| s.zone(Zone::Main).source == home,
+            |s| !is_home(s),
+            |s| is_home(s),
         )
         .await;
     } else {
@@ -443,23 +443,25 @@ async fn effects(
     if let Some(mode) = original.sound_mode.as_deref() {
         // Next and previous put the mode back exactly. The name that the
         // receiver reports is not always the one that selects it.
-        let (other, back) = if telnet {
+        let (label, other, back) = if telnet {
+            let other = if mode.contains("STEREO") {
+                "MOVIE"
+            } else {
+                "STEREO"
+            };
             (
-                if mode.contains("STEREO") {
-                    "MOVIE"
-                } else {
-                    "STEREO"
-                },
-                mode,
+                other,
+                Command::SelectSoundMode(other),
+                Command::SelectSoundMode(mode),
             )
         } else {
-            ("RIGHT", "LEFT")
+            ("next", Command::SoundModeNext, Command::SoundModePrevious)
         };
         effect(
             avr,
-            &format!("sound mode {other}"),
-            Command::SelectSoundMode(other),
-            Command::SelectSoundMode(back),
+            &format!("sound mode {label}"),
+            other,
+            back,
             |s| s.zone(Zone::Main).sound_mode.as_deref() != Some(mode),
             |s| s.zone(Zone::Main).sound_mode.as_deref() == Some(mode),
         )
@@ -644,18 +646,22 @@ async fn put_back(avr: &Avr, original: &Original, sound_mode: bool, source: bool
 /// Reads the receiver, and puts the source back if it differs. The state can
 /// be old right after a command, so this reads again first.
 async fn put_back_source(avr: &Avr, original: &Original) {
-    let Some(home) = original.source.as_deref() else {
+    let Some(home) = original.source.as_ref() else {
         return;
     };
-    let code = display_to_select_code(home).unwrap_or(home);
     for _ in 0..2 {
         sleep(Duration::from_secs(3)).await;
         if avr.update().await.is_ok()
-            && avr.snapshot().zone(Zone::Main).source.as_deref() == Some(home)
+            && avr
+                .snapshot()
+                .zone(Zone::Main)
+                .source
+                .as_ref()
+                .is_some_and(|source| source.is_same(home))
         {
             break;
         }
-        let _ = avr.http_send(Zone::Main, Command::SelectSource(code)).await;
+        let _ = avr.http_send(Zone::Main, Command::SelectSource(home)).await;
     }
     sleep(Duration::from_secs(3)).await;
     let _ = avr.update().await;
@@ -712,15 +718,11 @@ async fn switch(
     telnet: bool,
     source: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let home = original
-        .source
-        .as_deref()
-        .ok_or("the source is not known")?;
-    let home = display_to_select_code(home).unwrap_or(home);
+    let home = original.source.as_ref().ok_or("the source is not known")?;
     let other = source
-        .filter(|code| *code != home)
-        .ok_or("give --source CODE, a source other than the current one")?
-        .to_owned();
+        .and_then(Source::from_name)
+        .filter(|other| !other.is_same(home))
+        .ok_or("give --source CODE, a source other than the current one")?;
     let way = if telnet { "telnet" } else { "http" };
     for delay in [100_u64, 300, 600, 1000, 1500, 3000, 5000] {
         for command in [Command::SelectSource(&other), Command::SelectSource(home)] {
@@ -738,7 +740,10 @@ async fn switch(
         sleep(Duration::from_secs(4)).await;
         let _ = avr.update().await;
         let now = avr.snapshot().zone(Zone::Main).source.clone();
-        let lost = now.as_deref() != original.source.as_deref();
+        let lost = match (&now, &original.source) {
+            (Some(now), Some(source)) => !now.is_same(source),
+            (now, source) => now != source,
+        };
         println!(
             "RESULT switch via={way} delay_ms={delay} first={other} second={home} final={now:?} second_command_lost={lost}"
         );

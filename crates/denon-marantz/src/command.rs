@@ -95,7 +95,9 @@ impl Reads {
             // A quick select changes the source.
             Command::SelectSource(_)
             | Command::SetZoneSetting(ZoneSettingValue::QuickSelect(_)) => Some(Self::Source),
-            Command::SelectSoundMode(_) => Some(Self::SoundMode),
+            Command::SelectSoundMode(_) | Command::SoundModeNext | Command::SoundModePrevious => {
+                Some(Self::SoundMode)
+            }
             Command::SetDeviceSetting(_) => Some(Self::Device),
             // The reads of tone control and Audyssey have the main zone only.
             Command::ToneControl(_)
@@ -156,7 +158,7 @@ impl Reads {
 
 #[cfg(test)]
 mod tests {
-    use denon_marantz_proto::HdmiOutput;
+    use denon_marantz_proto::{HdmiOutput, Source};
 
     use super::*;
 
@@ -191,7 +193,10 @@ mod tests {
         assert_eq!(main(Command::PowerOn), Some(Reads::Power));
         assert_eq!(main(Command::VolumeUp), Some(Reads::Volume));
         assert_eq!(main(Command::Mute(true)), Some(Reads::Volume));
-        assert_eq!(main(Command::SelectSource("GAME")), Some(Reads::Source));
+        assert_eq!(
+            main(Command::SelectSource(&Source::Game)),
+            Some(Reads::Source)
+        );
         assert_eq!(
             main(Command::SetZoneSetting(ZoneSettingValue::QuickSelect(1))),
             Some(Reads::Source)
@@ -206,6 +211,8 @@ mod tests {
             main(Command::SelectSoundMode("MOVIE")),
             Some(Reads::SoundMode)
         );
+        assert_eq!(main(Command::SoundModeNext), Some(Reads::SoundMode));
+        assert_eq!(main(Command::SoundModePrevious), Some(Reads::SoundMode));
         assert_eq!(main(Command::BassUp), Some(Reads::Tone));
         assert_eq!(main(Command::DynamicEq(true)), Some(Reads::Audyssey));
         assert_eq!(

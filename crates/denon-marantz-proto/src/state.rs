@@ -27,9 +27,7 @@ use crate::signal::SignalState;
 use crate::signal_pages::{AudioChannelsPage, VideoSignalPage};
 use crate::sound_mode_list::{SoundModeCategory, SoundModeList};
 use crate::sound_settings::SoundSettings;
-use crate::source::{
-    playing_kind, source_matches, source_text, telnet_to_display_source, xml_to_telnet_source,
-};
+use crate::source::Source;
 use crate::source_list::SourceList;
 use crate::speaker_extras::{Playback2Ch, XlrAssign};
 use crate::speaker_setup::{SpeakerGroup, SpeakerSetup};
@@ -252,11 +250,21 @@ pub struct ZoneState {
     /// Level of the right channel of zone 2 or 3. Telnet reports it when it
     /// changes, and `AppCommand0300.xml` gives it.
     pub right_level: Option<ChannelLevel>,
-    /// Selected source, as the receiver reports it, or the display name of a
-    /// telnet name. It has no spaces at the end. A name of only spaces from an
-    /// `AppCommand` answer or a status page clears it. An `SI` event with only
-    /// spaces is ignored.
-    pub source: Option<String>,
+    /// Selected source. A name of only spaces from an `AppCommand` answer or
+    /// a status page clears it. An `SI` event with only spaces is ignored.
+    ///
+    /// An `AppCommand` answer or a status page can give a name that the user
+    /// gave the source. Such a name is first searched in the names of
+    /// [`DeviceState::sources`], then read with [`Source::from_name`]. A name
+    /// that fits no source is kept as [`Source::Other`]. When the names of
+    /// the sources change, the name is searched again in them; if no entry
+    /// has it, the source stays. If a name fits more than one source, for
+    /// example a name that the user gave is the name of another source, the
+    /// stored source can be wrong. A source from a telnet `SI` event is the
+    /// source itself: a name of it from an `AppCommand` answer or a status
+    /// page keeps it, and so does a name that fits no source. Use
+    /// [`SourceList::shown_name`] for the name to show.
+    pub source: Option<Source>,
     /// Sound mode in upper case, with single spaces. Only the main zone has one.
     pub sound_mode: Option<String>,
     /// Category of the sound mode, as the movie, music, game and pure buttons
@@ -326,7 +334,8 @@ pub struct DeviceState {
     pub dirac_slots: [DiracSlot; 3],
     /// The video and audio signal. Telnet reports it.
     pub signal: SignalState,
-    /// The input sources, with their names. Telnet reports them.
+    /// The input sources, with their names. Telnet, `AppCommand` answers,
+    /// status pages and web interface pages report them.
     pub sources: SourceList,
     /// The sound modes that the receiver offers. Telnet reports them.
     pub sound_modes: SoundModeList,
@@ -417,7 +426,7 @@ pub struct DeviceState {
     /// The source of the video when video select is on. Telnet reports it.
     /// `None` when an older Marantz receiver reports `SOURCE`: the video of
     /// the selected source.
-    pub video_select_source: Option<String>,
+    pub video_select_source: Option<Source>,
     /// Each trigger output is on. The first is trigger 1. Telnet reports them.
     pub triggers: [Option<bool>; 3],
     /// The video settings, for example the video processing mode. Telnet
@@ -428,7 +437,7 @@ pub struct DeviceState {
     pub insta_prevue: Option<bool>,
     /// The source of the recording output (REC SELECT). `None` when the
     /// receiver reports `SOURCE`: the selected source. Older receivers only.
-    pub record_source: Option<String>,
+    pub record_source: Option<Source>,
     /// Names of the network audio presets, as the receiver sends them. The
     /// first is preset 1. A preset that has no name, or that the receiver
     /// has not reported, is `None`. They come after
@@ -521,13 +530,10 @@ pub struct State {
     single_zone: bool,
     device: DeviceState,
     zones: [ZoneState; 3],
-    /// The source of the main zone came from a telnet `SI` event, so it is a
-    /// telnet name or its display name and not a name that the user gave the
-    /// source. An `AppCommand` answer or a status page with the same text
-    /// keeps it.
-    main_source_is_code: bool,
     /// Channels of the `CV` list that is being received.
     pending_channels: Vec<Channel>,
+    /// For each zone, where the source came from, see [`SourceOrigin`].
+    source_origins: [SourceOrigin; 3],
     /// Changes that events caused besides the ones that they returned.
     follow_ups: Vec<Change>,
 }
@@ -543,17 +549,18 @@ impl State {
             single_zone,
             device: DeviceState::default(),
             zones: Default::default(),
-            main_source_is_code: false,
             pending_channels: Vec::new(),
+            source_origins: Default::default(),
             follow_ups: Vec::new(),
         }
     }
 
     /// Takes the changes that applied events caused besides the ones that they
-    /// returned. A source change of the main zone, or a new source name that
-    /// changes [`State::main_playing_kind`], clears
-    /// [`DeviceState::now_playing`], which is a change of its own. Call it
-    /// after applying events. The client does it.
+    /// returned. A source change of the main zone clears
+    /// [`DeviceState::now_playing`], which is a change of its own. A new
+    /// source name can change the source of a zone, see
+    /// [`ZoneState::source`]. Call it after applying events. The client does
+    /// it.
     pub fn take_follow_ups(&mut self) -> Vec<Change> {
         std::mem::take(&mut self.follow_ups)
     }
@@ -570,53 +577,62 @@ impl State {
         &self.device
     }
 
-    /// What the source of the main zone plays.
-    ///
-    /// A source from a telnet `SI` event is a telnet name or its display
-    /// name, which gives the kind. If an `AppCommand` answer or a status page
-    /// then gives the same text, it is also taken as a telnet name. Another
-    /// source from there can be a name that the user gave the source. It is
-    /// first searched by that name in [`DeviceState::sources`], and the telnet
-    /// name of the found source gives the kind. If no source has that name,
-    /// the name itself gives the kind, as a display name, an XML name or a
-    /// telnet name. If a name fits more than one source, for example a name
-    /// that the user gave is the same as the name of another source, the
-    /// found source can be wrong.
-    ///
-    /// A change of the kind gives a [`Setting::Source`] or a
-    /// [`Setting::Sources`] change, also when an `SI` event has the same text
-    /// as the source before.
+    /// What the source of the main zone plays, see [`Source::playing_kind`].
     #[must_use]
     pub fn main_playing_kind(&self) -> Option<PlayingKind> {
-        playing_kind(self.main_source_found()?)
+        self.zone(Zone::Main).source.as_ref()?.playing_kind()
     }
 
-    /// Returns true if the source of the main zone is the source with this
-    /// telnet name, see [`source_matches`](crate::source::source_matches). A
-    /// name that the user gave the source is first searched as in
-    /// [`State::main_playing_kind`], with the same limits.
+    /// Returns true if the source of the main zone is this source, see
+    /// [`Source::is_same`].
     #[must_use]
-    pub fn main_source_is(&self, code: &str) -> bool {
-        self.main_source_found()
-            .is_some_and(|source| source_matches(source, code))
+    pub fn main_source_is(&self, source: &Source) -> bool {
+        self.zone(Zone::Main)
+            .source
+            .as_ref()
+            .is_some_and(|main| main.is_same(source))
     }
 
-    /// The source of the main zone. A name that the user gave a source is
-    /// replaced by the telnet name of that source, see
-    /// [`State::main_playing_kind`].
-    fn main_source_found(&self) -> Option<&str> {
-        let source = self.zone(Zone::Main).source.as_deref()?;
-        if self.main_source_is_code {
-            return Some(source);
+    /// Applies a source name from an `AppCommand` answer or a status page,
+    /// see [`ZoneState::source`].
+    fn apply_source_name(&mut self, zone: Zone, value: Option<&str>) -> Option<Change> {
+        let name = value.map(str::trim_end).filter(|name| !name.is_empty());
+        let index = zone.index();
+        let Some(name) = name else {
+            self.source_origins[index] = SourceOrigin::default();
+            return self.source_change(zone, |z| set_source(&mut z.source, None));
+        };
+        let origin = &self.source_origins[index];
+        // The same name gives the same source.
+        if origin.name.as_deref() == Some(name) {
+            return None;
         }
-        Some(
-            self.device
-                .sources
-                .as_slice()
-                .iter()
-                .find(|info| info.name.as_deref() == Some(source))
-                .map_or(source, |info| &info.code),
-        )
+        let from_event = origin.from_event && self.zone(zone).source.is_some();
+        // A source from an `SI` event is kept if the name is one of its names.
+        // Then no name is searched again.
+        if from_event
+            && self
+                .zone(zone)
+                .source
+                .as_ref()
+                .is_some_and(|current| current.has_name(name))
+        {
+            self.source_origins[index].name = None;
+            return None;
+        }
+        let found = self.device.sources.find_by_name(name);
+        let source =
+            found.map_or_else(|| Source::from_name(name), |info| Some(info.source.clone()));
+        let origin = &mut self.source_origins[index];
+        origin.name = Some(name.into());
+        // A name that fits no source does not replace a source from an `SI`
+        // event. The name is searched again when the names of the sources
+        // change.
+        if from_event && found.is_none() && matches!(source, Some(Source::Other(_))) {
+            return None;
+        }
+        origin.from_event = false;
+        self.source_change(zone, |z| set_source(&mut z.source, source))
     }
 
     /// Applies a telnet event. Returns what changed.
@@ -873,11 +889,10 @@ impl State {
 
     /// Applies one entry of the `AppCommand` answer to `GetRenameSource`, or of
     /// the source lists of a status page: the name of the source in the XML,
-    /// and its new name. `None` is no new name. If the new name changes
-    /// [`State::main_playing_kind`], now playing is cleared.
+    /// and its new name. `None` is no new name. The new name can change the
+    /// source of a zone, see [`ZoneState::source`].
     pub fn apply_renamed_source(&mut self, name: &str, rename: Option<&str>) -> Option<Change> {
-        let code = xml_to_telnet_source(name);
-        self.source_names_change(|sources| sources.set_name(code, rename))
+        self.source_names_change(|sources| sources.set_name(name, rename))
     }
 
     /// Applies one entry of the `AppCommand` answer to `GetDeletedSource`: the
@@ -891,8 +906,7 @@ impl State {
     /// Sets if the source with this name in the XML is in use, for example
     /// from [`status_page::sources`](crate::status_page::sources).
     pub fn apply_source_in_use(&mut self, name: &str, in_use: bool) -> Option<Change> {
-        let code = xml_to_telnet_source(name);
-        let changed = self.device.sources.set_in_use(code, in_use);
+        let changed = self.device.sources.set_in_use(name, in_use);
         changed.then_some(sources_change())
     }
 
@@ -910,12 +924,7 @@ impl State {
                 let power = value.and_then(power_from_answer);
                 self.zone_change(zone, Setting::Power, |z| set(&mut z.power, power))
             }
-            Field::InputFunc => {
-                let value = value.map(str::trim_end).filter(|value| !value.is_empty());
-                let is_code =
-                    self.main_source_is_code && value == self.zone(Zone::Main).source.as_deref();
-                self.main_source_change(zone, is_code, |z| set_optional_text(&mut z.source, value))
-            }
+            Field::InputFunc => self.apply_source_name(zone, value),
             Field::Volume => {
                 let volume = value.and_then(volume_from_answer);
                 self.zone_change(zone, Setting::Volume, |z| set(&mut z.volume, volume))
@@ -1209,30 +1218,23 @@ impl State {
                 .device_change(Setting::VideoSelect, |d| set(&mut d.video_select, Some(on)));
         }
         // `LAST` is a command only.
-        match parameter {
-            "" | "?" | "LAST" => None,
-            "SOURCE" => self.device_change(Setting::VideoSelect, |d| {
-                set(&mut d.video_select_source, None)
-            }),
-            source => {
-                let source = telnet_to_display_source(source);
-                self.device_change(Setting::VideoSelect, |d| {
-                    set_text(&mut d.video_select_source, source)
-                })
-            }
+        if matches!(parameter, "" | "?") || parameter.eq_ignore_ascii_case("LAST") {
+            return None;
         }
+        let source = selected_source(parameter);
+        self.device_change(Setting::VideoSelect, |d| {
+            set_source(&mut d.video_select_source, source)
+        })
     }
 
     /// Applies an `SR` event: a source, for example `CD`, or `SOURCE`.
     fn apply_record_source(&mut self, parameter: &str) -> Option<Change> {
         let source = match parameter.trim() {
             "" | "?" => return None,
-            "SOURCE" => None,
-            source => Some(telnet_to_display_source(source)),
+            source => selected_source(source),
         };
-        self.device_change(Setting::RecordSource, |d| match source {
-            Some(source) => set_text(&mut d.record_source, source),
-            None => set(&mut d.record_source, None),
+        self.device_change(Setting::RecordSource, |d| {
+            set_source(&mut d.record_source, source)
         })
     }
 
@@ -1433,8 +1435,12 @@ impl State {
     /// Applies an `SI` event: the telnet name of a source, for example `CD`.
     /// An empty name is ignored.
     fn apply_source_event(&mut self, zone: Zone, parameter: &str) -> Option<Change> {
-        let source = source_text(parameter)?;
-        self.main_source_change(zone, true, |z| set_text(&mut z.source, source))
+        let source = Source::from_name(parameter)?;
+        self.source_origins[zone.index()] = SourceOrigin {
+            name: None,
+            from_event: true,
+        };
+        self.source_change(zone, |z| set_source(&mut z.source, Some(source)))
     }
 
     /// Applies the HDMI audio of zone 2 or 3, for example `A PCM`.
@@ -1721,18 +1727,39 @@ impl State {
     }
 
     /// Updates the source list with `update`, which returns true if the list
-    /// changed. If the change of a name changes [`State::main_playing_kind`],
-    /// now playing is cleared, as for a source change.
+    /// changed. A zone with a stored name from an `AppCommand` answer or a
+    /// status page is then searched again by that name in the list. If no
+    /// entry has the name, the source stays. A zone whose source changes gets
+    /// a follow-up change, see [`State::take_follow_ups`]. The search runs
+    /// after each name, so while the names of two sources are swapped, a
+    /// zone can get the other source until the next answer.
     fn source_names_change(
         &mut self,
         update: impl FnOnce(&mut SourceList) -> bool,
     ) -> Option<Change> {
-        let before = self.main_playing_kind();
-        let changed = update(&mut self.device.sources);
-        if changed && self.main_playing_kind() != before {
-            self.clear_now_playing();
+        if !update(&mut self.device.sources) {
+            return None;
         }
-        changed.then_some(sources_change())
+        for zone in Zone::ALL {
+            let Some(name) = &self.source_origins[zone.index()].name else {
+                continue;
+            };
+            let Some(found) = self.device.sources.find_by_name(name) else {
+                continue;
+            };
+            let current = self.zone(zone).source.as_ref();
+            if current.is_some_and(|current| current.is_same(&found.source)) {
+                continue;
+            }
+            let found = found.source.clone();
+            self.source_origins[zone.index()].from_event = false;
+            if let Some(change) =
+                self.source_change(zone, |z| set_source(&mut z.source, Some(found)))
+            {
+                self.push_follow_up(change);
+            }
+        }
+        Some(sources_change())
     }
 
     /// Clears now playing, and notes a [`Setting::NowPlaying`] change if it
@@ -1742,38 +1769,18 @@ impl State {
             return;
         }
         self.device.now_playing = NowPlaying::default();
-        let change = Change {
+        self.push_follow_up(Change {
             zone: None,
             setting: Setting::NowPlaying,
-        };
+        });
+    }
+
+    /// Notes a follow-up change, see [`State::take_follow_ups`].
+    fn push_follow_up(&mut self, change: Change) {
         // One is enough, so it stays small if nobody takes them.
         if !self.follow_ups.contains(&change) {
             self.follow_ups.push(change);
         }
-    }
-
-    /// Like [`State::source_change`], and also notes if the source of the
-    /// main zone is a telnet name (`is_code`). If only that changes the kind
-    /// of the source, it is a source change too. For other zones `is_code` is
-    /// not used.
-    fn main_source_change(
-        &mut self,
-        zone: Zone,
-        is_code: bool,
-        update: impl FnOnce(&mut ZoneState) -> bool,
-    ) -> Option<Change> {
-        if zone != Zone::Main || self.main_source_is_code == is_code {
-            return self.source_change(zone, update);
-        }
-        let before = self.main_playing_kind();
-        self.main_source_is_code = is_code;
-        self.source_change(zone, update).or_else(|| {
-            if self.main_playing_kind() == before {
-                None
-            } else {
-                self.source_change(zone, |_| true)
-            }
-        })
     }
 
     fn sound_change(&mut self, update: impl FnOnce(&mut SoundSettings) -> bool) -> Option<Change> {
@@ -1876,12 +1883,40 @@ fn on_off_digit(text: &str) -> Option<bool> {
 }
 
 /// Replaces the value. Returns true if it was different.
-fn set<T: PartialEq>(slot: &mut Option<T>, value: Option<T>) -> bool {
+pub(crate) fn set<T: PartialEq>(slot: &mut Option<T>, value: Option<T>) -> bool {
     if *slot == value {
         false
     } else {
         *slot = value;
         true
+    }
+}
+
+/// The source of an `SV` or `SR` event. `None` for `SOURCE`, which means the
+/// source of the main zone.
+fn selected_source(name: &str) -> Option<Source> {
+    Source::from_name(name).filter(|source| *source != Source::MainSource)
+}
+
+/// Where the source of a zone came from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SourceOrigin {
+    /// The last name from an `AppCommand` answer or a status page, if one
+    /// came after the last `SI` event and is not a name of that source. The
+    /// source is searched again by this name when the names of the sources
+    /// change.
+    name: Option<Box<str>>,
+    /// True if the source came from a telnet `SI` event and no name replaced
+    /// it since.
+    from_event: bool,
+}
+
+/// Like [`set`] for a source. A source that is the same input, see
+/// [`Source::is_same`], is kept.
+fn set_source(slot: &mut Option<Source>, value: Option<Source>) -> bool {
+    match (&*slot, &value) {
+        (Some(current), Some(new)) if current.is_same(new) => false,
+        _ => set(slot, value),
     }
 }
 
@@ -1961,7 +1996,9 @@ fn limit_from_answer(text: &str) -> Option<Volume> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::Crossover;
+    use crate::source::src;
 
     fn apply(state: &mut State, line: &str) -> Option<Change> {
         state.apply_message(&Message::parse(line).unwrap())
@@ -2344,14 +2381,11 @@ mod tests {
             change(Some(Zone::Main), Setting::Source)
         );
         assert_eq!(apply(&mut state, "SIGAME"), None);
-        assert_eq!(state.zone(Zone::Main).source.as_deref(), Some("GAME"));
+        assert_eq!(state.zone(Zone::Main).source, Some(src("GAME")));
         apply(&mut state, "SIIRADIO");
-        assert_eq!(
-            state.zone(Zone::Main).source.as_deref(),
-            Some("Internet Radio")
-        );
+        assert_eq!(state.zone(Zone::Main).source, Some(src("Internet Radio")));
         apply(&mut state, "Z2SAT/CBL");
-        assert_eq!(state.zone(Zone::Zone2).source.as_deref(), Some("SAT/CBL"));
+        assert_eq!(state.zone(Zone::Zone2).source, Some(src("SAT/CBL")));
     }
 
     #[test]
@@ -2478,7 +2512,7 @@ mod tests {
         assert_eq!(zone.volume.map(Volume::db), Some(-36.5));
         assert_eq!(zone.max_volume.map(Volume::db), Some(-10.0));
         assert_eq!(zone.muted, Some(true));
-        assert_eq!(zone.source.as_deref(), Some("MPLAY"));
+        assert_eq!(zone.source, Some(src("MPLAY")));
         assert_eq!(zone.sound_mode.as_deref(), Some("DTS SURROUND"));
         assert_eq!(zone.auto_standby, Some(AutoStandby::Hours2));
         assert_eq!(state.device().dimmer, Some(DimmerMode::Bright));
@@ -2676,9 +2710,9 @@ mod tests {
         assert_eq!(apply(&mut state, "SSSOD END"), None);
         assert_eq!(apply(&mut state, "SSFUNGDNBD Blu-ray"), None);
         let list = &state.device().sources;
-        assert_eq!(list.name("MPLAY"), Some("Apple TV"));
-        assert_eq!(list.get("MPLAY").unwrap().in_use, Some(true));
-        assert_eq!(list.get("TV").unwrap().in_use, Some(false));
+        assert_eq!(list.name(&src("MPLAY")), Some("Apple TV"));
+        assert_eq!(list.get(&src("MPLAY")).unwrap().in_use, Some(true));
+        assert_eq!(list.get(&src("TV")).unwrap().in_use, Some(false));
         // Signal events still reach the signal state.
         assert_eq!(
             apply(&mut state, "SSINFSIGRES I4K50"),
@@ -2719,60 +2753,72 @@ mod tests {
     }
 
     #[test]
-    fn main_playing_kind_finds_a_renamed_source_by_its_code() {
+    fn appcommand_names_find_renamed_sources() {
         let mut state = State::new(false);
         let main = Zone::Main;
         assert_eq!(state.main_playing_kind(), None);
         state.apply_field(main, Field::InputFunc, Some("TUNER"));
+        assert_eq!(state.zone(main).source, Some(Source::Tuner));
         assert_eq!(state.main_playing_kind(), Some(PlayingKind::Tuner));
         state.apply_field(main, Field::InputFunc, Some("CD"));
         assert_eq!(state.main_playing_kind(), None);
         // Only the main zone counts.
         state.apply_field(Zone::Zone2, Field::InputFunc, Some("TUNER"));
         assert_eq!(state.main_playing_kind(), None);
+        // A name that no source has yet is kept, and searched again when the
+        // names change.
         state.apply_field(main, Field::InputFunc, Some("Car Radio"));
+        assert_eq!(state.zone(main).source, Some(src("Car Radio")));
         assert_eq!(state.main_playing_kind(), None);
-        state.apply_renamed_source("HDRADIO", Some("Car Radio"));
+        state.take_follow_ups();
+        assert_eq!(
+            state.apply_renamed_source("HDRADIO", Some("Car Radio")),
+            change(None, Setting::Sources)
+        );
+        assert_eq!(state.zone(main).source, Some(Source::HdRadio));
         assert_eq!(state.main_playing_kind(), Some(PlayingKind::HdRadio));
-        // A name with spaces at the end is stored without them.
+        assert_eq!(
+            state.take_follow_ups(),
+            [change(Some(main), Setting::Source).unwrap()]
+        );
+        // The same name keeps the source, also with spaces at the end.
         assert_eq!(
             state.apply_field(main, Field::InputFunc, Some("Car Radio ")),
             None
         );
-        assert_eq!(state.zone(main).source.as_deref(), Some("Car Radio"));
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::HdRadio));
+        assert_eq!(state.zone(main).source, Some(Source::HdRadio));
         // A name of only spaces is no source.
         assert_eq!(
             state.apply_field(main, Field::InputFunc, Some("  ")),
             change(Some(main), Setting::Source)
         );
         assert_eq!(state.zone(main).source, None);
-        // An XML name is mapped to its telnet name.
+        // An XML name gives its source.
         state.apply_field(main, Field::InputFunc, Some("FM"));
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::Tuner));
-        // Other zones are trimmed too.
-        state.apply_field(Zone::Zone2, Field::InputFunc, Some("CD "));
-        assert_eq!(state.zone(Zone::Zone2).source.as_deref(), Some("CD"));
+        assert_eq!(state.zone(main).source, Some(Source::Tuner));
+        // A name of another zone is searched again too.
+        state.apply_field(Zone::Zone2, Field::InputFunc, Some("Kitchen "));
+        state.apply_renamed_source("CD", Some("Kitchen"));
+        assert_eq!(state.zone(Zone::Zone2).source, Some(Source::Cd));
     }
 
     #[test]
-    fn main_source_is_finds_renamed_and_display_names() {
+    fn main_source_is_compares_sources() {
         let mut state = State::new(false);
         let main = Zone::Main;
-        assert!(!state.main_source_is("CD"));
-        state.apply_field(main, Field::InputFunc, Some("Apple TV"));
-        assert!(!state.main_source_is("MPLAY"));
+        assert!(!state.main_source_is(&Source::Cd));
         state.apply_renamed_source("MPLAY", Some("Apple TV"));
-        assert!(state.main_source_is("MPLAY"));
-        assert!(!state.main_source_is("CD"));
+        state.apply_field(main, Field::InputFunc, Some("Apple TV"));
+        assert!(state.main_source_is(&Source::MediaPlayer));
+        assert!(!state.main_source_is(&Source::Cd));
         state.apply_field(main, Field::InputFunc, Some("Blu-ray"));
-        assert!(state.main_source_is("BD"));
+        assert!(state.main_source_is(&Source::Bluray));
         apply(&mut state, "SIIRADIO");
-        assert!(state.main_source_is("IRADIO"));
+        assert!(state.main_source_is(&Source::InternetRadio));
     }
 
     #[test]
-    fn main_playing_kind_uses_the_telnet_name_of_an_si_event() {
+    fn si_events_give_the_source_itself() {
         let mut state = State::new(false);
         let main = Zone::Main;
         state.apply_renamed_source("TUNER", Some("CD"));
@@ -2780,63 +2826,47 @@ mod tests {
         state.apply_renamed_source("BD", Some("Spotify"));
         // A name from an `AppCommand` answer is a name that the user gave.
         state.apply_field(main, Field::InputFunc, Some("CD"));
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::Tuner));
+        assert_eq!(state.zone(main).source, Some(Source::Tuner));
         state.apply_field(main, Field::InputFunc, Some("NET"));
-        assert_eq!(state.main_playing_kind(), None);
+        assert_eq!(state.zone(main).source, Some(Source::Game));
         state.apply_field(main, Field::InputFunc, Some("Spotify"));
-        assert_eq!(state.main_playing_kind(), None);
+        assert_eq!(state.zone(main).source, Some(Source::Bluray));
         // A telnet name is the source itself.
         assert_eq!(
             apply(&mut state, "SICD "),
             change(Some(main), Setting::Source)
         );
-        assert_eq!(state.zone(main).source.as_deref(), Some("CD"));
-        assert_eq!(state.main_playing_kind(), None);
+        assert_eq!(state.zone(main).source, Some(Source::Cd));
         // A name of only spaces is ignored.
         assert_eq!(apply(&mut state, "SI "), None);
-        assert_eq!(state.zone(main).source.as_deref(), Some("CD"));
+        assert_eq!(state.zone(main).source, Some(Source::Cd));
         assert_eq!(
             apply(&mut state, "Z2CD "),
             change(Some(Zone::Zone2), Setting::Source)
         );
-        assert_eq!(state.zone(Zone::Zone2).source.as_deref(), Some("CD"));
-        apply(&mut state, "SINET");
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::NetAudio));
+        assert_eq!(state.zone(Zone::Zone2).source, Some(Source::Cd));
         // `SPOTIFY` is shown as `Spotify`, the same text as the name of `BD`.
         apply(&mut state, "SISPOTIFY");
         assert_eq!(state.main_playing_kind(), Some(PlayingKind::NetAudio));
-        // The same text from an `AppCommand` answer keeps the telnet name.
-        assert_eq!(
-            state.apply_field(main, Field::InputFunc, Some("Spotify")),
-            None
-        );
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::NetAudio));
-        // Spaces at the end are removed, so the text is the same.
+        // The same text from an `AppCommand` answer keeps the source.
         assert_eq!(
             state.apply_field(main, Field::InputFunc, Some("Spotify ")),
             None
         );
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::NetAudio));
+        assert_eq!(state.zone(main).source, Some(Source::Spotify));
         let source = || change(Some(main), Setting::Source);
         assert_eq!(
             state.apply_field(main, Field::InputFunc, Some("CD")),
             source()
         );
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::Tuner));
-        // An `SI` event with the same text is a change if the kind changes.
+        assert_eq!(state.zone(main).source, Some(Source::Tuner));
         assert_eq!(apply(&mut state, "SICD"), source());
-        assert_eq!(state.main_playing_kind(), None);
         assert_eq!(apply(&mut state, "SICD"), None);
         assert_eq!(state.apply_field(main, Field::InputFunc, Some("CD")), None);
-        assert_eq!(state.main_playing_kind(), None);
-        // It is no change if the kind stays the same.
-        state.apply_field(main, Field::InputFunc, Some("TUNER"));
-        assert_eq!(apply(&mut state, "SITUNER"), None);
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::Tuner));
-        apply(&mut state, "SISPOTIFY");
-        // Another zone does not change where the main source came from.
-        state.apply_field(Zone::Zone2, Field::InputFunc, Some("CD"));
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::NetAudio));
+        assert_eq!(state.zone(main).source, Some(Source::Cd));
+        // An unknown telnet name is kept as it is.
+        apply(&mut state, "SINEWONE");
+        assert_eq!(state.zone(main).source, Some(src("NEWONE")));
     }
 
     #[test]
@@ -2851,12 +2881,12 @@ mod tests {
         assert_eq!(state.apply_source_use("Media Player", Some("x")), None);
         assert_eq!(state.apply_source_use("Media Player", None), None);
         let list = &state.device().sources;
-        assert_eq!(list.name("SAT/CBL"), Some("TV"));
-        assert_eq!(list.get("SAT/CBL").unwrap().in_use, Some(false));
-        assert_eq!(list.name("TV"), None);
+        assert_eq!(list.name(&src("SAT/CBL")), Some("TV"));
+        assert_eq!(list.get(&src("SAT/CBL")).unwrap().in_use, Some(false));
+        assert_eq!(list.name(&src("TV")), None);
         // Telnet and HTTP fill the same entry.
         assert_eq!(apply(&mut state, "SSFUNSAT/CBL Sat"), sources());
-        assert_eq!(state.device().sources.name("SAT/CBL"), Some("Sat"));
+        assert_eq!(state.device().sources.name(&src("SAT/CBL")), Some("Sat"));
     }
 
     #[test]
@@ -3130,15 +3160,19 @@ mod tests {
         assert_eq!(apply(&mut state, "SVOFF"), changed());
         assert_eq!(apply(&mut state, "SVOFF"), None);
         assert_eq!(state.device().video_select, Some(false));
-        assert_eq!(state.device().video_select_source.as_deref(), Some("MPLAY"));
+        assert_eq!(state.device().video_select_source, Some(src("MPLAY")));
         assert_eq!(apply(&mut state, "SVON"), changed());
         assert_eq!(apply(&mut state, "SVGAME2"), changed());
         assert_eq!(state.device().video_select, Some(true));
-        assert_eq!(state.device().video_select_source.as_deref(), Some("GAME2"));
+        assert_eq!(state.device().video_select_source, Some(src("GAME2")));
         // Older Marantz receivers: the video of the selected source.
         assert_eq!(apply(&mut state, "SVSOURCE"), changed());
         assert_eq!(state.device().video_select_source, None);
         assert_eq!(apply(&mut state, "SVSOURCE"), None);
+        assert_eq!(apply(&mut state, "SVsource"), None);
+        // The two telnet names of internet radio are one input.
+        assert!(apply(&mut state, "SVIRP").is_some());
+        assert_eq!(apply(&mut state, "SVIRADIO"), None);
         for line in ["SV?", "SVLAST"] {
             assert_eq!(apply(&mut state, line), None, "{line}");
         }
@@ -3415,7 +3449,7 @@ mod tests {
         // REC SELECT.
         assert_eq!(apply(&mut state, "SRCD"), device(Setting::RecordSource));
         assert_eq!(apply(&mut state, "SRCD"), None);
-        assert_eq!(state.device().record_source.as_deref(), Some("CD"));
+        assert_eq!(state.device().record_source, Some(src("CD")));
         assert_eq!(apply(&mut state, "SR?"), None);
         assert_eq!(apply(&mut state, "SRSOURCE"), device(Setting::RecordSource));
         assert_eq!(state.device().record_source, None);
@@ -3581,7 +3615,7 @@ mod tests {
         assert_eq!(state.apply_input_assignments(&assignments), None);
         assert_eq!(state.apply_web_source_names(&names), sources());
         assert_eq!(state.apply_web_source_names(&names), None);
-        let source = state.device().sources.get("MPLAY").unwrap();
+        let source = state.device().sources.get(&src("MPLAY")).unwrap();
         assert_eq!(source.hdmi_input.as_deref(), Some("2"));
         assert_eq!(source.auto_name.as_deref(), Some("UDP-203"));
         assert_eq!(source.name.as_deref(), Some("Apple TV"));
@@ -3653,7 +3687,7 @@ mod tests {
         let item = state
             .device()
             .settings_availability
-            .item(SettingsGroup::Speakers, "Crossovers")
+            .setting(crate::setting_names::speakers::CROSSOVERS)
             .unwrap();
         assert_eq!(item.availability, Availability::Available);
     }
@@ -3782,14 +3816,13 @@ mod tests {
     }
 
     #[test]
-    fn a_new_name_that_changes_the_kind_clears_what_plays() {
+    fn a_name_found_later_clears_what_plays() {
         let mut state = State::new(false);
         let main = Zone::Main;
-        let now_playing = [change(None, Setting::NowPlaying).unwrap()];
         state.apply_field(main, Field::InputFunc, Some("Radio"));
         apply(&mut state, "NSE1Song");
         state.take_follow_ups();
-        // A name that does not change the kind keeps what plays.
+        // A name of another source keeps what plays.
         let sources = || change(None, Setting::Sources);
         assert_eq!(state.apply_renamed_source("CD", Some("Disc")), sources());
         assert_eq!(state.take_follow_ups(), []);
@@ -3797,39 +3830,187 @@ mod tests {
         assert_eq!(apply(&mut state, "SSSODCD DEL"), sources());
         assert_eq!(state.take_follow_ups(), []);
         assert_eq!(state.device().now_playing.title.as_deref(), Some("Song"));
-        // The source gets the name, so the kind changes.
+        // The source gets the name, so the source changes.
         assert_eq!(
             state.apply_renamed_source("TUNER", Some("Radio")),
             sources()
         );
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::Tuner));
-        assert_eq!(state.take_follow_ups(), now_playing);
+        assert_eq!(state.zone(main).source, Some(Source::Tuner));
+        assert_eq!(
+            state.take_follow_ups(),
+            [
+                change(None, Setting::NowPlaying).unwrap(),
+                change(Some(main), Setting::Source).unwrap()
+            ]
+        );
         assert_eq!(state.device().now_playing, NowPlaying::default());
-        // The same from a telnet event: the source loses the name.
+        // A new name of the source keeps the source and what plays, also
+        // when the name is removed.
         apply(&mut state, "NSE1Song");
         state.take_follow_ups();
         assert_eq!(apply(&mut state, "SSFUNTUNER Tuner"), sources());
-        assert_eq!(state.main_playing_kind(), None);
-        assert_eq!(state.take_follow_ups(), now_playing);
-        assert_eq!(state.device().now_playing, NowPlaying::default());
-        // The same when the name is removed.
-        state.apply_renamed_source("TUNER", Some("Radio"));
-        apply(&mut state, "NSE1Song");
-        state.take_follow_ups();
+        assert_eq!(state.zone(main).source, Some(Source::Tuner));
         assert_eq!(state.apply_renamed_source("TUNER", None), sources());
-        assert_eq!(state.main_playing_kind(), None);
-        assert_eq!(state.take_follow_ups(), now_playing);
-        // Nothing plays, so a new kind has nothing to clear.
-        state.apply_renamed_source("TUNER", Some("Radio"));
+        assert_eq!(state.zone(main).source, Some(Source::Tuner));
         assert_eq!(state.take_follow_ups(), []);
-        // With a telnet name, the kind does not depend on the names.
+        assert_eq!(state.device().now_playing.title.as_deref(), Some("Song"));
+        // The next answer with the new name finds the same source.
+        state.apply_renamed_source("TUNER", Some("Kodi"));
+        assert_eq!(
+            state.apply_field(main, Field::InputFunc, Some("Kodi")),
+            None
+        );
+        assert_eq!(state.zone(main).source, Some(Source::Tuner));
+        // A found name with nothing playing gives only the source change.
+        apply(&mut state, "NSE1Song");
+        state.apply_field(main, Field::InputFunc, Some("Disc 2"));
+        state.take_follow_ups();
+        assert_eq!(state.device().now_playing, NowPlaying::default());
+        state.apply_renamed_source("CD", Some("Disc 2"));
+        assert_eq!(
+            state.take_follow_ups(),
+            [change(Some(main), Setting::Source).unwrap()]
+        );
+        // A source from a telnet event does not depend on the names.
         apply(&mut state, "SITUNER");
         apply(&mut state, "NSE1Song");
         state.take_follow_ups();
         apply(&mut state, "SSFUNHDRADIO TUNER");
-        assert_eq!(state.main_playing_kind(), Some(PlayingKind::Tuner));
+        assert_eq!(state.zone(main).source, Some(Source::Tuner));
         assert_eq!(state.take_follow_ups(), []);
         assert_eq!(state.device().now_playing.title.as_deref(), Some("Song"));
+    }
+
+    #[test]
+    fn source_names_follow_the_rules_for_each_start() {
+        // The start of the zone: nothing, a source from an `SI` event, or a
+        // source from a name.
+        let starts: [fn(&mut State); 4] = [
+            |_| {},
+            |state| {
+                apply(state, "SIMPLAY");
+            },
+            |state| {
+                state.apply_field(Zone::Main, Field::InputFunc, Some("Apple TV"));
+            },
+            |state| {
+                apply(state, "SIMPLAY");
+                state.apply_field(Zone::Main, Field::InputFunc, Some("Unknown"));
+            },
+        ];
+        let mplay = Some(Source::MediaPlayer);
+        let dock = Some(src("DOCK"));
+        let zed = Some(src("Zed"));
+        // The name, then the source for each start.
+        let cases = [
+            ("Apple TV", [&mplay; 4]),
+            ("Media Player", [&mplay; 4]),
+            ("CD", [&Some(Source::Cd); 4]),
+            ("Dock", [&dock; 4]),
+            ("Zed", [&zed, &mplay, &zed, &mplay]),
+            ("  ", [&None; 4]),
+        ];
+        for (name, expected) in cases {
+            for (start, expected) in starts.iter().zip(expected) {
+                let mut state = State::new(false);
+                state.apply_renamed_source("MPLAY", Some("Apple TV"));
+                state.apply_renamed_source("DOCK", Some("Dock"));
+                start(&mut state);
+                state.apply_field(Zone::Main, Field::InputFunc, Some(name));
+                assert_eq!(&state.zone(Zone::Main).source, expected, "{name}");
+                // The source list does not change the result when it is
+                // read again, or when another entry gets a name that came
+                // before.
+                state.apply_renamed_source("MPLAY", Some("Apple TV 4K"));
+                state.apply_renamed_source("MPLAY", Some("Apple TV"));
+                assert_eq!(&state.zone(Zone::Main).source, expected, "{name} again");
+                state.apply_renamed_source("DOCK", Some("Unknown"));
+                assert_eq!(&state.zone(Zone::Main).source, expected, "{name} moved");
+                state.apply_renamed_source("DOCK", Some("Dock"));
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_name_keeps_the_source_of_an_event() {
+        let mut state = State::new(false);
+        let main = Zone::Main;
+        apply(&mut state, "SIMPLAY");
+        apply(&mut state, "NSE1Song");
+        state.take_follow_ups();
+        assert_eq!(
+            state.apply_field(main, Field::InputFunc, Some("Apple TV")),
+            None
+        );
+        assert_eq!(state.zone(main).source, Some(Source::MediaPlayer));
+        assert_eq!(state.device().now_playing.title.as_deref(), Some("Song"));
+        // The name is found when the names arrive; the source stays.
+        state.apply_renamed_source("Media Player", Some("Apple TV"));
+        assert_eq!(state.zone(main).source, Some(Source::MediaPlayer));
+        assert_eq!(state.take_follow_ups(), []);
+        // A name that a list entry has switches it, also to a source that
+        // is not known.
+        state.apply_renamed_source("DOCK", Some("Dock"));
+        apply(&mut state, "SIMPLAY");
+        assert!(
+            state
+                .apply_field(main, Field::InputFunc, Some("Dock"))
+                .is_some()
+        );
+        assert_eq!(state.zone(main).source, Some(src("DOCK")));
+        apply(&mut state, "SIMPLAY");
+        // A name of another source still switches it.
+        assert!(
+            state
+                .apply_field(main, Field::InputFunc, Some("CD"))
+                .is_some()
+        );
+        assert_eq!(state.zone(main).source, Some(Source::Cd));
+    }
+
+    #[test]
+    fn internet_radio_is_one_input() {
+        let mut state = State::new(false);
+        state.apply_renamed_source("Internet Radio", Some("Radio"));
+        apply(&mut state, "SIIRP");
+        assert!(state.main_source_is(&Source::InternetRadio));
+        assert!(state.main_source_is(&Source::InternetRadioIrp));
+        let sources = &state.device().sources;
+        assert_eq!(sources.name(&Source::InternetRadioIrp), Some("Radio"));
+        assert_eq!(sources.as_slice().len(), 1);
+        // A name of the same input keeps the source and what plays.
+        apply(&mut state, "NSE1Song");
+        state.take_follow_ups();
+        assert_eq!(
+            state.apply_field(Zone::Main, Field::InputFunc, Some("IRADIO")),
+            None
+        );
+        assert_eq!(
+            state.zone(Zone::Main).source,
+            Some(Source::InternetRadioIrp)
+        );
+        assert_eq!(state.take_follow_ups(), []);
+    }
+
+    #[test]
+    fn a_known_name_finds_the_renamed_source_later() {
+        let mut state = State::new(false);
+        let main = Zone::Main;
+        // `Game` is a name of `GAME`, until the list says that the user gave
+        // it to `GAME1`.
+        state.apply_field(main, Field::InputFunc, Some("Game"));
+        assert_eq!(state.zone(main).source, Some(Source::Game));
+        state.apply_renamed_source("GAME1", Some("Game"));
+        assert_eq!(state.zone(main).source, Some(Source::Game1));
+        assert_eq!(
+            state.apply_field(main, Field::InputFunc, Some("Game")),
+            None
+        );
+        assert_eq!(state.zone(main).source, Some(Source::Game1));
+        // An unknown telnet name is not searched in the names.
+        apply(&mut state, "SINEWONE");
+        state.apply_renamed_source("CD", Some("NEWONE"));
+        assert_eq!(state.zone(main).source, Some(src("NEWONE")));
     }
 
     #[test]
@@ -4037,7 +4218,10 @@ mod tests {
         assert_eq!(signal_state.video.input.as_deref(), Some("4K50"));
         assert_eq!(signal_state.video.output.as_deref(), Some("4K50"));
         assert_eq!(signal_state.audio_sound.as_deref(), Some("Stereo"));
-        assert_eq!(signal_state.sampling_rate.as_deref(), Some("48"));
+        assert_eq!(
+            signal_state.sampling_rate.map(crate::SamplingRate::hz),
+            Some(48_000)
+        );
         assert_eq!(signal_state.channels.input.unwrap().to_string(), "2.0");
         assert_eq!(signal_state.channels.output.unwrap().to_string(), "2.1");
         assert_eq!(apply(&mut state, "OPINFASP 22222222000000000000"), signal);

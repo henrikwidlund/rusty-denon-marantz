@@ -13,7 +13,8 @@ use denon_marantz_proto::appcommand::{self as ac, Definition, Response};
 use denon_marantz_proto::telnet::{Message, state_queries};
 use denon_marantz_proto::{
     Brand, DeviceDescription, DeviceFeature, DeviceInfo, Error, HdmiOutput, ListedQueries,
-    NowPlaying, State, TunerBand, TunerInfo, TunerPage, ValueRange, Zone, is_old_model_page,
+    ListedQuery, NowPlaying, State, TunerBand, TunerInfo, TunerPage, ValueRange, Zone,
+    is_old_model_page,
 };
 
 const DEFINITIONS: [(&str, Definition); 10] = [
@@ -328,10 +329,16 @@ fn device_info_lists_the_queries() {
         let info = DeviceInfo::parse(&body).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(info.queries, expected, "{name}");
     }
-    assert!(all.lists("GetVideoInfo"));
-    assert!(!stereo.lists("GetVideoInfo"));
-    assert!(!all.lists("GetOther"));
-    assert!(a10h.lists("GetDialogEnhancer") && !older.lists("GetSurroundParameter"));
+    assert!(all.lists(ListedQuery::VideoInfo));
+    assert!(!stereo.lists(ListedQuery::VideoInfo));
+    assert_eq!(
+        ListedQuery::from_name("GetVideoInfo"),
+        Some(ListedQuery::VideoInfo)
+    );
+    assert_eq!(ListedQuery::from_name("GetOther"), None);
+    assert!(
+        a10h.lists(ListedQuery::DialogEnhancer) && !older.lists(ListedQuery::SurroundParameter)
+    );
 }
 
 #[test]

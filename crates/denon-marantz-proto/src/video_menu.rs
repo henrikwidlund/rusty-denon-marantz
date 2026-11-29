@@ -12,6 +12,7 @@ use crate::MAX_SOURCES;
 use crate::error::Error;
 use crate::input_pages::source_for_index;
 use crate::settings_availability::Availability;
+use crate::source::Source;
 use crate::speaker_tables::{number, root};
 use crate::xml::Node;
 
@@ -78,8 +79,8 @@ pub struct OnScreenDisplay {
 pub struct SourceSetting<T> {
     /// Index of the source on the web interface.
     pub index: u8,
-    /// Telnet name of the source, if the index is known.
-    pub source: Option<&'static str>,
+    /// The source, if the index is known.
+    pub source: Option<Source>,
     /// Name of the source.
     pub name: String,
     /// The value. `None` if the number is not known.
@@ -441,12 +442,12 @@ mod tests {
             panic!("not the HDCP page");
         };
         assert_eq!(hdcp.len(), 9);
-        assert_eq!(hdcp[0].source, Some("SAT/CBL"));
+        assert_eq!(hdcp[0].source, Some(Source::SatCbl));
         assert_eq!(hdcp[0].value, Some(HdcpMode::Auto));
         assert_eq!(hdcp[0].availability, Some(Availability::Available));
         assert!(!hdcp[0].custom_offered);
         // An input without an HDMI input is shown but blocked.
-        let tv_audio = hdcp.iter().find(|s| s.source == Some("TV")).unwrap();
+        let tv_audio = hdcp.iter().find(|s| s.source == Some(Source::Tv)).unwrap();
         assert_eq!(tv_audio.availability, Some(Availability::Blocked));
 
         let VideoMenuPart::SignalFormat(formats) = page(

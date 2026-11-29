@@ -2,6 +2,7 @@
 //! The lines must be the same as when the bytes come in one piece.
 #![no_main]
 
+mod checks;
 mod chunks;
 
 use denon_marantz_proto::State;
@@ -31,4 +32,5 @@ fuzz_target!(|data: &[u8]| {
         });
     }
     assert_eq!(count, whole.len());
+    checks::check_sources(&state);
 });

@@ -15,7 +15,7 @@ use common::{
 };
 use denon_marantz::proto::{HdmiOutput, SoundSettingValue, TUNER_STATUS_PATH, TunerCommand};
 use denon_marantz::{
-    Avr, Command, Error, FollowUpRead, HttpConfig, Pacing, ReceiverType, Volume, Zone,
+    Avr, Command, Error, FollowUpRead, HttpConfig, Pacing, ReceiverType, Source, Volume, Zone,
 };
 
 const COMMAND: &str = "/goform/formiPhoneAppDirect.xml?";
@@ -73,7 +73,7 @@ async fn the_typed_controls_work_without_telnet() {
     main.volume_up().await.unwrap();
     main.set_volume_db(-35.0).await.unwrap();
     main.select_sound_mode("MOVIE").await.unwrap();
-    main.select_source("GAME").await.unwrap();
+    main.select_source(&Source::Game).await.unwrap();
     main.set_mute(true).await.unwrap();
     assert_eq!(
         commands(&fake)[..6],
@@ -229,13 +229,13 @@ async fn a_sound_mode_command_reads_the_fast_settings_again_with_the_sound_mode(
 
 #[tokio::test]
 async fn a_source_command_reads_all_settings_and_the_fast_ones_again_with_the_source() {
-    let command = Command::SelectSource("GAME");
+    let command = Command::SelectSource(&Source::Game);
     settings_reads_after(Zone::Main, command, "GetAllZoneSource", (2, 1)).await;
 }
 
 #[tokio::test]
 async fn a_source_command_of_zone_2_does_not_read_the_settings() {
-    let command = Command::SelectSource("GAME");
+    let command = Command::SelectSource(&Source::Game);
     settings_reads_after(Zone::Zone2, command, "GetAllZoneSource", (0, 0)).await;
 }
 
@@ -295,7 +295,7 @@ async fn late_values_are_read_again_until_one_changes() {
     let known = fake.requests().len();
     let main = avr.zone(Zone::Main).unwrap();
     main.select_sound_mode("MOVIE").await.unwrap();
-    main.select_source("GAME").await.unwrap();
+    main.select_source(&Source::Game).await.unwrap();
     // The first read has both, and the one retry has both again.
     wait_until("the reads", || reads_after(&fake, known).len() >= 4).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -394,7 +394,7 @@ async fn commands_of_different_kinds_are_each_read() {
     let known = fake.requests().len();
     let main = avr.zone(Zone::Main).unwrap();
     main.power_on().await.unwrap();
-    main.select_source("GAME").await.unwrap();
+    main.select_source(&Source::Game).await.unwrap();
     wait_until("both reads", || reads_after(&fake, known).len() >= 2).await;
     let reads = reads_after(&fake, known);
     assert!(reads.iter().any(|r| r.contains("GetAllZonePowerStatus")));

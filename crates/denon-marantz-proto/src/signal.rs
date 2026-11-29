@@ -6,6 +6,7 @@ use std::fmt;
 use crate::appcommand::{Field, Item};
 use crate::reading::Sides;
 use crate::signal_pages::{AudioChannelsPage, VideoSignalPage};
+use crate::state::set;
 use crate::values::{ColorSpace, MaxHdmiResolution, PixelDepth};
 
 /// The channels of an audio signal, as they are usually written: `5.1` or
@@ -217,8 +218,8 @@ pub struct SignalState {
     pub audio_signal: Option<String>,
     /// Kind of audio that the receiver plays, for example `Stereo`.
     pub audio_sound: Option<String>,
-    /// Audio sampling rate in kHz, for example `48` or `44.1`.
-    pub sampling_rate: Option<String>,
+    /// Audio sampling rate.
+    pub sampling_rate: Option<SamplingRate>,
     /// Active channels of the audio that the receiver gets and plays.
     pub channels: InOut<ChannelLayout>,
     /// Auto low latency mode is on. Only the web interface reports it.
@@ -331,7 +332,7 @@ impl SignalState {
             self.eci_seen = true;
             self.bt2020.set(true, Some(input != "0")) | self.bt2020.set(false, Some(output != "0"))
         } else if let Some(rate) = parameter.strip_prefix("INFAISFSV") {
-            set_text(&mut self.sampling_rate, sampling_rate(rate))
+            set(&mut self.sampling_rate, SamplingRate::from_telnet(rate))
         } else {
             false
         }
@@ -381,12 +382,9 @@ impl SignalState {
             Field::VideoSignalOut => self.set_video_side(false, value.and_then(video)),
             Field::AudioSignal => set_text(&mut self.audio_signal, value.and_then(audio_text)),
             Field::AudioSound => set_text(&mut self.audio_sound, value.and_then(audio_text)),
-            // The text is the rate and the unit, for example `48 kHz`.
-            Field::SamplingRate => set_text(
+            Field::SamplingRate => set(
                 &mut self.sampling_rate,
-                value
-                    .map(|rate| rate.trim_end_matches("kHz"))
-                    .and_then(sampling_rate),
+                value.and_then(SamplingRate::from_answer),
             ),
             _ => false,
         }
@@ -502,14 +500,89 @@ fn audio_text(text: &str) -> Option<&str> {
     Some(text.trim()).filter(|value| !matches!(*value, "" | "Unknown"))
 }
 
-/// The sampling rate in kHz as text: `441` is `44.1`, `176` is `176.4`, and
-/// `48K` is `48`. `NON` and an empty text mean none.
-fn sampling_rate(text: &str) -> Option<&str> {
-    match text.trim() {
-        "" | "NON" => None,
-        "441" => Some("44.1"),
-        "176" => Some("176.4"),
-        value => Some(value.strip_suffix('K').unwrap_or(value)),
+/// An audio sampling rate. With the `serde` feature it is stored as Hz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct SamplingRate {
+    hz: u32,
+}
+
+impl SamplingRate {
+    /// A rate in Hz. A rate of zero is not read by the parse functions.
+    #[must_use]
+    pub const fn from_hz(hz: u32) -> Self {
+        Self { hz }
+    }
+
+    /// The rate in Hz, for example `44100`.
+    #[must_use]
+    pub const fn hz(self) -> u32 {
+        self.hz
+    }
+
+    /// Reads the code of a telnet event in kHz: `441` is 44.1 kHz, `176` is
+    /// 176.4 kHz, and `48K` is 48 kHz. Other codes are read as kHz; no spec
+    /// gives the codes of 88.2 and 352.8 kHz. `None` for `NON`, an empty
+    /// text and a text that is not a rate.
+    #[must_use]
+    pub fn from_telnet(code: &str) -> Option<Self> {
+        let code = code.trim();
+        let code = code.strip_suffix('K').unwrap_or(code);
+        match code {
+            "441" => Some(Self::from_hz(44_100)),
+            "176" => Some(Self::from_hz(176_400)),
+            _ => Self::from_khz(code),
+        }
+    }
+
+    /// Reads the text of an `AppCommand` answer, for example `44.1 kHz`.
+    /// `None` for a text that is not a rate.
+    #[must_use]
+    pub fn from_answer(text: &str) -> Option<Self> {
+        let text = text.trim();
+        Self::from_khz(text.strip_suffix("kHz").unwrap_or(text).trim_end())
+    }
+
+    /// Reads a rate in kHz with up to three digits after the point, for
+    /// example `44.1`. `None` for zero, for text that is not digits with at
+    /// most one point, and for a point without digits on both sides.
+    fn from_khz(text: &str) -> Option<Self> {
+        let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+        if whole.is_empty()
+            || text.ends_with('.')
+            || fraction.len() > 3
+            || !text.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        {
+            return None;
+        }
+        let mut hz = whole.parse::<u32>().ok()?.checked_mul(1000)?;
+        let mut scale = 100;
+        for digit in fraction.bytes() {
+            if !digit.is_ascii_digit() {
+                return None;
+            }
+            hz = hz.checked_add(u32::from(digit - b'0') * scale)?;
+            scale /= 10;
+        }
+        (hz != 0).then_some(Self::from_hz(hz))
+    }
+}
+
+impl fmt::Display for SamplingRate {
+    /// Writes the rate in kHz, for example `44.1 kHz`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let whole = self.hz / 1000;
+        let mut fraction = self.hz % 1000;
+        if fraction == 0 {
+            return write!(f, "{whole} kHz");
+        }
+        let mut width = 3;
+        while fraction.is_multiple_of(10) {
+            fraction /= 10;
+            width -= 1;
+        }
+        write!(f, "{whole}.{fraction:0width$} kHz")
     }
 }
 
@@ -847,17 +920,49 @@ mod tests {
     fn sampling_rates() {
         let mut signal = SignalState::default();
         for (text, expected) in [
-            ("INFAISFSV 48K", Some("48")),
-            ("INFAISFSV 441", Some("44.1")),
-            ("INFAISFSV 176", Some("176.4")),
-            ("INFAISFSV 192", Some("192")),
-            ("INFAISFSV 96K", Some("96")),
+            ("INFAISFSV 48K", Some(48_000)),
+            ("INFAISFSV 441", Some(44_100)),
+            ("INFAISFSV 176", Some(176_400)),
+            ("INFAISFSV 192", Some(192_000)),
+            ("INFAISFSV 96K", Some(96_000)),
             ("INFAISFSV NON", None),
             ("INFAISFSV ", None),
+            ("INFAISFSV 4X", None),
+            ("INFAISFSV 0", None),
         ] {
             ss(&mut signal, text);
-            assert_eq!(signal.sampling_rate.as_deref(), expected, "{text}");
+            assert_eq!(
+                signal.sampling_rate.map(SamplingRate::hz),
+                expected,
+                "{text}"
+            );
         }
+    }
+
+    #[test]
+    fn sampling_rate_answers_and_text() {
+        for (text, expected) in [
+            ("48 kHz", Some(48_000)),
+            ("44.1kHz", Some(44_100)),
+            ("176.4 kHz", Some(176_400)),
+            (" 96 ", Some(96_000)),
+            ("Unknown", None),
+            ("", None),
+            ("1.2345", None),
+            (".5", None),
+            ("4294968 kHz", None),
+            ("48. kHz", None),
+        ] {
+            assert_eq!(
+                SamplingRate::from_answer(text).map(SamplingRate::hz),
+                expected,
+                "{text}"
+            );
+        }
+        assert_eq!(SamplingRate::from_hz(44_100).to_string(), "44.1 kHz");
+        assert_eq!(SamplingRate::from_hz(48_000).to_string(), "48 kHz");
+        assert_eq!(SamplingRate::from_hz(176_400).to_string(), "176.4 kHz");
+        assert_eq!(SamplingRate::from_hz(8_005).to_string(), "8.005 kHz");
     }
 
     #[test]
@@ -1082,7 +1187,7 @@ mod tests {
         assert_eq!(signal.video.output.as_deref(), Some("4K50"));
         assert_eq!(signal.audio_signal.as_deref(), Some("Dolby Atmos"));
         assert_eq!(signal.audio_sound.as_deref(), Some("Dolby Atmos"));
-        assert_eq!(signal.sampling_rate.as_deref(), Some("48"));
+        assert_eq!(signal.sampling_rate, Some(SamplingRate::from_hz(48_000)));
         assert_eq!(signal.channels.input.unwrap().to_string(), "7.1");
         assert_eq!(signal.channels.output.unwrap().to_string(), "7.1.4");
     }

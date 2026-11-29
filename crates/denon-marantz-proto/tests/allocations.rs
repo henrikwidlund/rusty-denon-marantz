@@ -12,8 +12,8 @@ use denon_marantz_proto::appcommand::{self as ac, Cmd, Param, Response, write_bo
 use denon_marantz_proto::telnet::{Command, DuplicateFilter, Event, LineDecoder, Message};
 use denon_marantz_proto::{
     AudioChannelsPage, Brand, ChannelLevel, DeviceInfo, DimmerMode, GroupAvailability, NowPlaying,
-    PlayingKind, SettingsGroup, SoundModeGroup, State, SystemSettings, VideoSignalPage, Volume,
-    Zone, source,
+    PlayingKind, SettingsGroup, SoundModeGroup, Source, State, SystemSettings, VideoSignalPage,
+    Volume, Zone,
 };
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -88,7 +88,7 @@ fn encoding_and_tables_do_not_allocate() {
             for command in [
                 Command::PowerOn,
                 Command::SetVolume(volume),
-                Command::SelectSource("GAME"),
+                Command::SelectSource(&Source::Game),
                 Command::Mute(true),
             ] {
                 line.clear();
@@ -106,8 +106,8 @@ fn encoding_and_tables_do_not_allocate() {
         black_box(SoundModeGroup::guess_from_raw(black_box("new cinema mode")));
         black_box(DimmerMode::from_appcommand(black_box("3")));
         black_box(ChannelLevel::from_code(black_box("495")));
-        black_box(source::xml_to_telnet_source(black_box("Blu-ray")));
-        black_box(source::is_playing_source(black_box("NET")));
+        black_box(Source::from_name(black_box("Blu-ray")));
+        black_box(Source::from_telnet(black_box("NET")).map(|s| s.reports_playing()));
     });
 
     let params = [Param {
@@ -445,22 +445,47 @@ fn main_playing_kind_does_not_allocate() {
     assert_no_allocation("main playing kind", || {
         black_box(black_box(&state).main_playing_kind());
     });
-    // A known name with no change looks at the kind and does not allocate.
-    // Other `SS` events look at it too.
-    let messages = ["SSFUNHDRADIO Car Radio", "SSSODHDRADIO USE", "SSSMG MOV"]
-        .map(|line| Message::parse(line).unwrap());
+    // A known name with no change does not allocate, and other `SS` events
+    // do not either.
+    let messages = [
+        "SSFUNHDRADIO Car Radio",
+        "SSSODHDRADIO USE",
+        "SSSMG MOV",
+        "SSFUNUSB DIRECT Stick",
+    ]
+    .map(|line| Message::parse(line).unwrap());
     state.apply_message(&messages[1]);
     state.apply_message(&messages[2]);
+    state.apply_message(&messages[3]);
     assert_no_allocation("source names with no change", || {
         black_box(state.apply_renamed_source(black_box("HDRADIO"), Some("Car Radio")));
         for message in &messages {
             black_box(state.apply_message(black_box(message)));
         }
     });
-    // A telnet name gives the kind without the source list.
-    state.apply_message(&Message::parse("SINET").unwrap());
-    assert_eq!(state.main_playing_kind(), Some(PlayingKind::NetAudio));
-    assert_no_allocation("main playing kind of a telnet name", || {
-        black_box(black_box(&state).main_playing_kind());
+    // A name that this library does not know, with no change, does not
+    // allocate either.
+    state.apply_renamed_source("DOCK", Some("Dock"));
+    state.apply_source_in_use("DOCK", true);
+    assert_no_allocation("unknown source name with no change", || {
+        black_box(state.apply_renamed_source(black_box("DOCK"), Some("Dock")));
+        black_box(state.apply_source_in_use(black_box("DOCK"), true));
+    });
+    // Events with known sources do not allocate, and an `AppCommand` name
+    // that keeps the source of an `SI` event does not either.
+    let messages = ["SICD", "SIGAME", "Z2CD", "Z3TUNER", "SVDVD", "SRCD"]
+        .map(|line| Message::parse(line).unwrap());
+    assert_no_allocation("known source events", || {
+        for _ in 0..3 {
+            for message in &messages {
+                black_box(state.apply_message(black_box(message)));
+            }
+        }
+        black_box(state.apply_field(Zone::Main, ac::Field::InputFunc, Some("Game")));
+    });
+    state.apply_field(Zone::Main, ac::Field::InputFunc, Some("Car Radio"));
+    // The same source name of an `AppCommand` answer does not allocate.
+    assert_no_allocation("same source name", || {
+        black_box(state.apply_field(Zone::Main, ac::Field::InputFunc, Some("Car Radio")));
     });
 }

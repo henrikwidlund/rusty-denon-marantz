@@ -9,7 +9,7 @@
 use super::request::{Cmd, Endpoint, Param, write_body};
 use super::response::Response;
 use crate::capabilities::DeviceFeatures;
-use crate::device_info::ListedQueries;
+use crate::device_info::{ListedQueries, ListedQuery};
 use crate::error::Error;
 use crate::sound_settings::{
     MAX_AUDIO_DELAY, MAX_AURO_STRENGTH, MAX_BASS_SYNC, MAX_DELAY_TIME, MAX_DIALOG_CONTROL,
@@ -161,7 +161,7 @@ const fn zone(
 /// One query with its parameters.
 #[derive(Debug, Clone, Copy)]
 struct Query {
-    name: &'static str,
+    listed: ListedQuery,
     part: SettingsPart,
     settings: &'static [ParamRule],
 }
@@ -357,12 +357,12 @@ const SURROUND_PARAMETER: &[ParamRule] = &[
 
 const QUERIES: &[Query] = &[
     Query {
-        name: "GetSurroundParameter",
+        listed: ListedQuery::SurroundParameter,
         part: SettingsPart::Fast,
         settings: SURROUND_PARAMETER,
     },
     Query {
-        name: "GetBTTX",
+        listed: ListedQuery::BluetoothTransmitter,
         part: SettingsPart::Fast,
         settings: &[listed(
             "output",
@@ -376,7 +376,7 @@ const QUERIES: &[Query] = &[
         )],
     },
     Query {
-        name: "GetEQSetting",
+        listed: ListedQuery::GraphicEq,
         part: SettingsPart::Fast,
         settings: &[listed(
             "eqenable",
@@ -387,7 +387,7 @@ const QUERIES: &[Query] = &[
         )],
     },
     Query {
-        name: "GetBassSync",
+        listed: ListedQuery::BassSync,
         part: SettingsPart::Fast,
         settings: &[setting(
             "basssync",
@@ -397,7 +397,7 @@ const QUERIES: &[Query] = &[
         )],
     },
     Query {
-        name: "GetSoundMode",
+        listed: ListedQuery::SoundModeCategory,
         part: SettingsPart::Fast,
         settings: &[
             setting(
@@ -427,7 +427,7 @@ const QUERIES: &[Query] = &[
         ],
     },
     Query {
-        name: "GetHdmiSetup",
+        listed: ListedQuery::HdmiSetup,
         part: SettingsPart::Fast,
         settings: &[listed(
             "audioout",
@@ -438,7 +438,7 @@ const QUERIES: &[Query] = &[
         )],
     },
     Query {
-        name: "GetInputSelect",
+        listed: ListedQuery::InputSelect,
         part: SettingsPart::Fast,
         settings: &[listed(
             "inputmode",
@@ -449,7 +449,7 @@ const QUERIES: &[Query] = &[
         )],
     },
     Query {
-        name: "GetBassTreble",
+        listed: ListedQuery::ZoneTone,
         part: SettingsPart::Fast,
         settings: &[
             zone("z2bass", "Z2PSBAS ", TelnetQuery::Zone2Bass, TONE, 2),
@@ -459,7 +459,7 @@ const QUERIES: &[Query] = &[
         ],
     },
     Query {
-        name: "GetLRchLevel",
+        listed: ListedQuery::ZoneChannelLevels,
         part: SettingsPart::Fast,
         settings: &[
             zone(
@@ -493,7 +493,7 @@ const QUERIES: &[Query] = &[
         ],
     },
     Query {
-        name: "GetAudioDelay",
+        listed: ListedQuery::AudioDelay,
         part: SettingsPart::Slow,
         settings: &[
             setting(
@@ -513,7 +513,7 @@ const QUERIES: &[Query] = &[
         ],
     },
     Query {
-        name: "GetSpeakerPreset",
+        listed: ListedQuery::SpeakerPreset,
         part: SettingsPart::Slow,
         settings: &[listed(
             "preset",
@@ -524,7 +524,7 @@ const QUERIES: &[Query] = &[
         )],
     },
     Query {
-        name: "GetDialogEnhancer",
+        listed: ListedQuery::DialogEnhancer,
         part: SettingsPart::Slow,
         settings: &[listed(
             "mode",
@@ -540,7 +540,7 @@ const QUERIES: &[Query] = &[
         )],
     },
     Query {
-        name: "GetRestorerMode",
+        listed: ListedQuery::Restorer,
         part: SettingsPart::Slow,
         settings: &[listed(
             "mode",
@@ -602,7 +602,7 @@ pub fn write_settings_request(
             cmds.push(Cmd {
                 endpoint: Endpoint::AppCommand0300,
                 text: None,
-                name: Some(query.name),
+                name: Some(query.listed.name()),
                 params: Some(chunk),
                 set: None,
             });
@@ -620,7 +620,7 @@ pub fn write_settings_request(
 fn asked_queries(listed: &ListedQueries) -> impl Iterator<Item = &'static Query> + Clone {
     QUERIES
         .iter()
-        .filter(move |query| listed.surround_parameter && listed.lists(query.name))
+        .filter(move |query| listed.surround_parameter && listed.lists(query.listed))
 }
 
 /// Returns true if [`write_settings_request`] asks for the value of `query`
@@ -712,7 +712,10 @@ pub fn settings_lines(response: &Response<'_>, mut on_line: impl FnMut(&str, Tel
         let Some(name) = item.name() else {
             continue;
         };
-        let Some(query) = QUERIES.iter().find(|query| query.name == name.trim()) else {
+        let Some(query) = QUERIES
+            .iter()
+            .find(|query| query.listed.name() == name.trim())
+        else {
             continue;
         };
         item.params(|param, control, text| {
@@ -1062,14 +1065,14 @@ mod tests {
     }
 
     #[test]
-    fn every_query_is_known_to_the_listed_queries() {
+    fn every_query_follows_the_listed_queries() {
         let all = all_listed();
         for query in QUERIES {
-            assert!(all.lists(query.name), "{}", query.name);
+            assert!(all.lists(query.listed), "{:?}", query.listed);
             assert!(
-                !ListedQueries::default().lists(query.name),
-                "{}",
-                query.name
+                !ListedQueries::default().lists(query.listed),
+                "{:?}",
+                query.listed
             );
         }
     }

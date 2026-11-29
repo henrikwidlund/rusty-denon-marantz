@@ -449,7 +449,7 @@ Notes about HEOS:
 | `mdns` | no | Receiver search with mDNS too (`discover_mdns`, `discover_all`, `discover_all_until`). Starts a thread for each search. Needs `discovery`. |
 | `heos` | no | The HEOS player of the receiver for playback (`Avr::heos`). Needs `http`. |
 | `sensitive-logs` | no | Full messages in trace logs. They can have personal data. |
-| `serde` | no | `Serialize` and `Deserialize` for `Info` and `MissingSources`, to store them for `AvrBuilder::known` and `AvrBuilder::missing`. |
+| `serde` | no | `Serialize` and `Deserialize` for `Info` and `MissingSources`, to store them for `AvrBuilder::known` and `AvrBuilder::missing`, and for `Source`, `ListedQuery` and `SamplingRate`. |
 
 The `denon-marantz-heos` crate has one feature, `sensitive-logs` (off by
 default): full lines in trace logs. They can have personal data.

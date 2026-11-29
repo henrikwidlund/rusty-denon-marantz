@@ -8,6 +8,7 @@
 
 use crate::error::Error;
 use crate::input_pages::source_for_index;
+use crate::source::Source;
 use crate::speaker_tables::{number, root};
 use crate::values::Trigger;
 use crate::xml::Node;
@@ -55,8 +56,8 @@ pub struct TriggerItem {
     /// The number of the zone, the index of the source or the number of the
     /// monitor.
     pub index: u8,
-    /// Telnet name of the source, for a source that is known.
-    pub source: Option<&'static str>,
+    /// The source, for a source that is known.
+    pub source: Option<Source>,
     /// The item switches the output.
     pub enabled: bool,
 }
@@ -367,7 +368,7 @@ mod tests {
         let enabled: Vec<_> = one.enabled().collect();
         assert_eq!(enabled.len(), 1);
         assert_eq!(enabled[0].kind, TriggerItemKind::Source);
-        assert_eq!(enabled[0].source, Some("BD"));
+        assert_eq!(enabled[0].source, Some(Source::Bluray));
         assert!(
             one.items
                 .iter()

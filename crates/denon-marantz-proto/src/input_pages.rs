@@ -9,6 +9,7 @@
 use crate::MAX_SOURCES;
 use crate::error::Error;
 use crate::reading::Reading;
+use crate::source::Source;
 use crate::speaker_tables::{number, root};
 use crate::xml::Node;
 
@@ -59,27 +60,27 @@ impl SourceLevels {
     }
 }
 
-/// Telnet source name of an index of the web interface.
+/// The source of an index of the web interface.
 #[must_use]
-pub const fn source_for_index(index: u8) -> Option<&'static str> {
+pub const fn source_for_index(index: u8) -> Option<Source> {
     Some(match index {
-        1 => "SAT/CBL",
-        3 => "BD",
-        4 => "GAME1",
-        5 => "MPLAY",
-        6 => "TV",
-        7 => "AUX1",
-        8 => "AUX2",
-        9 => "CD",
-        10 => "PHONO",
-        11 => "TUNER",
-        13 => "NET",
-        14 => "AUX3",
-        15 => "AUX4",
-        16 => "AUX5",
-        17 => "AUX6",
-        18 => "AUX7",
-        21 => "GAME2",
+        1 => Source::SatCbl,
+        3 => Source::Bluray,
+        4 => Source::Game1,
+        5 => Source::MediaPlayer,
+        6 => Source::Tv,
+        7 => Source::Aux1,
+        8 => Source::Aux2,
+        9 => Source::Cd,
+        10 => Source::Phono,
+        11 => Source::Tuner,
+        13 => Source::Net,
+        14 => Source::Aux3,
+        15 => Source::Aux4,
+        16 => Source::Aux5,
+        17 => Source::Aux6,
+        18 => Source::Aux7,
+        21 => Source::Game2,
         _ => return None,
     })
 }
@@ -89,8 +90,8 @@ pub const fn source_for_index(index: u8) -> Option<&'static str> {
 pub struct InputAssignment {
     /// Index of the source on the web interface.
     pub index: u8,
-    /// Telnet name of the source, if the index is known.
-    pub source: Option<&'static str>,
+    /// The source, if the index is known.
+    pub source: Option<Source>,
     /// Name of the source.
     pub name: String,
     /// HDMI input, for example `2`. `None` if no HDMI input is assigned.
@@ -175,8 +176,8 @@ impl InputAssignment {
 pub struct SourceNameEntry {
     /// Index of the source on the web interface.
     pub index: u8,
-    /// Telnet name of the source, if the index is known.
-    pub source: Option<&'static str>,
+    /// The source, if the index is known.
+    pub source: Option<Source>,
     /// The name of the source when nothing is changed, for example
     /// `Media Player`.
     pub default_name: Reading<String>,
@@ -275,7 +276,7 @@ mod tests {
         assert_eq!(assignments.len(), 5);
         let apple = &assignments[0];
         assert_eq!(apple.index, 5);
-        assert_eq!(apple.source, Some("MPLAY"));
+        assert_eq!(apple.source, Some(Source::MediaPlayer));
         assert_eq!(apple.name, "Apple TV");
         // The page gives list item 4, which is HDMI input 2.
         assert_eq!(apple.hdmi.as_deref(), Some("2"));
@@ -287,7 +288,7 @@ mod tests {
             hdmi,
             [Some("2"), Some("3"), Some("4"), Some("5"), Some("6")]
         );
-        assert_eq!(assignments[4].source, Some("AUX2"));
+        assert_eq!(assignments[4].source, Some(Source::Aux2));
     }
 
     #[test]
@@ -296,7 +297,7 @@ mod tests {
         assert_eq!(names.max_length, Some(16));
         assert_eq!(names.entries.len(), 5);
         let bluray = &names.entries[1];
-        assert_eq!(bluray.source, Some("BD"));
+        assert_eq!(bluray.source, Some(Source::Bluray));
         assert_eq!(
             bluray.default_name.as_value().map(String::as_str),
             Some("Blu-ray")
@@ -325,7 +326,7 @@ mod tests {
         let assignments = InputAssignment::parse(xml).unwrap();
         assert_eq!(assignments.len(), 2);
         let cd = &assignments[0];
-        assert_eq!(cd.source, Some("CD"));
+        assert_eq!(cd.source, Some(Source::Cd));
         assert_eq!(cd.hdmi, None);
         assert_eq!(cd.digital.as_deref(), Some("COAX1"));
         assert_eq!(cd.analog.as_deref(), Some("1"));
@@ -362,8 +363,8 @@ mod tests {
 
     #[test]
     fn indexes_and_empty_names() {
-        assert_eq!(source_for_index(1), Some("SAT/CBL"));
-        assert_eq!(source_for_index(21), Some("GAME2"));
+        assert_eq!(source_for_index(1), Some(Source::SatCbl));
+        assert_eq!(source_for_index(21), Some(Source::Game2));
         assert_eq!(source_for_index(2), None);
         let xml = b"<SourceRename><Source index=\"3\"><Default/><Rename> </Rename></Source></SourceRename>";
         let names = SourceNames::parse(xml).unwrap();

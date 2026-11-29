@@ -21,6 +21,8 @@ mod now_playing;
 mod picture;
 mod reading;
 mod remote_key;
+#[cfg(feature = "serde")]
+mod serde_text;
 mod settings_availability;
 mod signal;
 mod signal_pages;
@@ -49,8 +51,9 @@ mod zone_settings;
 pub(crate) const MAX_SOURCES: usize = 64;
 
 pub mod appcommand;
+pub mod setting_names;
 mod sound_mode_list;
-pub mod source;
+mod source;
 mod source_list;
 pub mod status_page;
 pub mod telnet;
@@ -62,8 +65,8 @@ pub use channel::{Channel, ChannelLevel, ChannelVolumeCommand, Subwoofer};
 pub use containment::ContainmentAmount;
 pub use device_description::DeviceDescription;
 pub use device_info::{
-    DEVICE_INFO_PATH, DeviceInfo, ListedQueries, TunerBands, TunerInfo, is_avr_x_model,
-    is_old_model_page,
+    DEVICE_INFO_PATH, DeviceInfo, ListedQueries, ListedQuery, TunerBands, TunerInfo,
+    is_avr_x_model, is_old_model_page,
 };
 pub use device_settings::{DeviceSettingValue, bluetooth_level_db};
 pub use effects::{BLOCK_RULES, BlockRule};
@@ -85,9 +88,10 @@ pub use picture::{PictureSettingValue, PictureSettings};
 pub use reading::{Reading, Sides};
 pub use remote_key::RemoteKey;
 pub use settings_availability::{
-    Availability, GroupAvailability, SettingAvailability, SettingsAvailability, SettingsGroup,
+    Availability, GroupAvailability, SettingAvailability, SettingName, SettingsAvailability,
+    SettingsGroup,
 };
-pub use signal::{ChannelLayout, InOut, SignalState, VideoColor};
+pub use signal::{ChannelLayout, InOut, SamplingRate, SignalState, VideoColor};
 pub use signal_pages::{
     AUDIO_CHANNELS_PATH, AudioChannelsPage, VIDEO_SIGNAL_PATH, VideoSignalPage,
 };
@@ -98,6 +102,7 @@ pub use sound_settings::{
     BALANCE_QUERY, CenterWidthName, LFE_EXTERNAL_INPUT_QUERY, SoundSettingValue, SoundSettings,
     SoundStep,
 };
+pub use source::Source;
 pub use source_list::{SourceInfo, SourceList};
 pub use speaker_extras::{
     LfeDistribution, PLAYBACK_2CH_PATH, Playback2Ch, SubwooferOutput2Ch, XLR_ASSIGN_PATH,

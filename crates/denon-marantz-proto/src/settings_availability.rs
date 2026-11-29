@@ -86,6 +86,35 @@ impl SettingsGroup {
     }
 }
 
+/// A setting of a settings page: its group and its name on the page, for
+/// example [`setting_names::speakers::CROSSOVERS`](crate::setting_names::speakers::CROSSOVERS).
+/// The module [`setting_names`](crate::setting_names) has the known names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SettingName {
+    group: SettingsGroup,
+    name: &'static str,
+}
+
+impl SettingName {
+    /// A setting with a name that the page of the group uses.
+    #[must_use]
+    pub const fn new(group: SettingsGroup, name: &'static str) -> Self {
+        Self { group, name }
+    }
+
+    /// The group of the setting.
+    #[must_use]
+    pub const fn group(self) -> SettingsGroup {
+        self.group
+    }
+
+    /// The name of the setting on the page.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.name
+    }
+}
+
 /// If the receiver offers a setting and lets the user change it now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -180,10 +209,20 @@ impl GroupAvailability {
         Ok(Self { group, items })
     }
 
-    /// The setting with this name.
+    /// The setting with this name on the page. See
+    /// [`setting_names`](crate::setting_names) for the known names.
     #[must_use]
     pub fn item(&self, name: &str) -> Option<&SettingAvailability> {
         self.items.iter().find(|item| item.name == name)
+    }
+
+    /// A setting. `None` for a setting of another group, or one that the page
+    /// does not have.
+    #[must_use]
+    pub fn setting(&self, setting: SettingName) -> Option<&SettingAvailability> {
+        (setting.group == self.group)
+            .then(|| self.item(setting.name))
+            .flatten()
     }
 }
 
@@ -200,7 +239,14 @@ impl SettingsAvailability {
         self.groups.iter().find(|known| known.group == group)
     }
 
-    /// A setting of a group, if the receiver gave it.
+    /// A setting, if the receiver gave it.
+    #[must_use]
+    pub fn setting(&self, setting: SettingName) -> Option<&SettingAvailability> {
+        self.item(setting.group, setting.name)
+    }
+
+    /// A setting of a group by its name on the page, if the receiver gave
+    /// it. [`SettingsAvailability::setting`] takes a known name.
     #[must_use]
     pub fn item(&self, group: SettingsGroup, name: &str) -> Option<&SettingAvailability> {
         self.group(group)?.item(name)
@@ -242,7 +288,10 @@ mod tests {
         let group = GroupAvailability::parse(SettingsGroup::Speakers, SPEAKERS).unwrap();
         assert_eq!(group.items.len(), 20);
         // Dirac ART locks the crossovers.
-        let crossovers = group.item("Crossovers").unwrap();
+        assert!(group.setting(crate::setting_names::audio::VOLUME).is_none());
+        let crossovers = group
+            .setting(crate::setting_names::speakers::CROSSOVERS)
+            .unwrap();
         assert_eq!(crossovers.availability, Availability::Blocked);
         assert_eq!(crossovers.reason_code, Some(3));
         let levels = group.item("Levels").unwrap();
@@ -398,7 +447,7 @@ mod tests {
         assert!(groups.set(changed));
         assert_eq!(
             groups
-                .item(SettingsGroup::Speakers, "Crossovers")
+                .setting(crate::setting_names::speakers::CROSSOVERS)
                 .unwrap()
                 .availability,
             Availability::Available

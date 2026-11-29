@@ -46,10 +46,10 @@ pub struct DeviceInfo<'a> {
     pub ranges: DeviceRanges,
 }
 
-/// Defines [`ListedQueries`], the names of its queries with the version that
-/// the file must list, and the field of each name.
+/// Defines [`ListedQueries`] and [`ListedQuery`], the names of the queries
+/// with the version that the file must list, and the field of each query.
 macro_rules! listed_queries {
-    ($($(#[$doc:meta])* $field:ident = ($name:literal, $version:expr),)*) => {
+    ($($(#[$doc:meta])* $field:ident: $variant:ident = ($name:literal, $version:expr),)*) => {
         /// The `AppCommand` queries that `Deviceinfo.xml` lists as supported.
         ///
         /// Each field is true if the file lists the query with the value 1.
@@ -64,10 +64,45 @@ macro_rules! listed_queries {
             $($(#[$doc])* pub $field: bool,)*
         }
 
-        /// Names of the queries of [`ListedQueries`], with the version that
-        /// the file must list. `None` accepts any version. For the settings
-        /// queries, the parameters of the other versions are not known.
-        const QUERY_NAMES: &[(&str, Option<&str>)] = &[$(($name, $version),)*];
+        /// An `AppCommand` query of [`ListedQueries`]. With the `serde` feature
+        /// it is stored as its [`ListedQuery::name`].
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum ListedQuery {
+            $($(#[$doc])* $variant,)*
+        }
+
+        impl ListedQuery {
+            /// All queries.
+            pub const ALL: &[Self] = &[$(Self::$variant,)*];
+
+            /// The name of the query, for example `GetVideoInfo`.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)*
+                }
+            }
+
+            /// The query with this name. `None` for a name that this type
+            /// does not know.
+            #[must_use]
+            pub fn from_name(name: &str) -> Option<Self> {
+                Some(match name {
+                    $($name => Self::$variant,)*
+                    _ => return None,
+                })
+            }
+
+            /// The version that the file must list. `None` accepts any
+            /// version. For the settings queries, the parameters of the other
+            /// versions are not known.
+            const fn version(self) -> Option<&'static str> {
+                match self {
+                    $(Self::$variant => $version,)*
+                }
+            }
+        }
 
         impl ListedQueries {
             /// All queries listed.
@@ -76,11 +111,18 @@ macro_rules! listed_queries {
                 Self { $($field: true,)* }
             }
 
-            fn field_mut(&mut self, name: &str) -> Option<&mut bool> {
-                Some(match name {
-                    $($name => &mut self.$field,)*
-                    _ => return None,
-                })
+            /// Returns true if the file lists the query.
+            #[must_use]
+            pub const fn lists(&self, query: ListedQuery) -> bool {
+                match query {
+                    $(ListedQuery::$variant => self.$field,)*
+                }
+            }
+
+            const fn field_mut(&mut self, query: ListedQuery) -> &mut bool {
+                match query {
+                    $(ListedQuery::$variant => &mut self.$field,)*
+                }
             }
         }
     };
@@ -88,51 +130,51 @@ macro_rules! listed_queries {
 
 listed_queries! {
     /// `GetToneControl`.
-    tone_control = ("GetToneControl", None),
+    tone_control: ToneControl = ("GetToneControl", None),
     /// `GetAudyssey` in `AppCommand0300.xml`.
-    audyssey = ("GetAudyssey", None),
+    audyssey: Audyssey = ("GetAudyssey", None),
     /// `GetVideoInfo` in `AppCommand0300.xml`.
-    video_info = ("GetVideoInfo", None),
+    video_info: VideoInfo = ("GetVideoInfo", None),
     /// `GetAudioInfo` in `AppCommand0300.xml`.
-    audio_info = ("GetAudioInfo", None),
+    audio_info: AudioInfo = ("GetAudioInfo", None),
     /// `GetInputSignal` in `AppCommand0300.xml`.
-    input_signal = ("GetInputSignal", None),
+    input_signal: InputSignal = ("GetInputSignal", None),
     /// `GetActiveSpeaker` in `AppCommand0300.xml`.
-    active_speaker = ("GetActiveSpeaker", None),
+    active_speaker: ActiveSpeaker = ("GetActiveSpeaker", None),
     /// `GetOutputSettings` in `AppCommand0300.xml`.
-    output_settings = ("GetOutputSettings", None),
+    output_settings: OutputSettings = ("GetOutputSettings", None),
     /// `GetSurroundParameter` version 2 in `AppCommand0300.xml`.
-    surround_parameter = ("GetSurroundParameter", Some("2")),
+    surround_parameter: SurroundParameter = ("GetSurroundParameter", Some("2")),
     /// `GetBTTX` in `AppCommand0300.xml`.
-    bluetooth_transmitter = ("GetBTTX", Some("1")),
+    bluetooth_transmitter: BluetoothTransmitter = ("GetBTTX", Some("1")),
     /// `GetEQSetting` in `AppCommand0300.xml`.
-    graphic_eq = ("GetEQSetting", Some("1")),
+    graphic_eq: GraphicEq = ("GetEQSetting", Some("1")),
     /// `GetBassSync` in `AppCommand0300.xml`.
-    bass_sync = ("GetBassSync", Some("1")),
+    bass_sync: BassSync = ("GetBassSync", Some("1")),
     /// `GetSoundMode` in `AppCommand0300.xml`: the category of the sound mode.
-    sound_mode_category = ("GetSoundMode", Some("1")),
+    sound_mode_category: SoundModeCategory = ("GetSoundMode", Some("1")),
     /// `GetHdmiSetup` version 2 in `AppCommand0300.xml`.
-    hdmi_setup = ("GetHdmiSetup", Some("2")),
+    hdmi_setup: HdmiSetup = ("GetHdmiSetup", Some("2")),
     /// `GetInputSelect` in `AppCommand0300.xml`.
-    input_select = ("GetInputSelect", Some("1")),
+    input_select: InputSelect = ("GetInputSelect", Some("1")),
     /// `GetBassTreble` in `AppCommand0300.xml`: bass and treble of zones 2
     /// and 3.
-    zone_tone = ("GetBassTreble", Some("1")),
+    zone_tone: ZoneTone = ("GetBassTreble", Some("1")),
     /// `GetLRchLevel` in `AppCommand0300.xml`: channel levels of zones 2
     /// and 3.
-    zone_channel_levels = ("GetLRchLevel", Some("1")),
+    zone_channel_levels: ZoneChannelLevels = ("GetLRchLevel", Some("1")),
     /// `GetAudioDelay` version 2 in `AppCommand0300.xml`.
-    audio_delay = ("GetAudioDelay", Some("2")),
+    audio_delay: AudioDelay = ("GetAudioDelay", Some("2")),
     /// `GetSpeakerPreset` in `AppCommand0300.xml`.
-    speaker_preset = ("GetSpeakerPreset", Some("1")),
+    speaker_preset: SpeakerPreset = ("GetSpeakerPreset", Some("1")),
     /// `GetDialogEnhancer` in `AppCommand0300.xml`.
-    dialog_enhancer = ("GetDialogEnhancer", Some("1")),
+    dialog_enhancer: DialogEnhancer = ("GetDialogEnhancer", Some("1")),
     /// `GetRestorerMode` in `AppCommand0300.xml`.
-    restorer = ("GetRestorerMode", Some("1")),
+    restorer: Restorer = ("GetRestorerMode", Some("1")),
 }
 
 /// Blocks under `DeviceCapabilities/Setup` that list the queries of
-/// [`QUERY_NAMES`]. Only these are read, to keep the parse cheap.
+/// [`ListedQuery`]. Only these are read, to keep the parse cheap.
 const QUERY_BLOCKS: [&str; 16] = [
     "StatusInfo",
     "Audyssey",
@@ -153,14 +195,6 @@ const QUERY_BLOCKS: [&str; 16] = [
 ];
 
 impl ListedQueries {
-    /// Returns true if the file lists the query with this name, for example
-    /// `GetVideoInfo`. False for a name that this type does not know.
-    #[must_use]
-    pub fn lists(&self, name: &str) -> bool {
-        let mut copy = *self;
-        copy.field_mut(name).is_some_and(|listed| *listed)
-    }
-
     /// Reads the `Commands` of the blocks under `DeviceCapabilities/Setup`.
     /// The list counts only if it has `StatusInfo`: older files have some of
     /// the blocks, but do not list the queries. Tone control is listed for the
@@ -180,19 +214,17 @@ impl ListedQueries {
                 continue;
             };
             for query in list.node().children() {
-                let Some((name, version)) = QUERY_NAMES.iter().find(|(name, _)| query.is(name))
+                let Some(&known) = ListedQuery::ALL.iter().find(|known| query.is(known.name()))
                 else {
                     continue;
                 };
                 let listed = query.node().text().is_some_and(|text| text.trim() == "1")
-                    && version.is_none_or(|version| {
+                    && known.version().is_none_or(|version| {
                         query
                             .attribute("ver")
                             .is_some_and(|listed| listed.trim() == version)
                     });
-                if let Some(field) = queries.field_mut(name) {
-                    *field |= listed;
-                }
+                *queries.field_mut(known) |= listed;
             }
         }
         if !has_status_info {

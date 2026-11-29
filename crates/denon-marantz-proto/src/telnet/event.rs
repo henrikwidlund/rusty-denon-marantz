@@ -1,6 +1,6 @@
 //! Events that a receiver sends on telnet.
 
-use crate::source::is_telnet_source;
+use crate::source::Source;
 use crate::zone::Zone;
 
 code_enum! {
@@ -186,7 +186,7 @@ impl<'a> Message<'a> {
             } else {
                 EventZone::Zone3
             };
-            if is_telnet_source(parameter.trim_end()) {
+            if Source::from_telnet(parameter.trim_end()).is_some() {
                 event = Event::Si;
             } else if !parameter.is_empty() && parameter.bytes().all(|b| b.is_ascii_digit()) {
                 event = Event::Mv;

@@ -96,9 +96,9 @@ use denon_marantz_proto::{
     HdTuningMode, HdmiAudioDecode, HdmiOutput, HdmiUpscaler, Illumination, InputMode, MultiEq,
     MuteLevel, NetworkAudioCommand, NoiseReduction, PanelLock, PictureMode, PliizHeightGain,
     PowerOnVolume, ProLogicMode, ReferenceLevelOffset, RepeatMode, RoomSize, Sleep,
-    SoundSettingValue, SoundStep, SpeakerPreset, SurroundBackMode, ToneLevel, Trigger, TunerBand,
-    TunerFrequency, TunerMode, VideoProcessingMode, VideoResolution, Volume, VolumeDisplay,
-    VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio,
+    SoundSettingValue, SoundStep, Source, SpeakerPreset, SurroundBackMode, ToneLevel, Trigger,
+    TunerBand, TunerFrequency, TunerMode, VideoProcessingMode, VideoResolution, Volume,
+    VolumeDisplay, VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio,
 };
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, sleep};
@@ -175,13 +175,14 @@ const VIDEO_COMMANDS: [&str; 21] = [
 ];
 
 /// Commands that the device control has methods for.
-const DEVICE_COMMANDS: [&str; 20] = [
+const DEVICE_COMMANDS: [&str; 21] = [
     "dimmer",
     "dimmer-next",
     "eco",
     "remote-lock",
     "video-select",
     "video-source",
+    "record-source",
     "panel-lock",
     "bluetooth",
     "bluetooth-output",
@@ -335,7 +336,6 @@ fn command<'a>(name: &str, argument: Option<&'a str>) -> Result<Command<'a>, Str
         "setup-close" => Command::SetupMenu(false),
         "insta-prevue" => Command::InstaPrevue(arg.on_off("InstaPrevue")?),
         "source-menu" => Command::SourceMenu(arg.on_off("source menu")?),
-        "record-source" => Command::RecordSource(argument.ok_or("record-source needs a name")?),
         "net-next" => Command::NetworkAudio(NetworkAudioCommand::Next),
         "net-previous" => Command::NetworkAudio(NetworkAudioCommand::Previous),
         "net-repeat" => Command::NetworkAudio(NetworkAudioCommand::Repeat(match argument {
@@ -778,6 +778,11 @@ fn parse_step(text: &str) -> Result<(SoundStep, bool), String> {
     Ok((step, up))
 }
 
+/// The source with a name, for example `GAME` or `Blu-ray`.
+fn source(name: &str) -> Result<Source, String> {
+    Source::from_name(name).ok_or_else(|| "a source name is needed".to_owned())
+}
+
 /// Runs a command with the methods of the device control.
 async fn device_command(
     avr: &Avr,
@@ -799,7 +804,14 @@ async fn device_command(
         }
         "remote-lock" => device.set_remote_lock(arg.on_off("remote lock")?).await?,
         "video-select" => device.set_video_select(arg.on_off("video select")?).await?,
-        "video-source" => device.select_video_source(arg.need()?).await?,
+        "video-source" => match arg.need()? {
+            name if name.eq_ignore_ascii_case("LAST") => device.select_last_video_source().await?,
+            name => device.select_video_source(&source(name)?).await?,
+        },
+        "record-source" => match arg.need()? {
+            name if name.eq_ignore_ascii_case("SOURCE") => device.end_record_select().await?,
+            name => device.select_record_source(&source(name)?).await?,
+        },
         "panel-lock" => {
             let lock = match arg.need()? {
                 "off" => PanelLock::Off,
@@ -1016,7 +1028,7 @@ async fn zone_command(
         }
         "mute" => zone.set_mute(true).await?,
         "unmute" => zone.set_mute(false).await?,
-        "source" => zone.select_source(arg.need()?).await?,
+        "source" => zone.select_source(&source(arg.need()?)?).await?,
         "sound-mode" => zone.select_sound_mode(arg.need()?).await?,
         "quick-select" => zone.select_quick_select(digit(arg.need()?)?).await?,
         "quick-select-store" => zone.store_quick_select(digit(arg.need()?)?).await?,

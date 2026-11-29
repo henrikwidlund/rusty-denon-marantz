@@ -7,11 +7,16 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use denon_marantz::{Avr, AvrBuilder, FollowUpRead, HttpConfig, Pacing};
+use denon_marantz::{Avr, AvrBuilder, FollowUpRead, HttpConfig, Pacing, Source};
 use denon_marantz_proto::ReceiverType;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
+
+/// The source with a name, see [`Source::from_name`].
+pub(crate) fn src(name: &str) -> Source {
+    Source::from_name(name).unwrap()
+}
 
 /// Short timeouts and no pacing, so that tests are quick.
 pub(crate) fn config() -> HttpConfig {

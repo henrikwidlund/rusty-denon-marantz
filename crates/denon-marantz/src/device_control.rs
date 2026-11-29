@@ -7,7 +7,7 @@ use std::time::Duration;
 use denon_marantz_proto::telnet::Command;
 use denon_marantz_proto::{
     BluetoothOutputMode, DeviceSettingValue, DigitalCodec, DimmerMode, EcoMode, Illumination,
-    PanelLock, Trigger, Zone,
+    PanelLock, Source, Trigger, Zone,
 };
 use tokio::time::Instant;
 
@@ -123,29 +123,50 @@ impl<'a> DeviceControl<'a> {
         self.send(DeviceSettingValue::VideoSelect(on)).await
     }
 
-    /// Turns video select on and takes the video from a source, by its telnet
-    /// name, for example `DVD`. `LAST` takes the source from before.
+    /// Turns video select on and takes the video from a source.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidCommand`] if the name is empty or has a control
+    /// Returns [`Error::InvalidCommand`] for a source without a telnet name,
+    /// or for a [`Source::Other`] whose text is empty or has a control
     /// character. See also [`DeviceControl`].
-    pub async fn select_video_source(&self, name: &str) -> Result<(), Error> {
+    pub async fn select_video_source(&self, source: &Source) -> Result<(), Error> {
         self.avr
-            .send(Zone::Main, Command::VideoSelectSource(name))
+            .send(Zone::Main, Command::VideoSelectSource(source))
             .await
     }
 
-    /// Selects the source for the recording output (REC SELECT) by its telnet
-    /// name, for example `CD`. `SOURCE` ends REC SELECT. Older receivers
-    /// only.
+    /// Turns video select on with the video source from before.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidCommand`] if the name is empty or has a control
-    /// character. See also [`DeviceControl`].
-    pub async fn select_record_source(&self, name: &str) -> Result<(), Error> {
-        self.avr.send(Zone::Main, Command::RecordSource(name)).await
+    /// See [`DeviceControl`].
+    pub async fn select_last_video_source(&self) -> Result<(), Error> {
+        self.avr.send(Zone::Main, Command::VideoSelectLast).await
+    }
+
+    /// Selects the source for the recording output (REC SELECT). Older
+    /// receivers only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidCommand`] as
+    /// [`select_video_source`](Self::select_video_source) does. See also
+    /// [`DeviceControl`].
+    pub async fn select_record_source(&self, source: &Source) -> Result<(), Error> {
+        self.avr
+            .send(Zone::Main, Command::RecordSource(source))
+            .await
+    }
+
+    /// Ends REC SELECT: the recording output takes the selected source.
+    /// Older receivers only.
+    ///
+    /// # Errors
+    ///
+    /// See [`DeviceControl`].
+    pub async fn end_record_select(&self) -> Result<(), Error> {
+        self.avr.send(Zone::Main, Command::RecordSourceOff).await
     }
 
     /// Locks the panel buttons, with or without the master volume, or unlocks

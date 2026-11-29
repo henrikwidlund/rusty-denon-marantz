@@ -16,11 +16,11 @@ use denon_marantz_proto::telnet::{
 use denon_marantz_proto::{
     BASS_PATH, BassSettings, Brand, CHANNEL_LEVELS_PATH, CROSSOVERS_PATH, Change, DISTANCES_PATH,
     DeviceDescription, DeviceFeatures, DeviceRanges, GeneralPage, GroupAvailability,
-    HD_RADIO_STATUS_PATH, INPUT_ASSIGN_PATH, InputAssignment, ListedQueries, NET_AUDIO_STATUS_PATH,
-    NowPlaying, PLAYBACK_2CH_PATH, Playback2Ch, PlayingKind, ReceiverType, SOURCE_LEVELS_PATH,
-    SOURCE_NAMES_PATH, SYSTEM_SETTINGS_PATH, SettingsGroup, SourceLevels, SourceNames,
-    SpeakerTable, State, SystemSettings, TUNER_STATUS_PATH, TunerInfo, TunerPage, VideoMenuPage,
-    WEB_INTERFACE_PORT, XLR_ASSIGN_PATH, XlrAssign, Zone,
+    HD_RADIO_STATUS_PATH, INPUT_ASSIGN_PATH, InputAssignment, ListedQueries, ListedQuery,
+    NET_AUDIO_STATUS_PATH, NowPlaying, PLAYBACK_2CH_PATH, Playback2Ch, PlayingKind, ReceiverType,
+    SOURCE_LEVELS_PATH, SOURCE_NAMES_PATH, SYSTEM_SETTINGS_PATH, SettingsGroup, SourceLevels,
+    SourceNames, SpeakerTable, State, SystemSettings, TUNER_STATUS_PATH, TunerInfo, TunerPage,
+    VideoMenuPage, WEB_INTERFACE_PORT, XLR_ASSIGN_PATH, XlrAssign, Zone,
 };
 use denon_marantz_proto::{
     MAX_QUICK_SELECT, NetworkAudioCommand, SpecFeature, SpecGeneration, ZoneSettingValue,
@@ -236,7 +236,13 @@ const fn appcommand0300_definition(query: Query) -> Option<Definition> {
 fn asks_appcommand0300(queries: Option<&ListedQueries>, definition: &Definition) -> bool {
     queries.map_or_else(
         || *definition != appcommand::GET_OUTPUT_SETTINGS,
-        |queries| queries.lists(definition.cmd.name.unwrap_or_default()),
+        |queries| {
+            definition
+                .cmd
+                .name
+                .and_then(ListedQuery::from_name)
+                .is_some_and(|query| queries.lists(query))
+        },
     )
 }
 
@@ -2551,12 +2557,8 @@ async fn read_appcommand(
     http.post_parsed(endpoint.path(), body, |body| {
         let response = Response::parse(body, commands.len())?;
         channels.modify(|state, notify| {
-            for &zone in zones {
-                response.extract(commands, zone, |field, value| {
-                    notify(state.apply_field(zone, field, value));
-                });
-            }
-            // The source lists are for the whole receiver.
+            // The source lists are for the whole receiver. They come first, so
+            // that a source name of a zone finds the names that the user gave.
             for (definition, item) in commands.iter().zip(response.items()) {
                 if *definition == appcommand::GET_RENAME_SOURCE {
                     item.renamed_sources(|name, rename| {
@@ -2567,6 +2569,11 @@ async fn read_appcommand(
                         notify(state.apply_source_use(name, value));
                     });
                 }
+            }
+            for &zone in zones {
+                response.extract(commands, zone, |field, value| {
+                    notify(state.apply_field(zone, field, value));
+                });
             }
         });
         Ok(())
@@ -2596,15 +2603,8 @@ async fn read_status_pages(
         let zone_page = page(http, status_page::zone_path(zone)).await?;
         let (status, zone_page) = (parse_page(status.as_ref()), parse_page(zone_page.as_ref()));
         channels.modify(|state, notify| {
-            status_page::extract(
-                status.as_ref(),
-                zone_page.as_ref(),
-                zone,
-                &mut |field, value| {
-                    notify(state.apply_field(zone, field, value));
-                },
-            );
-            // The source lists are for the whole receiver.
+            // The source lists are for the whole receiver. They come first, so
+            // that a source name of a zone finds the names that the user gave.
             if zone == Zone::Main {
                 status_page::sources(
                     status.as_ref(),
@@ -2617,6 +2617,14 @@ async fn read_status_pages(
                     },
                 );
             }
+            status_page::extract(
+                status.as_ref(),
+                zone_page.as_ref(),
+                zone,
+                &mut |field, value| {
+                    notify(state.apply_field(zone, field, value));
+                },
+            );
         });
     }
     Ok(())

@@ -1,10 +1,14 @@
 //! Text lines straight into the parser and the state. Names, levels and the
 //! quick select must stay in their documented ranges. A source is never empty
-//! and has no spaces at the end.
+//! and has no spaces at the end. Lines that start with `@` stand for HTTP
+//! values, so that telnet and HTTP source names mix: `@1Name` is the source
+//! name of zone 1 to 3 from an `AppCommand` answer, and `@RName=New` is a new
+//! name of a source. `@RName` without `=` clears the name.
 #![no_main]
 
 mod checks;
 
+use denon_marantz_proto::appcommand::Field;
 use denon_marantz_proto::telnet::Message;
 use denon_marantz_proto::{ChannelLevel, MAX_QUICK_SELECT, State, ToneLevel, Zone};
 use libfuzzer_sys::fuzz_target;
@@ -16,7 +20,9 @@ fuzz_target!(|data: &[u8]| {
     let text = String::from_utf8_lossy(rest);
     let mut state = State::new(first & 1 != 0);
     for line in text.split(['\r', '\n']) {
-        if let Some(message) = Message::parse(line) {
+        if let Some(http) = line.strip_prefix('@') {
+            apply_http(&mut state, http);
+        } else if let Some(message) = Message::parse(line) {
             state.apply_message(&message);
         }
     }
@@ -29,6 +35,26 @@ fuzz_target!(|data: &[u8]| {
     check_ranges(&state);
     checks::check_sources(&state);
 });
+
+/// Applies a line that stands for an HTTP value, see the top of the file.
+fn apply_http(state: &mut State, line: &str) {
+    let mut chars = line.chars();
+    let zone = match chars.next() {
+        Some('1') => Zone::Main,
+        Some('2') => Zone::Zone2,
+        Some('3') => Zone::Zone3,
+        Some('R') => {
+            let (name, rename) = chars
+                .as_str()
+                .split_once('=')
+                .unwrap_or((chars.as_str(), ""));
+            let _ = state.apply_renamed_source(name, Some(rename));
+            return;
+        }
+        _ => return,
+    };
+    let _ = state.apply_field(zone, Field::InputFunc, Some(chars.as_str()));
+}
 
 fn check_level(level: ChannelLevel) {
     let range = ChannelLevel::MIN.db()..=ChannelLevel::MAX.db();

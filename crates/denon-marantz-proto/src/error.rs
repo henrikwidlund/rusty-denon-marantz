@@ -8,6 +8,10 @@ pub enum Error {
     /// return would end the command and start a new one.
     #[error("command text is empty or contains a control character")]
     InvalidCommandText,
+    /// The source has no known telnet name, so it cannot be selected on
+    /// telnet, for example [`Source::AirPlay`](crate::Source::AirPlay).
+    #[error("the source has no telnet name")]
+    NoTelnetSource,
     /// A number for a command is outside the range that the receiver
     /// accepts.
     #[error("{what} is out of range")]
@@ -70,6 +74,7 @@ impl Error {
         matches!(
             self,
             Self::InvalidCommandText
+                | Self::NoTelnetSource
                 | Self::InvalidName
                 | Self::ValueOutOfRange { .. }
                 | Self::UnsupportedKey

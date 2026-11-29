@@ -7,7 +7,7 @@ mod common;
 use common::{read_bytes, read_data, unescape};
 
 use denon_marantz_proto::appcommand::Field;
-use denon_marantz_proto::{State, Zone};
+use denon_marantz_proto::{Source, State, Zone};
 
 fn field(name: &str) -> Field {
     match name {
@@ -32,7 +32,7 @@ fn rendered(state: &State, name: &str) -> Option<String> {
             .muted
             .map(|m| if m { "True" } else { "False" }.to_owned()),
         "Power" => zone.power.map(|p| p.code().to_owned()),
-        "InputFunc" => zone.source.clone(),
+        "InputFunc" => zone.source.as_ref().map(ToString::to_string),
         "Volume" => zone.volume.map(|v| v.db().to_string()),
         "MaxVolume" => zone.max_volume.map(|v| v.db().to_string()),
         "AutoStandby" => zone.auto_standby.map(|v| v.label().to_owned()),
@@ -127,8 +127,8 @@ fn real_update_answer_fills_the_state() {
         Some(AutoStandby::Minutes60)
     );
     assert_eq!(state.zone(Zone::Zone2).auto_standby, Some(AutoStandby::Off));
-    assert_eq!(state.zone(Zone::Main).source.as_deref(), Some("MPLAY"));
-    assert_eq!(state.zone(Zone::Zone2).source.as_deref(), Some("SOURCE"));
+    assert_eq!(state.zone(Zone::Main).source, Some(Source::MediaPlayer));
+    assert_eq!(state.zone(Zone::Zone2).source, Some(Source::MainSource));
     assert_eq!(state.device().dimmer, Some(DimmerMode::Off));
     assert_eq!(state.device().eco_mode, Some(EcoMode::Auto));
 }

@@ -136,8 +136,11 @@ fn print_state(avr: &Avr) {
     let state = avr.snapshot();
     let main = state.zone(Zone::Main);
     println!(
-        "STATE power={:?} source={:?} volume={:?} muted={:?}",
-        main.power, main.source, main.volume, main.muted
+        "STATE power={:?} source={} volume={:?} muted={:?}",
+        main.power,
+        shown(main.source.as_ref()),
+        main.volume,
+        main.muted
     );
     println!(
         "STATE sound_mode={:?} quick_select={:?}",
@@ -170,8 +173,10 @@ fn print_state(avr: &Avr) {
         shown(signal.channels.output)
     );
     println!(
-        "STATE audio_signal={:?} audio_sound={:?} sampling_rate={:?}",
-        signal.audio_signal, signal.audio_sound, signal.sampling_rate
+        "STATE audio_signal={:?} audio_sound={:?} sampling_rate={}",
+        signal.audio_signal,
+        signal.audio_sound,
+        shown(signal.sampling_rate)
     );
     println!("STATE allm={:?} qft={:?}", signal.allm, signal.qft);
     println!(

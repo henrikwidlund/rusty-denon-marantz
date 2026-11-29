@@ -20,7 +20,9 @@ fuzz_target!(|data: &[u8]| {
         assert!(!name.is_empty() && name.trim() == name, "{name:?}");
     }
     let mut state = State::new(false);
-    for zone in [Zone::Main, Zone::Zone2, Zone::Zone3] {
+    // The zone fields come before the source names, so that the names search
+    // the sources of the zones again.
+    for zone in Zone::ALL {
         extract(
             status.as_ref(),
             zone_page.as_ref(),

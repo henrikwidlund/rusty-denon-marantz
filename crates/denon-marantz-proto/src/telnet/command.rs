@@ -11,6 +11,7 @@ use crate::network_audio::NetworkAudioCommand;
 use crate::picture::PictureSettingValue;
 use crate::remote_key::{RemoteKey, write_denon_code, write_marantz_code};
 use crate::sound_settings::SoundSettingValue;
+use crate::source::Source;
 use crate::text::reject_control;
 use crate::tone::ToneLevel;
 use crate::tuner::TunerCommand;
@@ -47,19 +48,29 @@ pub enum Command<'a> {
     SetVolume(Volume),
     /// Mutes (`true`) or unmutes (`false`).
     Mute(bool),
-    /// Selects a source by its telnet name, for example `GAME`.
-    SelectSource(&'a str),
+    /// Selects a source. Returns [`Error::NoTelnetSource`] for a source
+    /// without a telnet name, see [`Source::select_text`].
+    SelectSource(&'a Source),
     /// Selects a sound mode by name, for example `MOVIE`.
     SelectSoundMode(&'a str),
+    /// Selects the next sound mode of the list of the receiver.
+    SoundModeNext,
+    /// Selects the previous sound mode of the list of the receiver.
+    SoundModePrevious,
     /// Turns the all zone stereo mode on (`true`) or off (`false`).
     AllZoneStereo(bool),
-    /// Turns video select on and takes the video from a source, by its
-    /// telnet name, for example `DVD`. `LAST` takes the source from before.
-    VideoSelectSource(&'a str),
-    /// Selects the source for the recording output (REC SELECT) by its
-    /// telnet name, for example `CD`. `SOURCE` ends REC SELECT. Older
+    /// Turns video select on and takes the video from a source. Returns
+    /// [`Error::NoTelnetSource`] as [`Command::SelectSource`] does.
+    VideoSelectSource(&'a Source),
+    /// Turns video select on with the video source from before (`SVLAST`).
+    VideoSelectLast,
+    /// Selects the source for the recording output (REC SELECT). Returns
+    /// [`Error::NoTelnetSource`] as [`Command::SelectSource`] does. Older
     /// receivers only.
-    RecordSource(&'a str),
+    RecordSource(&'a Source),
+    /// Ends REC SELECT: the recording output takes the selected source
+    /// (`SRSOURCE`). Older receivers only.
+    RecordSourceOff,
     /// Plays (`NS9A`). Only the older protocol specs of Denon and Marantz
     /// list `NS9A`, `NS9B` and `NS9C`. The current specs list none of them,
     /// but the library writes them for all receivers.
@@ -201,12 +212,16 @@ impl Command<'_> {
             }
             Self::Mute(true) => push_zone(out, zone, "", "MUON"),
             Self::Mute(false) => push_zone(out, zone, "", "MUOFF"),
-            Self::SelectSource(name) => push_name(out, zone_prefix(zone, "SI"), name)?,
+            Self::SelectSource(source) => push_source(out, zone_prefix(zone, "SI"), source)?,
             Self::SelectSoundMode(name) => push_name(out, "MS", name)?,
+            Self::SoundModeNext => out.push_str("MSRIGHT"),
+            Self::SoundModePrevious => out.push_str("MSLEFT"),
             Self::AllZoneStereo(true) => out.push_str("MNZST ON"),
             Self::AllZoneStereo(false) => out.push_str("MNZST OFF"),
-            Self::VideoSelectSource(name) => push_name(out, "SV", name)?,
-            Self::RecordSource(name) => push_name(out, "SR", name)?,
+            Self::VideoSelectSource(source) => push_source(out, "SV", source)?,
+            Self::VideoSelectLast => out.push_str("SVLAST"),
+            Self::RecordSource(source) => push_source(out, "SR", source)?,
+            Self::RecordSourceOff => out.push_str("SRSOURCE"),
             Self::Play => out.push_str("NS9A"),
             Self::Pause => out.push_str("NS9B"),
             Self::Stop => out.push_str("NS9C"),
@@ -342,6 +357,14 @@ fn push_name(out: &mut String, prefix: &str, name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn push_source(out: &mut String, prefix: &str, source: &Source) -> Result<(), Error> {
+    push_name(
+        out,
+        prefix,
+        source.select_text().ok_or(Error::NoTelnetSource)?,
+    )
+}
+
 fn check_text(text: &str) -> Result<(), Error> {
     if text.is_empty() {
         Err(Error::InvalidCommandText)
@@ -375,7 +398,7 @@ mod tests {
             (Command::Mute(true), ["MUON\r", "Z2MUON\r", "Z3MUON\r"]),
             (Command::Mute(false), ["MUOFF\r", "Z2MUOFF\r", "Z3MUOFF\r"]),
             (
-                Command::SelectSource("GAME"),
+                Command::SelectSource(&Source::Game),
                 ["SIGAME\r", "Z2GAME\r", "Z3GAME\r"],
             ),
             (
@@ -534,11 +557,14 @@ mod tests {
             (Command::DevicePowerOn, "PWON\r"),
             (Command::DevicePowerStandby, "PWSTANDBY\r"),
             (Command::SelectSoundMode("MOVIE"), "MSMOVIE\r"),
+            (Command::SoundModeNext, "MSRIGHT\r"),
+            (Command::SoundModePrevious, "MSLEFT\r"),
             (Command::AllZoneStereo(true), "MNZST ON\r"),
             (Command::AllZoneStereo(false), "MNZST OFF\r"),
-            (Command::VideoSelectSource("DVD"), "SVDVD\r"),
-            (Command::RecordSource("CD"), "SRCD\r"),
-            (Command::RecordSource("SOURCE"), "SRSOURCE\r"),
+            (Command::VideoSelectSource(&Source::Dvd), "SVDVD\r"),
+            (Command::VideoSelectLast, "SVLAST\r"),
+            (Command::RecordSource(&Source::Cd), "SRCD\r"),
+            (Command::RecordSourceOff, "SRSOURCE\r"),
             (Command::SetTrigger(Trigger::One, true), "TR1 ON\r"),
             (Command::SetTrigger(Trigger::Three, false), "TR3 OFF\r"),
             (
@@ -601,11 +627,12 @@ mod tests {
     #[test]
     fn rejects_empty_text_and_control_characters() {
         for text in ["", "GAME\r", "GAME\nMV99", "A\u{0}B", "\t"] {
+            let source = Source::Other(text.into());
             for command in [
-                Command::SelectSource(text),
+                Command::SelectSource(&source),
                 Command::SelectSoundMode(text),
-                Command::VideoSelectSource(text),
-                Command::RecordSource(text),
+                Command::VideoSelectSource(&source),
+                Command::RecordSource(&source),
                 Command::Raw(text),
             ] {
                 let mut out = String::from("KEEP");
@@ -620,14 +647,38 @@ mod tests {
     }
 
     #[test]
+    fn sources_without_a_telnet_name_are_refused() {
+        for command in [
+            Command::SelectSource(&Source::AirPlay),
+            Command::VideoSelectSource(&Source::SpotifyConnect),
+            Command::RecordSource(&Source::MusicServer),
+        ] {
+            let mut out = String::from("KEEP");
+            let error = command
+                .write_line(Brand::Denon, Zone::Main, &mut out)
+                .unwrap_err();
+            assert_eq!(error, Error::NoTelnetSource);
+            assert!(error.is_invalid_input());
+            assert_eq!(out, "KEEP");
+        }
+    }
+
+    #[test]
     fn accepts_text_with_spaces_and_symbols() {
         assert_eq!(
-            line(Command::SelectSource("SAT/CBL"), Zone::Main),
+            line(Command::SelectSource(&Source::SatCbl), Zone::Main),
             "SISAT/CBL\r"
         );
         assert_eq!(
-            line(Command::SelectSource("USB DIRECT"), Zone::Main),
+            line(Command::SelectSource(&Source::UsbDirect), Zone::Main),
             "SIUSB DIRECT\r"
+        );
+        assert_eq!(
+            line(
+                Command::SelectSource(&Source::Other("NEW".into())),
+                Zone::Main
+            ),
+            "SINEW\r"
         );
         assert_eq!(
             line(Command::SelectSoundMode("DOLBY DIGITAL"), Zone::Main),
