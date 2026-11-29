@@ -2477,6 +2477,41 @@ async fn audyssey_settings_are_not_sent_while_a_dirac_filter_is_selected() {
 }
 
 #[tokio::test]
+async fn dynamic_eq_off_blocks_before_the_dirac_filter_is_known() {
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver_with_info(AVR_X_DIRAC_INFO).await;
+    let avr = builder(&http, ReceiverType::AvrX)
+        .telnet_config(telnet_config(telnet.port))
+        .connect()
+        .await
+        .unwrap();
+    avr.telnet_connect().await.unwrap();
+    // No Dirac filter known yet: Dynamic EQ off blocks the reference level
+    // offset, and the rest stays unknown.
+    telnet.send(b"PSDYNEQ OFF\r");
+    wait_until("dynamic eq", || {
+        avr.snapshot().device().dynamic_eq == Some(false)
+    })
+    .await;
+    assert_eq!(
+        avr.setting_status(Feature::ReferenceLevelOffset),
+        SettingStatus::Blocked(Blocker::DynamicEqOff)
+    );
+    for feature in [Feature::ToneControl, Feature::Audyssey] {
+        assert_eq!(avr.setting_status(feature), SettingStatus::Unknown);
+    }
+    telnet.send(b"PSDYNEQ ON\r");
+    wait_until("dynamic eq", || {
+        avr.snapshot().device().dynamic_eq == Some(true)
+    })
+    .await;
+    assert_eq!(
+        avr.setting_status(Feature::ReferenceLevelOffset),
+        SettingStatus::Unknown
+    );
+}
+
+#[tokio::test]
 async fn setting_status_agrees_with_the_setters() {
     let telnet = FakeTelnet::start().await;
     let http = avr_x_receiver_with_info(AVR_X_DIRAC_INFO).await;
@@ -2515,6 +2550,16 @@ async fn setting_status_agrees_with_the_setters() {
     assert_eq!(
         avr.setting_status(Feature::ReferenceLevelOffset),
         SettingStatus::Blocked(Blocker::DynamicEqOff)
+    );
+    // Tone control off does not block turning it on.
+    telnet.send(b"PSTONE CTRL OFF\r");
+    wait_until("tone control", || {
+        avr.snapshot().device().tone_control == Some(false)
+    })
+    .await;
+    assert_eq!(
+        avr.setting_status(Feature::ToneControl),
+        SettingStatus::Available
     );
     avr.tone().set_enabled(true).await.unwrap();
     avr.audyssey().set_dynamic_eq(true).await.unwrap();

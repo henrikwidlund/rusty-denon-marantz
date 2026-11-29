@@ -12,6 +12,7 @@ mod containment;
 mod device_description;
 mod device_info;
 mod device_settings;
+mod effects;
 mod error;
 mod general_menu;
 mod input_pages;
@@ -65,6 +66,7 @@ pub use device_info::{
     is_old_model_page,
 };
 pub use device_settings::{DeviceSettingValue, bluetooth_level_db};
+pub use effects::{BLOCK_RULES, BlockRule};
 pub use error::Error;
 pub use general_menu::{
     GeneralPage, GeneralPart, GeneralSettings, Language, TriggerAssignment, TriggerItem,

@@ -724,7 +724,9 @@ example the Dirac Live filters when the speaker preset changes. The library
 does not ask for them. A client that shows such values listens for the event
 and asks for exactly those values with `telnet_ask`, for example
 `Query::DiracFilter` and `Query::DiracSlots`. A client that does not show them
-does not need to.
+does not need to. `Setting::quiet_changes` lists these values for a change.
+`denon_marantz_proto::BLOCK_RULES` lists the settings that stop others from
+changing, for example a Dirac filter that blocks tone control.
 
 `Ask::Raw` asks a query as text, for a query of another model that the library
 does not know. `telnet_refresh_group` asks a whole group.
