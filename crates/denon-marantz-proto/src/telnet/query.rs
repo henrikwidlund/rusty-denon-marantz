@@ -422,18 +422,30 @@ pub fn query_for_text(text: &str) -> Option<Query> {
 /// mode code, such as `PVSTD`, gives [`Query::PictureMode`].
 #[must_use]
 pub fn query_for_command(line: &str) -> Option<Query> {
-    // Some picture mode codes start like the text of another picture query,
-    // for example `PVSTD` (Standard) like `PVST` (saturation).
-    if line
-        .strip_prefix("PV")
-        .is_some_and(|code| PictureMode::from_telnet(code.trim_end()).is_some())
-    {
-        return Some(Query::PictureMode);
-    }
-    (1..=line.len().min(LONGEST_PREFIX))
+    (1..=line
+        .len()
+        .min(LONGEST_PREFIX)
+        .min(answer_prefix_limit(line)))
         .rev()
         .filter_map(|len| line.get(..len))
         .find_map(|start| sorted::find(&BY_PREFIX, (start, "")))
+}
+
+/// The length of the longest answer prefix that `line` can belong to. A `PV`
+/// line with a picture mode code belongs to `PV?`: `PV` is the limit.
+/// `usize::MAX` for other lines.
+pub(super) fn answer_prefix_limit(line: &str) -> usize {
+    // Some picture mode codes start like the text of another picture query,
+    // for example `PVSTD` (Standard) like `PVST` (saturation).
+    const PICTURE_MODE: &str = "PV";
+    if line
+        .strip_prefix(PICTURE_MODE)
+        .is_some_and(|code| PictureMode::from_telnet(code.trim_end()).is_some())
+    {
+        PICTURE_MODE.len()
+    } else {
+        usize::MAX
+    }
 }
 
 /// Returns true if a command line saves a preset: a tuner preset

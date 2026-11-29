@@ -3,12 +3,12 @@
 //! Telnet has no request ids, and the receiver sends every answer to every
 //! connection. So a line answers the open query whose text it starts with. If
 //! several match, the longest text wins, also among the queries that are not
-//! open: `MSQUICK0` answers `MSQUICK ?`, not `MS?`. A list answer is open until
-//! its `END` line.
+//! open: `MSQUICK0` answers `MSQUICK ?`, not `MS?`. A picture mode line such
+//! as `PVSTD` answers only `PV?`. A list answer is open until its `END` line.
 
 use std::borrow::Cow;
 
-use super::query::{is_end, is_list_query, known_answer_prefixes};
+use super::query::{answer_prefix_limit, is_end, is_list_query, known_answer_prefixes};
 use crate::brand::Brand;
 
 /// What a line from the receiver means for the written queries.
@@ -79,7 +79,7 @@ impl AnswerTracker {
         }
         let related = self.answered.iter().any(|query| {
             let prefix = answer_prefix(query);
-            line.starts_with(prefix) && !self.longer_known(line, prefix.len())
+            belongs_to(line, prefix) && !self.longer_known(line, prefix.len())
         });
         if related {
             AnswerLine::Related
@@ -89,7 +89,8 @@ impl AnswerTracker {
     }
 
     /// True if `line` answers `query`, also when the query is not open. The
-    /// line must start with the answer prefix of the query. It must not match
+    /// line must start with the answer prefix of the query. A picture mode
+    /// line such as `PVSTD` answers only `PV?`. It must not match
     /// a known query with a longer answer prefix. It must not match an open
     /// query, or a query answered since the last
     /// [`AnswerTracker::forget_answered`], with a longer answer prefix. A
@@ -98,9 +99,10 @@ impl AnswerTracker {
     #[must_use]
     pub fn answers(&self, query: &str, line: &str) -> bool {
         let prefix = answer_prefix(query);
-        let Some(rest) = line.strip_prefix(prefix) else {
+        if !belongs_to(line, prefix) {
             return false;
-        };
+        }
+        let rest = &line[prefix.len()..];
         !prefix.is_empty()
             && !self.longer_known(line, prefix.len())
             && !self
@@ -110,7 +112,7 @@ impl AnswerTracker {
                 .chain(&self.answered)
                 .any(|other| {
                     let other = answer_prefix(other);
-                    other.len() > prefix.len() && line.starts_with(other)
+                    other.len() > prefix.len() && belongs_to(line, other)
                 })
             && (!is_list_query(query) || is_end(rest))
     }
@@ -167,7 +169,7 @@ impl AnswerTracker {
     fn longer_answered(&self, line: &str, len: usize) -> bool {
         self.answered.iter().any(|query| {
             let prefix = answer_prefix(query);
-            prefix.len() > len && line.starts_with(prefix)
+            prefix.len() > len && belongs_to(line, prefix)
         })
     }
 
@@ -188,7 +190,8 @@ impl AnswerTracker {
 /// candidate without text, such as `?`, matches nothing. Each line of a list
 /// matches its query; see [`is_list_end`](super::is_list_end) for the end
 /// line. If several candidates have the same answer prefix, the last one is
-/// given.
+/// given. A picture mode line such as `PVSTD` answers `PV?`, not `PVST ?`,
+/// as in [`query_for_command`](super::query_for_command).
 #[must_use]
 pub fn answered_query<'a, S: AsRef<str>>(
     line: &str,
@@ -208,7 +211,7 @@ fn best_match<'a>(
     let (index, len) = candidates
         .map(answer_prefix)
         .enumerate()
-        .filter(|(_, prefix)| !prefix.is_empty() && line.starts_with(prefix))
+        .filter(|(_, prefix)| !prefix.is_empty() && belongs_to(line, prefix))
         .map(|(index, prefix)| (index, prefix.len()))
         .max_by_key(|(_, len)| *len)?;
     (!longer_known(line, len, brand)).then_some(index)
@@ -217,7 +220,13 @@ fn best_match<'a>(
 /// True if a known query of `brand`, or of both brands if it is `None`, with
 /// an answer prefix longer than `len` matches the line.
 fn longer_known(line: &str, len: usize, brand: Option<Brand>) -> bool {
-    known_answer_prefixes(brand).any(|prefix| prefix.len() > len && line.starts_with(prefix))
+    known_answer_prefixes(brand).any(|prefix| prefix.len() > len && belongs_to(line, prefix))
+}
+
+/// True if `line` starts with the answer prefix `prefix` and can belong to
+/// it. A picture mode line such as `PVSTD` belongs to `PV`, not to `PVST`.
+fn belongs_to(line: &str, prefix: &str) -> bool {
+    line.starts_with(prefix) && prefix.len() <= answer_prefix_limit(line)
 }
 
 /// The text that the answer to a query starts with: the query without its
@@ -230,6 +239,7 @@ pub fn answer_prefix(query: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::telnet::{Query, query_for_command, query_for_text};
 
     fn tracker(queries: &[&'static str]) -> AnswerTracker {
         let mut tracker = AnswerTracker::new(Brand::Denon);
@@ -422,6 +432,72 @@ mod tests {
         );
         let none: [&str; 0] = [];
         assert_eq!(answered_query("MV50", &none, None), None);
+    }
+
+    #[test]
+    fn picture_mode_lines_answer_the_picture_mode_query() {
+        let candidates = ["PV?", "PVST ?", "PVBR ?", "PVCN ?"];
+        for mode in crate::PictureMode::ALL
+            .iter()
+            .map(|mode| mode.telnet_code())
+            .chain(["CSTM"])
+        {
+            let line = format!("PV{mode}");
+            for brand in [None, Some(Brand::Denon), Some(Brand::Marantz)] {
+                assert_eq!(
+                    answered_query(&line, &["PV?"], brand),
+                    Some("PV?"),
+                    "{line}"
+                );
+                assert_eq!(
+                    answered_query(&line, &candidates, brand),
+                    Some("PV?"),
+                    "{line}"
+                );
+            }
+            let mut tracker = tracker(&["PVST ?", "PV?"]);
+            assert!(tracker.answers("PV?", &line), "{line}");
+            assert!(!tracker.answers("PVST ?", &line), "{line}");
+            assert_eq!(tracker.line(&line), AnswerLine::Answer, "{line}");
+            assert_eq!(tracker.open().collect::<Vec<_>>(), ["PVST ?"], "{line}");
+            assert_eq!(tracker.line(&line), AnswerLine::Related, "{line}");
+        }
+        assert_eq!(answered_query("PVST 50", &candidates, None), Some("PVST ?"));
+        assert_eq!(answered_query("PVST 50", &["PV?"], None), None);
+    }
+
+    #[test]
+    fn answered_query_agrees_with_query_for_command() {
+        let texts: Vec<_> = Query::ALL
+            .iter()
+            .flat_map(|query| [query.text(Brand::Denon), query.text(Brand::Marantz)])
+            .flatten()
+            .collect();
+        for line in [
+            "Z2PSBAS 50",
+            "Z250",
+            "PSDELAY 100",
+            "PSDEL 100",
+            "MSQUICK1",
+            "MSDOLBY DIGITAL",
+            "MSSMART1",
+            "PVSTD",
+            "PVSTM",
+            "PVBRL",
+            "PVCSTM",
+            "PVST 50",
+            "PVBR 50",
+            "CVTTR UP",
+            "VSSCHAUTO",
+            "VSSC48P",
+            "PSIMAXAUD AUTO",
+            "SICD",
+            "Z2CD",
+        ] {
+            let query = query_for_command(line).unwrap();
+            let answered = answered_query(line, &texts, None).unwrap();
+            assert_eq!(query_for_text(answered), Some(query), "{line}");
+        }
     }
 
     #[test]

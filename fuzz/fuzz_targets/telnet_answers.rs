@@ -2,12 +2,23 @@
 #![no_main]
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 use denon_marantz_proto::Brand;
 use denon_marantz_proto::telnet::{
-    AnswerLine, AnswerTracker, answer_prefix, answered_query, is_list_end,
+    AnswerLine, AnswerTracker, Query, answer_prefix, answered_query, is_list_end,
+    query_for_command, query_for_text,
 };
 use libfuzzer_sys::fuzz_target;
+
+/// The query texts of both brands.
+static KNOWN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    Query::ALL
+        .iter()
+        .flat_map(|query| [query.text(Brand::Denon), query.text(Brand::Marantz)])
+        .flatten()
+        .collect()
+});
 
 fuzz_target!(|data: &[u8]| {
     let Some((&first, rest)) = data.split_first() else {
@@ -35,6 +46,13 @@ fuzz_target!(|data: &[u8]| {
         } else {
             // A query without text answers nothing.
             assert!(!tracker.answers("?", line));
+            // With all known queries as candidates, the match is the query
+            // that a command line sets.
+            assert_eq!(
+                answered_query(line, &KNOWN, None).and_then(query_for_text),
+                query_for_command(line),
+                "{line}"
+            );
             if tracker.answers(&last_query, line) {
                 let prefix = answer_prefix(&last_query);
                 assert!(!prefix.is_empty() && line.starts_with(prefix));
@@ -43,7 +61,7 @@ fuzz_target!(|data: &[u8]| {
             // the line, `line` must take the line as an answer.
             let longest = tracker
                 .open()
-                .filter(|query| line.starts_with(answer_prefix(query)))
+                .filter(|query| answered_query(line, &[query.as_ref()], Some(brand)).is_some())
                 .max_by_key(|query| answer_prefix(query).len());
             let answered = longest.is_some_and(|query| tracker.answers(query, line));
             // The stateless match picks a candidate whose prefix starts the
