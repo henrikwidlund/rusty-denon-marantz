@@ -23,6 +23,7 @@ use tracing::{Instrument, Span};
 use crate::error::Error;
 use crate::pacer::{Adaptive, Pacer, Pacing};
 use crate::priority::Priority;
+use crate::time;
 
 /// Settings of an [`HttpClient`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -336,8 +337,7 @@ impl HttpClient {
         uri: &Uri,
         body: Bytes,
     ) -> Result<(Response<Incoming>, Instant), Error> {
-        // `None` if the limit is too large for a time: no end then.
-        let deadline = Instant::now().checked_add(self.config.connect_retry);
+        let deadline = time::from_now(self.config.connect_retry);
         let mut pause = FIRST_CONNECT_PAUSE;
         loop {
             let request = Request::builder()
@@ -349,10 +349,7 @@ impl HttpClient {
             match self.client.request(request).await {
                 Ok(response) => return Ok((response, try_started)),
                 // The request was not sent, so it can be sent again.
-                Err(error)
-                    if error.is_connect()
-                        && deadline.is_none_or(|deadline| Instant::now() + pause <= deadline) =>
-                {
+                Err(error) if error.is_connect() && Instant::now() + pause <= deadline => {
                     tracing::debug!(host = self.authority(), %method, path, %error, "no connection, trying again");
                     tokio::time::sleep(pause).await;
                     pause = (pause * 2).min(LAST_CONNECT_PAUSE);

@@ -89,6 +89,7 @@ mod details;
 mod error;
 mod ids;
 mod pacer;
+mod time;
 
 #[cfg(feature = "http")]
 mod audyssey;

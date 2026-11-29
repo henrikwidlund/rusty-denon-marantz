@@ -6,6 +6,8 @@ use std::time::Duration;
 use tokio::sync::{Mutex as OrderLock, MutexGuard as OrderGuard, Notify};
 use tokio::time::Instant;
 
+use crate::time;
+
 /// Makes HTTP reads wait while a command waits or runs, and for a pause after
 /// the last command. One value is shared by all HTTP clients of one receiver.
 /// Commands go one after the other, in the order of the calls.
@@ -99,7 +101,7 @@ impl Priority {
             return None;
         }
         let end = state.last_end.filter(|_| pause);
-        Some(end.map_or_else(Instant::now, |end| end + self.pause))
+        Some(end.map_or_else(Instant::now, |end| time::after(end, self.pause)))
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -142,6 +144,15 @@ mod tests {
         drop(turn);
         assert_eq!(read.await.unwrap().duration_since(start), ms(350));
         assert!(priority.read_allowed(true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_huge_pause_keeps_the_read_waiting() {
+        let priority = Priority::new(Duration::MAX);
+        drop(priority.command().await);
+        let read = tokio::time::timeout(Duration::from_secs(3600), priority.read(true)).await;
+        assert!(read.is_err());
+        assert!(!priority.read_allowed(true));
     }
 
     #[tokio::test(start_paused = true)]

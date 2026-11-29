@@ -27,6 +27,7 @@ use crate::error::Error;
 use crate::http::HttpClient;
 #[cfg(feature = "telnet")]
 use crate::telnet::{Telnet, TelnetStatus};
+use crate::time;
 
 /// When the values that a command over HTTP changed are read.
 ///
@@ -306,7 +307,7 @@ async fn run(
                 tracing::debug!(wanted, "read again over HTTP");
                 let unseen = read_until_seen(&reader, &requests, wanted | also).await & wanted;
                 retry = (unseen != 0 && left > 0).then(|| Retry {
-                    at: Instant::now() + config.retry_every,
+                    at: time::from_now(config.retry_every),
                     wanted: unseen,
                     also,
                     left,
@@ -340,7 +341,7 @@ async fn run(
             .map_or((0, 0), |next| (next.wanted, next.also));
         let pending = pending_after(old, wanted, unseen);
         retry = (pending != 0 && config.retries > 0).then(|| Retry {
-            at: Instant::now() + config.retry_every,
+            at: time::from_now(config.retry_every),
             wanted: pending,
             also: old_also | late_settings(wanted),
             left: config.retries,

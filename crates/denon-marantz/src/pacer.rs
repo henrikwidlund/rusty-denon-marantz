@@ -6,9 +6,16 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use crate::error::Error;
+use crate::time;
 
 /// Answers slower than this say nothing about the speed of the receiver.
 const SLOW_ANSWER: Duration = Duration::from_secs(2);
+
+/// The time between requests at `rate` requests per second. A rate so small
+/// that the time does not fit in a [`Duration`] gives [`Duration::MAX`].
+fn interval_of(rate: f64) -> Duration {
+    Duration::try_from_secs_f64(1.0 / rate).unwrap_or(Duration::MAX)
+}
 
 /// How requests are spaced.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -128,7 +135,7 @@ impl Pacer {
                 (
                     Some(settings),
                     settings.initial_rate,
-                    Duration::from_secs_f64(1.0 / settings.initial_rate),
+                    interval_of(settings.initial_rate),
                 )
             }
         };
@@ -160,7 +167,7 @@ impl Pacer {
                 let mut inner = self.lock();
                 let now = Instant::now();
                 if inner.next <= now {
-                    inner.next = now + inner.interval;
+                    inner.next = time::after(now, inner.interval);
                     return;
                 }
                 inner.next
@@ -198,7 +205,7 @@ impl Pacer {
         }
         inner.last_adjust = now;
         inner.rate = rate;
-        inner.interval = Duration::from_secs_f64(1.0 / rate);
+        inner.interval = interval_of(rate);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -227,6 +234,28 @@ mod tests {
         assert_eq!(start.elapsed(), ms(50));
         pacer.wait().await;
         assert_eq!(start.elapsed(), ms(100));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_huge_fixed_interval_lets_only_the_first_request_go() {
+        let pacer = Pacer::new(Pacing::Fixed {
+            interval: Duration::MAX,
+        })
+        .unwrap();
+        pacer.wait().await;
+        let next = tokio::time::timeout(Duration::from_secs(3600), pacer.wait()).await;
+        assert!(next.is_err());
+    }
+
+    #[test]
+    fn a_tiny_rate_gives_the_longest_interval() {
+        let settings = Adaptive {
+            initial_rate: 1e-300,
+            min_rate: 1e-300,
+            ..Adaptive::default()
+        };
+        let pacer = Pacer::new(Pacing::Adaptive(settings)).unwrap();
+        assert_eq!(pacer.interval(), Duration::MAX);
     }
 
     #[tokio::test(start_paused = true)]

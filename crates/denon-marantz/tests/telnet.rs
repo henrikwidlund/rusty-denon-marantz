@@ -842,6 +842,29 @@ async fn ask_wait_with_a_huge_limit_waits_for_the_answer() {
 }
 
 #[tokio::test]
+async fn huge_times_in_the_config_keep_the_connection_working() {
+    let telnet = FakeTelnet::start().await;
+    let config = TelnetConfig {
+        keep_alive: Duration::MAX,
+        query_quiet: Duration::MAX,
+        signal_wait_min: Duration::MAX,
+        signal_wait_max: Duration::MAX,
+        answer_quiet: Duration::MAX,
+        signal_check: None,
+        ..telnet_config(telnet.port)
+    };
+    let avr = connected_without_queries_with(&telnet, config).await;
+    let answer = async {
+        wait_sent(&telnet, &["MU?"]).await;
+        // A hint starts the wait for the video signal.
+        telnet.send(b"MSDOLBY ATMOS\rMUOFF\r");
+    };
+    let asks = [Query::Mute.into()];
+    let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::from_secs(5)), answer);
+    assert_eq!(missed.unwrap(), [] as [&str; 0]);
+}
+
+#[tokio::test]
 async fn ask_wait_fails_when_the_connection_ends() {
     let telnet = FakeTelnet::start().await;
     let avr = connected_with_quiet(&telnet, Duration::from_secs(5)).await;

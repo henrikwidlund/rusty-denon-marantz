@@ -6,7 +6,6 @@ use std::net::IpAddr;
 use denon_marantz_discovery::mdns::{SERVICE_TYPE, Service, choose_address};
 use denon_marantz_proto::{Brand, ReceiverType};
 use mdns_sd::{ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent};
-use tokio::time::Instant;
 
 use super::{
     Described, DiscoveredReceiver, DiscoveryConfig, Location, describe, is_local, search_ssdp,
@@ -15,6 +14,7 @@ use super::{
 use crate::error::Error;
 use crate::identify::{Identified, identify, identify_on};
 use crate::ids::same_serial;
+use crate::time;
 
 /// Most services that are used. An announcement can name any number of them.
 const MAX_SERVICES: usize = 64;
@@ -244,7 +244,7 @@ async fn search_mdns(
         .map_err(|e| network_error("mDNS browse", e))?;
     // Set to `None` at the end of the wait, which stops the browsing.
     let mut daemon = Some(daemon);
-    let deadline = Instant::now() + config.wait;
+    let deadline = time::from_now(config.wait);
     let mut found: HashMap<String, Announced> = HashMap::new();
     // Several names for one address need one request only.
     let mut addresses = HashSet::new();

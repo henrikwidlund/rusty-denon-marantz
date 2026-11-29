@@ -11,12 +11,12 @@ use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
-use tokio::time::Instant;
 
 use crate::error::Error;
 use crate::http::{HttpClient, HttpConfig};
 use crate::identify::{TypeProof, identify, identify_on};
 use crate::ids::ReceiverIds;
+use crate::time;
 
 #[cfg(feature = "mdns")]
 mod mdns;
@@ -342,7 +342,7 @@ async fn search(
         socket.send_to(search_target.request(), target).await?;
     }
 
-    let deadline = Instant::now() + wait;
+    let deadline = time::from_now(wait);
     let mut buffer = [0_u8; DATAGRAM_BYTES];
     // Windows reports an ICMP "port unreachable" for an earlier send as a
     // reset. A few of them are skipped.

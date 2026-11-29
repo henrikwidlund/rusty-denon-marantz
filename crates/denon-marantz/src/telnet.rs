@@ -34,6 +34,7 @@ use tracing::{Instrument, Span};
 use crate::avr::{Info, Offered};
 use crate::channels::Channels;
 use crate::error::Error;
+use crate::time;
 
 /// Events that a slow subscriber can fall behind before it loses some.
 const EVENT_CAPACITY: usize = 256;
@@ -609,7 +610,7 @@ impl Telnet {
 
     async fn wait_for_answers(&self, limit: Duration, start: bool) -> Result<SyncResult, Error> {
         let (done, answered) = oneshot::channel();
-        let deadline = deadline_after(limit);
+        let deadline = time::from_now(limit);
         self.request(Request::Synced {
             done,
             deadline,
@@ -629,7 +630,7 @@ impl Telnet {
         limit: Duration,
     ) -> Result<Vec<Cow<'static, str>>, Error> {
         let (done, answered) = oneshot::channel();
-        let deadline = deadline_after(limit);
+        let deadline = time::from_now(limit);
         self.request(Request::AskWait {
             queries,
             done,
@@ -755,17 +756,6 @@ fn is_waiting(
     background.iter().any(|waiting| waiting == query) || answers.open().any(|open| open == query)
 }
 
-/// A time far enough away to stand for no limit, in seconds: about 30 years.
-const FAR_FUTURE_SECS: u64 = 30 * 365 * 24 * 60 * 60;
-
-/// The time `limit` from now. A limit too large for the clock gives about
-/// 30 years: no limit.
-fn deadline_after(limit: Duration) -> Instant {
-    let now = Instant::now();
-    now.checked_add(limit)
-        .unwrap_or_else(|| now + Duration::from_secs(FAR_FUTURE_SECS))
-}
-
 /// Longest time a query waits after the last write for the receiver to be quiet.
 const MAX_QUERY_WAIT: Duration = Duration::from_secs(1);
 
@@ -874,7 +864,7 @@ impl SignalHint {
     /// is `None`.
     fn new(now: Instant, check_every: Option<Duration>, jitter: Duration) -> Self {
         Self {
-            check_at: check_every.map(|every| now + every + jitter),
+            check_at: check_every.map(|every| time::after(now, every.saturating_add(jitter))),
             check_every: check_every.unwrap_or_default(),
             ..Self::default()
         }
@@ -929,7 +919,7 @@ impl SignalHint {
                 };
                 // Later hints of the burst do not move the time.
                 if self.due.is_none() {
-                    self.due = Some(now + wait());
+                    self.due = Some(time::after(now, wait()));
                     self.again_due = false;
                 }
             }
@@ -979,7 +969,7 @@ impl SignalHint {
     /// line did not come since the last check. `jitter` is added to the next
     /// time.
     fn take_check(&mut self, now: Instant, jitter: Duration) -> [bool; SIGNAL_CHECK.len()] {
-        self.check_at = Some(now + self.check_every + jitter);
+        self.check_at = Some(time::after(now, self.check_every.saturating_add(jitter)));
         // A check whose answers did not come has ended.
         self.checking = None;
         let ask = self.fresh.map(|fresh| !fresh);
@@ -1159,7 +1149,7 @@ impl Queue {
     ) -> Option<Instant> {
         let after_last = |interval: Duration| {
             self.last_write
-                .map_or_else(Instant::now, |written| written + interval)
+                .map_or_else(Instant::now, |written| time::after(written, interval))
         };
         if !self.user.is_empty() {
             Some(after_last(config.command_interval))
@@ -1170,11 +1160,11 @@ impl Queue {
                     .last_write
                     .max(self.waiting_since)
                     .map_or_else(Instant::now, |since| since + MAX_QUERY_WAIT);
-                spaced = spaced.max((read + config.query_quiet).min(limit));
+                spaced = spaced.max(time::after(read, config.query_quiet).min(limit));
             }
             let after_command = self
                 .last_user_write
-                .map(|written| written + background_pause);
+                .map(|written| time::after(written, background_pause));
             Some(after_command.map_or(spaced, |time| time.max(spaced)))
         } else {
             None
@@ -1269,7 +1259,7 @@ impl Queue {
         let waits =
             self.waiters.iter().any(|waiter| waiter.asked.is_none()) && !self.has_query_work();
         let check = if !self.answers.is_idle() {
-            Some(self.last_answer + quiet)
+            Some(time::after(self.last_answer, quiet))
         } else if waits || self.answers.has_answered() {
             Some(self.last_activity + ANSWER_SETTLE)
         } else {
@@ -1292,7 +1282,7 @@ impl Queue {
     /// looks only at these queries.
     fn check_answers(&mut self, now: Instant, quiet: Duration) {
         self.end_late_waiters(now);
-        if !self.answers.is_idle() && now >= self.last_answer + quiet {
+        if !self.answers.is_idle() && now >= time::after(self.last_answer, quiet) {
             self.waiters.retain(|waiter| !waiter.done.is_closed());
             let mut missed: Vec<_> = self.answers.take_open().collect();
             tracing::debug!(queries = ?missed, "telnet queries not answered");
@@ -1572,7 +1562,7 @@ impl Worker {
                 Ok(stream) => return Some(stream),
                 Err(error) => tracing::debug!(host = %self.host, %error, "telnet reconnect failed"),
             }
-            wait = (wait * 2).min(self.config.reconnect_max);
+            wait = wait.saturating_mul(2).min(self.config.reconnect_max);
         }
     }
 
@@ -1665,7 +1655,7 @@ impl Worker {
                     }
                     None => break End::Shutdown,
                 },
-                () = tokio::time::sleep_until(idle_since + self.config.keep_alive) => {
+                () = tokio::time::sleep_until(time::after(idle_since, self.config.keep_alive)) => {
                     if asked {
                         break End::Silent;
                     }
@@ -1729,7 +1719,7 @@ impl Worker {
         let now = Instant::now();
         queue.last_write = Some(now);
         if hold && result.is_ok() {
-            queue.held_until = Some(now + self.config.power_on_hold);
+            queue.held_until = Some(time::after(now, self.config.power_on_hold));
         }
         if from_user {
             queue.last_user_write = Some(now);
@@ -2090,6 +2080,18 @@ mod tests {
             SignalHint::new(now, Some(every), jitter).check_at,
             Some(now + every + jitter)
         );
+    }
+
+    #[test]
+    fn huge_signal_times_give_far_times() {
+        let now = Instant::now();
+        let hour = Duration::from_secs(3600);
+        let mut hint = SignalHint::new(now, Some(Duration::MAX), Duration::from_millis(300));
+        assert!(hint.check_at.unwrap() > now + hour);
+        hint.take_check(now, Duration::from_millis(300));
+        assert!(hint.check_at.unwrap() > now + hour);
+        hint.line("SSINFAISSIG 25", AnswerLine::Other, now, || Duration::MAX);
+        assert!(hint.due.unwrap() > now + hour);
     }
 
     #[test]
@@ -3091,6 +3093,31 @@ mod tests {
         queue.user.clear();
         queue.background.push_back(Cow::Borrowed("SI?"));
         assert_eq!(queue.write_time(&config, pause), Some(start + ms(2000)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn huge_times_give_far_write_and_answer_times() {
+        let config = TelnetConfig {
+            command_interval: Duration::MAX,
+            query_interval: Duration::MAX,
+            query_quiet: Duration::MAX,
+            ..TelnetConfig::default()
+        };
+        let hour = Duration::from_secs(3600);
+        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("SI?")]), Brand::Denon);
+        let start = Instant::now();
+        queue.last_write = Some(start);
+        queue.last_user_write = Some(start);
+        queue.last_read = Some(start);
+        assert!(queue.write_time(&config, Duration::MAX).unwrap() > start + hour);
+        queue
+            .user
+            .push_back(Outgoing::internal("MVUP\r".to_owned()));
+        assert!(queue.write_time(&config, Duration::MAX).unwrap() > start + hour);
+        queue.answers.written(Cow::Borrowed("MU?"));
+        assert!(queue.answer_time(Duration::MAX).unwrap() > start + hour);
+        queue.check_answers(start + hour, Duration::MAX);
+        assert!(!queue.answers.is_idle());
     }
 
     #[tokio::test(start_paused = true)]
