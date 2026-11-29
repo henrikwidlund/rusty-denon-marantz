@@ -31,7 +31,9 @@ impl Setting {
     /// For example, a new Dirac filter changes tone control and the Audyssey
     /// values, and a new source of the main zone changes the digital input
     /// mode. The list does not give the time to wait. It also has the values
-    /// that change in turn.
+    /// that change in turn. A source change that comes from new source names,
+    /// see [`State::take_follow_ups`](crate::State::take_follow_ups), gives
+    /// the same list.
     ///
     /// The first answer to a query, for example at connect, also gives a
     /// [`Change`](crate::Change). A receiver may not have all the values of

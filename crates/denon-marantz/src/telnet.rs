@@ -255,6 +255,8 @@ pub enum Ask<'a> {
 #[non_exhaustive]
 pub struct AskWait {
     /// The queries that were not answered, each once.
+    /// [`query_for_text`](denon_marantz_proto::telnet::query_for_text) gives
+    /// the [`Query`](denon_marantz_proto::telnet::Query) of a known text.
     pub unanswered: Vec<Cow<'static, str>>,
     /// True if the time limit came first. `unanswered` then also has the
     /// queries that still wait for their write or their answer. These stay in
