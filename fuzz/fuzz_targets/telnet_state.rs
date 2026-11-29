@@ -1,16 +1,17 @@
 //! Text lines straight into the parser and the state. Names, levels and the
 //! quick select must stay in their documented ranges. A source is never empty
-//! and has no spaces at the end. Lines that start with `@` stand for HTTP
-//! values, so that telnet and HTTP source names mix: `@1Name` is the source
-//! name of zone 1 to 3 from an `AppCommand` answer, and `@RName=New` is a new
-//! name of a source. `@RName` without `=` clears the name.
+//! and has no spaces at the end. Each toggle that the state knows writes one
+//! line. Lines that start with `@` stand for HTTP values, so that telnet and
+//! HTTP source names mix: `@1Name` is the source name of zone 1 to 3 from an
+//! `AppCommand` answer, and `@RName=New` is a new name of a source. `@RName`
+//! without `=` clears the name.
 #![no_main]
 
 mod checks;
 
 use denon_marantz_proto::appcommand::Field;
 use denon_marantz_proto::telnet::Message;
-use denon_marantz_proto::{ChannelLevel, MAX_QUICK_SELECT, State, ToneLevel, Zone};
+use denon_marantz_proto::{Brand, ChannelLevel, MAX_QUICK_SELECT, State, Toggle, ToneLevel, Zone};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -34,7 +35,22 @@ fuzz_target!(|data: &[u8]| {
     let _ = signal.video_color().input.map(|color| color.to_string());
     check_ranges(&state);
     checks::check_sources(&state);
+    check_toggles(&state);
 });
+
+/// Asserts that each toggle that the state knows writes one line.
+fn check_toggles(state: &State) {
+    let mut out = String::new();
+    for &toggle in Toggle::ALL {
+        if let Some(command) = toggle.command(state) {
+            out.clear();
+            command
+                .write_line(Brand::Denon, toggle.zone(), &mut out)
+                .unwrap();
+            assert_eq!(out.matches(['\r', '\n']).count(), 1, "{out:?}");
+        }
+    }
+}
 
 /// Applies a line that stands for an HTTP value, see the top of the file.
 fn apply_http(state: &mut State, line: &str) {

@@ -15,7 +15,8 @@ use common::{
 };
 use denon_marantz::{
     Ask, AskWait, Avr, Blocker, Command, Error, Feature, PageStatus, Query, QueryGroup,
-    SettingStatus, SkipReason, Source, TelnetConfig, TelnetEvent, TelnetStatus, ToneBlocker,
+    SettingStatus, SkipReason, Source, TelnetConfig, TelnetEvent, TelnetStatus, Toggle,
+    ToneBlocker,
 };
 use denon_marantz_proto::telnet::{Event, EventZone, group_queries, state_queries};
 use denon_marantz_proto::{
@@ -23,11 +24,11 @@ use denon_marantz_proto::{
     DabDrc, DabStationOrder, DeviceFeature, DeviceFeatures, DigitalCodec, DimmerMode, DiracFilter,
     DynamicCompression, DynamicVolume, EcoMode, FrontSpeakers, HdRadioBand, HdTuningMode,
     HdmiAudioDecode, HdmiOutput, HdmiUpscaler, Illumination, InputMode, MultiEq, MuteLevel,
-    NoiseReduction, PanelLock, PictureMode, PliizHeightGain, Power, PowerOnVolume, ProLogicMode,
-    ReceiverType, ReferenceLevelOffset, RemoteKey, RoomSize, Setting, Sleep, SpeakerPreset,
-    SpecGeneration, SurroundBackMode, ToneLevel, Trigger, TunerBand, TunerBands, TunerFrequency,
-    TunerInfo, TunerMode, ValueRange, VideoProcessingMode, Volume, VolumeDisplay, VolumeMode, Zone,
-    ZoneChannelMode, ZoneHdmiAudio,
+    NoiseReduction, PanelLock, PictureMode, PliizHeightGain, Power, PowerOnVolume, PresetForm,
+    ProLogicMode, ReceiverType, ReferenceLevelOffset, RemoteKey, RoomSize, Setting, Sleep,
+    SoundSettingValue, SpeakerPreset, SpecGeneration, SurroundBackMode, ToneLevel, Trigger,
+    TunerBand, TunerBands, TunerFrequency, TunerInfo, TunerMode, ValueRange, VideoProcessingMode,
+    Volume, VolumeDisplay, VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio,
 };
 use tokio::time::timeout;
 
@@ -1013,6 +1014,52 @@ async fn the_tuner_state_is_asked_for_when_the_source_changes_to_the_tuner() {
 }
 
 #[tokio::test]
+async fn a_tuner_answer_fills_an_unknown_tuner() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    assert_eq!(avr.info().tuner, TunerInfo::Unknown);
+    assert_eq!(avr.tuner_info(), TunerInfo::Unknown);
+    telnet.send(b"TMANAM\r");
+    wait_until("the band", || avr.tuner_info() != TunerInfo::Unknown).await;
+    assert_eq!(
+        avr.tuner_info(),
+        TunerInfo::Present(TunerBands::default().with(TunerBand::Am))
+    );
+}
+
+#[tokio::test]
+async fn a_known_tuner_info_wins_over_the_state() {
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver_with_info(
+        b"<Device_Info><ModelName>AVR-X2100W</ModelName><DeviceZones>2</DeviceZones>\
+        <TunerOperation><Control>0</Control></TunerOperation></Device_Info>",
+    )
+    .await;
+    let avr = builder(&http, ReceiverType::AvrX)
+        .telnet_config(telnet_config(telnet.port))
+        .connect()
+        .await
+        .unwrap();
+    avr.telnet_connect().await.unwrap();
+    assert_eq!(avr.info().tuner, TunerInfo::Absent);
+    telnet.send(b"TMANAM\r");
+    wait_until("the band", || avr.snapshot().device().tuner.band.is_some()).await;
+    assert_eq!(avr.tuner_info(), TunerInfo::Absent);
+}
+
+#[tokio::test]
+async fn an_hd_radio_answer_fills_an_unknown_tuner() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    telnet.send(b"TFHD008750MC1\r");
+    wait_until("the frequency", || avr.tuner_info() != TunerInfo::Unknown).await;
+    assert_eq!(
+        avr.tuner_info(),
+        TunerInfo::Present(TunerBands::default().with(TunerBand::Fm))
+    );
+}
+
+#[tokio::test]
 async fn the_hd_radio_state_is_asked_for_when_the_source_changes_to_hd_radio() {
     let telnet = FakeTelnet::start().await;
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
@@ -1591,24 +1638,68 @@ async fn presets_use_the_form_that_the_receiver_reports() {
     wait_until("the lettered forms", || {
         let state = avr.snapshot();
         let tuner = &state.device().tuner;
-        tuner.presets_lettered == Some(true) && tuner.hd.presets_lettered == Some(true)
+        tuner.preset_form() == Some(PresetForm::Lettered)
+            && tuner.hd.preset_form() == Some(PresetForm::Lettered)
     })
     .await;
-    tuner.select_preset(3).await.unwrap();
-    tuner.store_preset(56).await.unwrap();
-    tuner.select_hd_preset(9).await.unwrap();
-    tuner.store_hd_preset(1).await.unwrap();
+    tuner.select_preset(3, None).await.unwrap();
+    tuner.store_preset(56, None).await.unwrap();
+    tuner.select_hd_preset(9, None).await.unwrap();
+    tuner.store_hd_preset(1, None).await.unwrap();
     telnet.send(b"TPAN02\r");
     wait_until("the numbered form", || {
         avr.snapshot().device().tuner.presets_lettered == Some(false)
     })
     .await;
-    tuner.select_preset(3).await.unwrap();
+    tuner.select_preset(3, None).await.unwrap();
     wait_until("the commands", || commands_sent(&telnet).len() >= 5).await;
     assert_eq!(
         commands_sent(&telnet),
         ["TPANA3", "TPANMEMG8", "TPHDB1", "TPHDMEMA1", "TPAN03"]
     );
+}
+
+#[tokio::test]
+async fn the_preset_form_comes_from_the_state_then_the_given_form_then_the_generation() {
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver_with_info(
+        b"<Device_Info><CommApiVers>0300</CommApiVers><ModelName>AVR-X2100W</ModelName>\
+        <DeviceZones>2</DeviceZones></Device_Info>",
+    )
+    .await;
+    let avr = builder(&http, ReceiverType::AvrX)
+        .telnet_config(telnet_config(telnet.port))
+        .connect()
+        .await
+        .unwrap();
+    avr.telnet_connect().await.unwrap();
+    assert_ne!(avr.info().spec_generation(), SpecGeneration::Current);
+    let tuner = avr.tuner();
+    for error in [
+        tuner.select_preset(3, None).await.unwrap_err(),
+        tuner.store_preset(3, None).await.unwrap_err(),
+        tuner.select_hd_preset(3, None).await.unwrap_err(),
+        tuner.store_hd_preset(3, None).await.unwrap_err(),
+    ] {
+        assert!(matches!(error, Error::PresetFormUnknown), "{error:?}");
+    }
+    let lettered = Some(PresetForm::Lettered);
+    tuner.select_preset(3, lettered).await.unwrap();
+    tuner
+        .store_hd_preset(1, Some(PresetForm::Numbered))
+        .await
+        .unwrap();
+    telnet.send(b"TPAN02\r");
+    wait_until("the numbered form", || {
+        avr.snapshot().device().tuner.presets_lettered == Some(false)
+    })
+    .await;
+    // The reported form wins over the given one.
+    tuner.select_preset(3, lettered).await.unwrap();
+    wait_until("the commands", || commands_sent(&telnet).len() >= 3).await;
+    assert_eq!(commands_sent(&telnet), ["TPANA3", "TPHDMEM01", "TPAN03"]);
+    assert_eq!(PresetForm::from(true), PresetForm::Lettered);
+    assert!(!PresetForm::from(false).is_lettered());
 }
 
 #[tokio::test]
@@ -1618,11 +1709,11 @@ async fn tuner_methods_send_their_commands_and_events_fill_the_state() {
     let tuner = avr.tuner();
     tuner.set_band(TunerBand::Fm).await.unwrap();
     tuner.frequency_up().await.unwrap();
-    tuner.select_preset(3).await.unwrap();
-    tuner.store_preset(12).await.unwrap();
+    tuner.select_preset(3, None).await.unwrap();
+    tuner.store_preset(12, None).await.unwrap();
     tuner.select_lettered_preset(9).await.unwrap();
     tuner.store_lettered_preset(56).await.unwrap();
-    let error = tuner.select_preset(57).await.unwrap_err();
+    let error = tuner.select_preset(57, None).await.unwrap_err();
     assert!(error.is_invalid_input(), "{error:?}");
     let error = tuner.select_lettered_preset(0).await.unwrap_err();
     assert!(error.is_invalid_input(), "{error:?}");
@@ -2627,7 +2718,43 @@ async fn setting_status_agrees_with_the_setters() {
         .await
         .unwrap_err();
     assert!(matches!(error, Error::AudysseyBlockedByDirac), "{error:?}");
+    // The toggle has the same check as the setter.
+    let error = avr.toggle(Toggle::DynamicEq).await.unwrap_err();
+    assert!(matches!(error, Error::AudysseyBlockedByDirac), "{error:?}");
+    // The LFC value is not known, and the Dirac check still comes first.
+    let error = avr.toggle(Toggle::Lfc).await.unwrap_err();
+    assert!(matches!(error, Error::AudysseyBlockedByDirac), "{error:?}");
     assert_eq!(commands_sent(&telnet).len(), 3);
+}
+
+#[tokio::test]
+async fn a_toggle_sends_the_other_value_and_returns_it() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    let error = avr.toggle(Toggle::GraphicEq).await.unwrap_err();
+    assert!(
+        matches!(error, Error::ToggleStateUnknown(Toggle::GraphicEq)),
+        "{error:?}"
+    );
+    assert!(!avr.info().zones.contains(&Zone::Zone3));
+    let error = avr.toggle(Toggle::Power(Zone::Zone3)).await.unwrap_err();
+    assert!(matches!(error, Error::NoSuchZone(Zone::Zone3)), "{error:?}");
+    telnet.send(b"PSGEQ ON\rZ2ON\r");
+    wait_until("the values", || {
+        let state = avr.snapshot();
+        state.device().sound_settings.graphic_eq == Some(true)
+            && state.zone(Zone::Zone2).power == Some(Power::On)
+    })
+    .await;
+    let sent = avr.toggle(Toggle::GraphicEq).await.unwrap();
+    assert_eq!(
+        sent,
+        Command::SetSoundSetting(SoundSettingValue::GraphicEq(false))
+    );
+    let sent = avr.toggle(Toggle::Power(Zone::Zone2)).await.unwrap();
+    assert_eq!(sent, Command::PowerStandby);
+    wait_until("the commands", || commands_sent(&telnet).len() >= 2).await;
+    assert_eq!(commands_sent(&telnet), ["PSGEQ OFF", "Z2OFF"]);
 }
 
 #[tokio::test]
@@ -2751,7 +2878,7 @@ async fn the_other_tuner_methods_send_their_commands() {
     tuner.set_mode(TunerMode::Manual).await.unwrap();
     tuner.preset_up().await.unwrap();
     tuner.preset_down().await.unwrap();
-    let error = tuner.store_preset(0).await.unwrap_err();
+    let error = tuner.store_preset(0, None).await.unwrap_err();
     assert!(error.is_invalid_input(), "{error:?}");
     wait_until("the commands", || commands_sent(&telnet).len() >= 5).await;
     assert_eq!(
@@ -2772,16 +2899,16 @@ async fn hd_tuner_methods_send_their_commands() {
     tuner.set_hd_mode(HdTuningMode::AutoHd).await.unwrap();
     tuner.hd_preset_up().await.unwrap();
     tuner.hd_preset_down().await.unwrap();
-    tuner.select_hd_preset(3).await.unwrap();
-    tuner.store_hd_preset(12).await.unwrap();
+    tuner.select_hd_preset(3, None).await.unwrap();
+    tuner.store_hd_preset(12, None).await.unwrap();
     let fm = TunerFrequency::from_hundredths(8750).unwrap();
     tuner.set_hd_frequency(fm).await.unwrap();
     tuner.set_hd_frequency_multicast(fm, 5).await.unwrap();
     for error in [
         tuner.set_hd_frequency_multicast(fm, 9).await.unwrap_err(),
         tuner.select_hd_multicast(9).await.unwrap_err(),
-        tuner.select_hd_preset(57).await.unwrap_err(),
-        tuner.store_hd_preset(0).await.unwrap_err(),
+        tuner.select_hd_preset(57, None).await.unwrap_err(),
+        tuner.store_hd_preset(0, None).await.unwrap_err(),
     ] {
         assert!(error.is_invalid_input(), "{error:?}");
     }

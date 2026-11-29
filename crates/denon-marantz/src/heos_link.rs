@@ -6,9 +6,10 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use denon_marantz_heos::{
-    BrowseItem, Change, Command, Heos, HeosConfig, HeosStatus, NowPlaying, Page, PlayMode,
-    PlayState, PlayerId, PlayerState, QueueId, QueueItem, QuickSelect,
+    BrowseItem, Change, Command, Controls, Heos, HeosConfig, HeosStatus, NowPlaying, Page,
+    PlayMode, PlayState, PlayerId, PlayerState, QueueId, QueueItem, QuickSelect, RepeatMode,
 };
+use denon_marantz_proto::Power;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{OwnedMutexGuard, broadcast, watch};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -16,6 +17,7 @@ use tracing::{Instrument, Span};
 
 use crate::error::Error;
 use crate::ids::same_serial;
+use crate::{PlayingKind, State, Zone};
 
 /// State of the HEOS player of the receiver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -81,13 +83,33 @@ impl HeosFailure {
     }
 }
 
+/// Returns true if HEOS plays in the main zone.
+///
+/// The main zone is on, its source plays network audio
+/// ([`PlayingKind::NetAudio`]), and the player plays, is paused, or shows an
+/// item ([`PlayerState::current_media`] that is not empty). A stopped player
+/// gives false, also when it keeps its last item, for example while
+/// Bluetooth plays. The one HEOS player of the receiver also plays for other
+/// zones while the main zone is in standby, so a main zone that is not on
+/// gives false.
+#[must_use]
+pub fn heos_in_use(state: &State, player: &PlayerState) -> bool {
+    state.zone(Zone::Main).power == Some(Power::On)
+        && state.main_playing_kind() == Some(PlayingKind::NetAudio)
+        && (matches!(player.play_state, Some(PlayState::Play | PlayState::Pause))
+            || player
+                .current_media()
+                .is_some_and(|media| !media.is_empty()))
+}
+
 /// Changes that wait for a slow subscriber of [`Avr::heos_changes`](crate::Avr::heos_changes).
 const CHANGE_CAPACITY: usize = 256;
 
 /// The HEOS player of the receiver. Get it from
-/// [`Avr::heos`](crate::Avr::heos).
+/// [`Avr::heos`](crate::Avr::heos), or from [`HeosPlayer::of`] for a client
+/// that the caller owns.
 ///
-/// The `Avr` owns the connection: after
+/// With [`Avr::heos`](crate::Avr::heos), the `Avr` owns the connection: after
 /// [`Avr::heos_disconnect`](crate::Avr::heos_disconnect), after a shutdown
 /// through a kept [`HeosPlayer::client`], or when the `Avr` is dropped, the
 /// calls return [`heos::Error::NotConnected`]. A bad argument gives
@@ -102,6 +124,22 @@ pub struct HeosPlayer {
 }
 
 impl HeosPlayer {
+    /// The player `pid` of a client that the caller owns, for tests and for
+    /// a client without an `Avr`. The `Avr` rules do not apply: its status
+    /// ([`Avr::watch_heos_status`](crate::Avr::watch_heos_status)) and
+    /// [`Avr::heos_disconnect`](crate::Avr::heos_disconnect) do not change
+    /// this player. The calls return [`heos::Error::NotConnected`] when the
+    /// client is dropped or shut down.
+    ///
+    /// [`heos::Error::NotConnected`]: denon_marantz_heos::Error::NotConnected
+    #[must_use]
+    pub fn of(heos: &Arc<Heos>, pid: PlayerId) -> Self {
+        Self {
+            heos: Arc::downgrade(heos),
+            pid,
+        }
+    }
+
     /// The player id.
     #[must_use]
     pub const fn pid(&self) -> PlayerId {
@@ -153,22 +191,68 @@ impl HeosPlayer {
         self.heos()?.set_play_state(self.pid, state).await
     }
 
+    /// Pauses if the player plays, else plays. Returns the play state that
+    /// was sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`heos::Error::NotPossible`] if the item that plays does not
+    /// allow it ([`PlayerState::controls`]), for example a station that
+    /// cannot pause. Else the errors of [`Heos::set_play_state`].
+    ///
+    /// [`heos::Error::NotPossible`]: denon_marantz_heos::Error::NotPossible
+    pub async fn play_pause(&self) -> Result<PlayState, denon_marantz_heos::Error> {
+        let heos = self.heos()?;
+        let (playing, controls) = heos
+            .with_player(self.pid, |player| {
+                (
+                    player.play_state == Some(PlayState::Play),
+                    player.controls(),
+                )
+            })
+            .unwrap_or((false, Controls::ALL));
+        let (state, allowed) = if playing {
+            (PlayState::Pause, controls.pause)
+        } else {
+            (PlayState::Play, controls.play)
+        };
+        if !allowed {
+            return Err(denon_marantz_heos::Error::NotPossible {
+                command: "player/set_play_state",
+            });
+        }
+        heos.set_play_state(self.pid, state).await?;
+        Ok(state)
+    }
+
     /// Plays the next item.
     ///
     /// # Errors
     ///
-    /// The errors of [`Heos::play_next`].
+    /// Returns [`heos::Error::NotPossible`] if the item that plays does not
+    /// allow it ([`PlayerState::controls`]). Else the errors of
+    /// [`Heos::play_next`].
+    ///
+    /// [`heos::Error::NotPossible`]: denon_marantz_heos::Error::NotPossible
     pub async fn play_next(&self) -> Result<(), denon_marantz_heos::Error> {
-        self.heos()?.play_next(self.pid).await
+        self.allowed(|controls| controls.next, "player/play_next")?
+            .play_next(self.pid)
+            .await
     }
 
     /// Plays the previous item.
     ///
     /// # Errors
     ///
-    /// The errors of [`Heos::play_previous`].
+    /// Returns [`heos::Error::NotPossible`] if the item that plays does not
+    /// allow it ([`PlayerState::controls`]). Else the errors of
+    /// [`Heos::play_previous`].
+    ///
+    /// [`heos::Error::NotPossible`]: denon_marantz_heos::Error::NotPossible
     pub async fn play_previous(&self) -> Result<(), denon_marantz_heos::Error> {
-        self.heos()?.play_previous(self.pid).await
+        self.allowed(|controls| controls.previous, "player/play_previous")?
+            .play_previous(self.pid)
+            .await
     }
 
     /// Sets the repeat and shuffle modes.
@@ -178,6 +262,53 @@ impl HeosPlayer {
     /// The errors of [`Heos::set_play_mode`].
     pub async fn set_play_mode(&self, mode: PlayMode) -> Result<(), denon_marantz_heos::Error> {
         self.heos()?.set_play_mode(self.pid, mode).await
+    }
+
+    /// Sets the repeat mode. Shuffle stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`heos::Error::StateUnknown`] if the shuffle mode is not read
+    /// yet. Else the errors of [`Heos::set_play_mode`].
+    ///
+    /// [`heos::Error::StateUnknown`]: denon_marantz_heos::Error::StateUnknown
+    pub async fn set_repeat(&self, repeat: RepeatMode) -> Result<(), denon_marantz_heos::Error> {
+        self.set_mode_part(
+            |player| player.shuffle,
+            |shuffle| PlayMode { repeat, shuffle },
+        )
+        .await
+    }
+
+    /// Sets the shuffle mode. Repeat stays as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`heos::Error::StateUnknown`] if the repeat mode is not read
+    /// yet. Else the errors of [`Heos::set_play_mode`].
+    ///
+    /// [`heos::Error::StateUnknown`]: denon_marantz_heos::Error::StateUnknown
+    pub async fn set_shuffle(&self, shuffle: bool) -> Result<(), denon_marantz_heos::Error> {
+        self.set_mode_part(
+            |player| player.repeat,
+            |repeat| PlayMode { repeat, shuffle },
+        )
+        .await
+    }
+
+    /// Sets the play mode from the other part, which `other` reads from the
+    /// state, and the new part, which `mode` adds.
+    async fn set_mode_part<T>(
+        &self,
+        other: impl FnOnce(&PlayerState) -> Option<T>,
+        mode: impl FnOnce(T) -> PlayMode,
+    ) -> Result<(), denon_marantz_heos::Error> {
+        let heos = self.heos()?;
+        let other = heos.with_player(self.pid, other).flatten();
+        let other = other.ok_or(denon_marantz_heos::Error::StateUnknown {
+            command: "player/set_play_mode",
+        })?;
+        heos.set_play_mode(self.pid, mode(other)).await
     }
 
     /// Reads a part of the queue, see [`Heos::queue`].
@@ -293,6 +424,25 @@ impl HeosPlayer {
                 .write(&mut String::new())
                 .map_or_else(denon_marantz_heos::Error::InvalidCommand, |()| error)
         })
+    }
+
+    /// As [`HeosPlayer::heos`], and [`heos::Error::NotPossible`] if `allows`
+    /// is false for the controls of the player. A player that is not known
+    /// allows all controls.
+    ///
+    /// [`heos::Error::NotPossible`]: denon_marantz_heos::Error::NotPossible
+    fn allowed(
+        &self,
+        allows: impl FnOnce(Controls) -> bool,
+        command: &'static str,
+    ) -> Result<Arc<Heos>, denon_marantz_heos::Error> {
+        let heos = self.heos()?;
+        let controls = heos.with_player(self.pid, PlayerState::controls);
+        if allows(controls.unwrap_or(Controls::ALL)) {
+            Ok(heos)
+        } else {
+            Err(denon_marantz_heos::Error::NotPossible { command })
+        }
     }
 
     fn heos(&self) -> Result<Arc<Heos>, denon_marantz_heos::Error> {

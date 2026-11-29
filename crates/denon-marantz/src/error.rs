@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use denon_marantz_proto::Zone;
+use denon_marantz_proto::{Toggle, Zone};
 
 type Source = Box<dyn std::error::Error + Send + Sync>;
 
@@ -203,6 +203,19 @@ pub enum Error {
     /// The receiver does not support Dirac Live.
     #[error("the receiver does not support Dirac Live")]
     DiracNotSupported,
+    /// The state does not know the value of the setting, so the toggle does
+    /// not know the other value. Nothing was sent. See
+    /// [`Avr::toggle`](crate::Avr::toggle).
+    #[error("the value of {0:?} is not known yet")]
+    ToggleStateUnknown(Toggle),
+    /// The form of the tuner presets is not known: the receiver has not
+    /// reported a preset (of HD Radio for the HD calls), no form was given,
+    /// and the receiver is not
+    /// [`SpecGeneration::Current`](crate::SpecGeneration::Current). Nothing
+    /// was sent. See
+    /// [`TunerControl::select_preset`](crate::TunerControl::select_preset).
+    #[error("the form of the tuner presets is not known")]
+    PresetFormUnknown,
     /// A setting is not valid.
     #[error("invalid setting: {0}")]
     InvalidConfig(&'static str),
@@ -239,6 +252,8 @@ macro_rules! never_checks {
 #[cfg(not(feature = "heos"))]
 never_checks!(
     is_invalid_input,
+    is_state_unknown,
+    is_not_possible,
     is_transient,
     is_timeout,
     is_network,
@@ -282,6 +297,8 @@ impl Error {
             | Self::UnknownDiracSlot(_)
             | Self::UnknownSoundMode(_)
             | Self::DiracNotSupported
+            | Self::PresetFormUnknown
+            | Self::ToggleStateUnknown(_)
             | Self::InvalidConfig(_)
             | Self::ResetKeyInvalid => None,
             #[cfg(feature = "heos")]
@@ -293,7 +310,9 @@ impl Error {
             Self::Heos(
                 denon_marantz_heos::Error::Disconnected { command }
                 | denon_marantz_heos::Error::Failed { command, .. }
-                | denon_marantz_heos::Error::Protocol { command, .. },
+                | denon_marantz_heos::Error::Protocol { command, .. }
+                | denon_marantz_heos::Error::NotPossible { command }
+                | denon_marantz_heos::Error::StateUnknown { command },
             ) => Some(command),
             #[cfg(feature = "heos")]
             Self::Heos(_) | Self::HeosNotSupported => None,
@@ -352,6 +371,23 @@ impl Error {
             self,
             Self::ToneControlBlocked(_) | Self::AudysseyBlockedByDirac | Self::DynamicEqOff
         )
+    }
+
+    /// Returns true if the call needs a value that the state does not know
+    /// yet: the value of a toggle, the form of the tuner presets, or a HEOS
+    /// play mode. Nothing was sent. Try again after the receiver reports it,
+    /// or give the form to the tuner preset calls.
+    #[must_use]
+    pub const fn is_state_unknown(&self) -> bool {
+        matches!(self.heos(), Some(error) if error.is_state_unknown())
+            || matches!(self, Self::ToggleStateUnknown(_) | Self::PresetFormUnknown)
+    }
+
+    /// Returns true if the HEOS item that plays does not allow the command,
+    /// for example a pause of a station. Nothing was sent.
+    #[must_use]
+    pub const fn is_not_possible(&self) -> bool {
+        matches!(self.heos(), Some(error) if error.is_not_possible())
     }
 
     /// Returns true if this receiver or zone does not have the function:
@@ -620,6 +656,11 @@ mod tests {
         assert!(blocked.is_blocked() && !blocked.is_invalid_input());
         assert!(Error::AudysseyBlockedByDirac.is_blocked());
         assert!(Error::DynamicEqOff.is_blocked());
+        assert!(Error::PresetFormUnknown.is_state_unknown());
+        assert!(Error::ToggleStateUnknown(Toggle::GraphicEq).is_state_unknown());
+        assert!(
+            !Error::PresetFormUnknown.is_blocked() && !Error::PresetFormUnknown.is_not_possible()
+        );
         for error in [
             Error::DiracNotSupported,
             Error::NoSoundMode(Zone::Zone2),
@@ -734,6 +775,12 @@ mod tests {
                 source: HeosProto::NoPayload,
             },
             HeosError::InvalidCommand(HeosProto::ValueOutOfRange { what: "preset" }),
+            HeosError::NotPossible {
+                command: "player/play_next",
+            },
+            HeosError::StateUnknown {
+                command: "player/set_play_mode",
+            },
         ];
         let requests = [
             Some("connect"),
@@ -745,6 +792,8 @@ mod tests {
             Some("player/play_next"),
             Some("player/get_players"),
             None,
+            Some("player/play_next"),
+            Some("player/set_play_mode"),
         ];
         // The HEOS crate tests the values; here each check must pass them on.
         for (inner, request) in inners.into_iter().zip(requests) {
@@ -756,6 +805,8 @@ mod tests {
                 inner.is_rejected(),
                 inner.is_invalid_response(),
                 inner.is_invalid_input(),
+                inner.is_state_unknown(),
+                inner.is_not_possible(),
             ];
             let error = Error::Heos(inner);
             assert_eq!(error.request(), request, "{error}");
@@ -767,6 +818,8 @@ mod tests {
                 error.is_rejected(),
                 error.is_invalid_response(),
                 error.is_invalid_input(),
+                error.is_state_unknown(),
+                error.is_not_possible(),
             ];
             assert_eq!(found, expected, "{error}");
             // The telnet checks stay false for HEOS errors.

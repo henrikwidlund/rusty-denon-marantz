@@ -2,8 +2,9 @@
 
 use denon_marantz_proto::telnet::Command;
 use denon_marantz_proto::{
-    DAB_QUERIES, DabDrc, DabStationOrder, HD_RADIO_QUERIES, HdRadioBand, HdTuningMode,
-    TUNER_PRESETS_QUERY, TUNER_QUERIES, TunerBand, TunerCommand, TunerFrequency, TunerMode, Zone,
+    DAB_QUERIES, DabDrc, DabStationOrder, HD_RADIO_QUERIES, HdRadioBand, HdTuningMode, PresetForm,
+    SpecGeneration, TUNER_PRESETS_QUERY, TUNER_QUERIES, TunerBand, TunerCommand, TunerFrequency,
+    TunerMode, Zone,
 };
 
 use crate::avr::{Avr, send_queries};
@@ -110,20 +111,21 @@ impl<'a> TunerControl<'a> {
         self.send(TunerCommand::DabStationOrder(order)).await
     }
 
-    /// Goes to a preset, from 1 to 56. It sends the form A1 to G8 if the
-    /// receiver has reported its presets that way, and 01 to 56 otherwise.
-    /// A new [`Avr`] does not know the form until the receiver reports a
-    /// preset; before that, use [`TunerControl::select_lettered_preset`] for
-    /// receivers that use A1 to G8.
+    /// Goes to a preset, from 1 to 56. The form of the number comes from
+    /// the presets that the receiver has reported
+    /// ([`TunerState::preset_form`](denon_marantz_proto::TunerState::preset_form)),
+    /// else from `form`, for example a form that was stored before. Else
+    /// receivers of [`SpecGeneration::Current`] use 01 to 56. Older receivers
+    /// use either form, so their generation does not give it.
     ///
     /// # Errors
     ///
-    /// See [`TunerControl`].
-    pub async fn select_preset(&self, number: u8) -> Result<(), Error> {
-        let command = if self.presets_lettered(false) {
-            TunerCommand::LetteredPreset(number)
-        } else {
-            TunerCommand::Preset(number)
+    /// Returns [`Error::PresetFormUnknown`] if no rule gives the form, and
+    /// nothing is sent. Else see [`TunerControl`].
+    pub async fn select_preset(&self, number: u8, form: Option<PresetForm>) -> Result<(), Error> {
+        let command = match self.preset_form(false, form)? {
+            PresetForm::Lettered => TunerCommand::LetteredPreset(number),
+            PresetForm::Numbered => TunerCommand::Preset(number),
         };
         self.send(command).await
     }
@@ -134,12 +136,11 @@ impl<'a> TunerControl<'a> {
     ///
     /// # Errors
     ///
-    /// See [`TunerControl`].
-    pub async fn store_preset(&self, number: u8) -> Result<(), Error> {
-        let command = if self.presets_lettered(false) {
-            TunerCommand::StoreLetteredPreset(number)
-        } else {
-            TunerCommand::StorePreset(number)
+    /// As [`TunerControl::select_preset`].
+    pub async fn store_preset(&self, number: u8, form: Option<PresetForm>) -> Result<(), Error> {
+        let command = match self.preset_form(false, form)? {
+            PresetForm::Lettered => TunerCommand::StoreLetteredPreset(number),
+            PresetForm::Numbered => TunerCommand::StorePreset(number),
         };
         self.send(command).await
     }
@@ -147,8 +148,9 @@ impl<'a> TunerControl<'a> {
     /// Goes to a preset, from 1 to 56, always in the form A1 to G8 of older
     /// receivers, for example Marantz of 2011 and some Denon of 2011 to 2013.
     /// Preset 1 is A1, 9 is B1 and 56 is G8. [`TunerControl::select_preset`]
-    /// chooses the form by itself once the receiver has reported a preset;
-    /// use this before that.
+    /// chooses the form by itself once the receiver has reported a preset.
+    /// Before that, use this, or give the form to
+    /// [`TunerControl::select_preset`].
     ///
     /// # Errors
     ///
@@ -265,32 +267,35 @@ impl<'a> TunerControl<'a> {
     }
 
     /// Goes to an HD Radio preset, from 1 to 56. The form is chosen as in
-    /// [`TunerControl::select_preset`], from the HD Radio presets.
+    /// [`TunerControl::select_preset`], from the HD Radio presets
+    /// ([`HdRadioState::preset_form`](denon_marantz_proto::HdRadioState::preset_form)).
     ///
     /// # Errors
     ///
-    /// See [`TunerControl`].
-    pub async fn select_hd_preset(&self, number: u8) -> Result<(), Error> {
-        let command = if self.presets_lettered(true) {
-            TunerCommand::HdLetteredPreset(number)
-        } else {
-            TunerCommand::HdPreset(number)
+    /// As [`TunerControl::select_preset`].
+    pub async fn select_hd_preset(
+        &self,
+        number: u8,
+        form: Option<PresetForm>,
+    ) -> Result<(), Error> {
+        let command = match self.preset_form(true, form)? {
+            PresetForm::Lettered => TunerCommand::HdLetteredPreset(number),
+            PresetForm::Numbered => TunerCommand::HdPreset(number),
         };
         self.send(command).await
     }
 
     /// Stores the HD Radio station that is tuned in a preset, from 1 to 56.
     /// This replaces the station that the preset had. The form is chosen as
-    /// in [`TunerControl::select_preset`], from the HD Radio presets.
+    /// in [`TunerControl::select_hd_preset`].
     ///
     /// # Errors
     ///
-    /// See [`TunerControl`].
-    pub async fn store_hd_preset(&self, number: u8) -> Result<(), Error> {
-        let command = if self.presets_lettered(true) {
-            TunerCommand::HdStoreLetteredPreset(number)
-        } else {
-            TunerCommand::HdStorePreset(number)
+    /// As [`TunerControl::select_preset`].
+    pub async fn store_hd_preset(&self, number: u8, form: Option<PresetForm>) -> Result<(), Error> {
+        let command = match self.preset_form(true, form)? {
+            PresetForm::Lettered => TunerCommand::HdStoreLetteredPreset(number),
+            PresetForm::Numbered => TunerCommand::HdStorePreset(number),
         };
         self.send(command).await
     }
@@ -356,17 +361,25 @@ impl<'a> TunerControl<'a> {
             .await
     }
 
-    /// The receiver reported its presets (of HD Radio with `hd`) as A1 to G8.
-    fn presets_lettered(self, hd: bool) -> bool {
-        let state = self.avr.state();
-        let state = state.borrow();
-        let tuner = &state.device().tuner;
-        let lettered = if hd {
-            tuner.hd.presets_lettered
-        } else {
-            tuner.presets_lettered
+    /// The form of the presets, see [`TunerControl::select_preset`].
+    fn preset_form(self, hd: bool, form: Option<PresetForm>) -> Result<PresetForm, Error> {
+        let reported = {
+            let state = self.avr.state();
+            let state = state.borrow();
+            let tuner = &state.device().tuner;
+            if hd {
+                tuner.hd.preset_form()
+            } else {
+                tuner.preset_form()
+            }
         };
-        lettered == Some(true)
+        reported
+            .or(form)
+            .or_else(|| {
+                (self.avr.info().spec_generation() == SpecGeneration::Current)
+                    .then_some(PresetForm::Numbered)
+            })
+            .ok_or(Error::PresetFormUnknown)
     }
 
     async fn send(&self, command: TunerCommand) -> Result<(), Error> {

@@ -1,5 +1,6 @@
 //! Tells if two receivers are the same one.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
@@ -66,6 +67,33 @@ impl fmt::Debug for MacAddress {
     }
 }
 
+/// With the `serde` feature, the MAC address is stored as its text.
+#[cfg(feature = "serde")]
+impl serde::Serialize for MacAddress {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for MacAddress {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Text;
+        impl serde::de::Visitor<'_> for Text {
+            type Value = MacAddress;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a MAC address")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<MacAddress, E> {
+                MacAddress::parse(text).ok_or_else(|| E::custom(InvalidMacAddress))
+            }
+        }
+        deserializer.deserialize_str(Text)
+    }
+}
+
 /// The text is not a MAC address. See [`MacAddress`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("not a MAC address")]
@@ -122,6 +150,65 @@ impl ReceiverIds<'_> {
     }
 }
 
+/// The id to store for a receiver, see `Info::stable_id`.
+///
+/// Its text form is the MAC address as 12 uppercase digits, or the serial
+/// number. The text does not tell the kind: store the kind too, or use the
+/// `serde` feature, which stores `{"mac": "0123456789AB"}` or
+/// `{"serial": "..."}`.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum StableId<'a> {
+    /// The MAC address.
+    Mac(MacAddress),
+    /// The serial number. `Info::stable_id` gives it without white space at
+    /// the start and the end. [`StableId::same`] ignores that white space.
+    Serial(Cow<'a, str>),
+}
+
+impl StableId<'_> {
+    /// The id without a borrow, to keep it.
+    #[must_use]
+    pub fn into_owned(self) -> StableId<'static> {
+        match self {
+            Self::Mac(mac) => StableId::Mac(mac),
+            Self::Serial(serial) => StableId::Serial(Cow::Owned(serial.into_owned())),
+        }
+    }
+
+    /// Whether the ids are of this receiver. A MAC address is compared with
+    /// the MAC address of `ids`, a serial number with the serial number.
+    /// `None` if `ids` has no valid value of that kind, or if the serial
+    /// number of this id is blank.
+    #[must_use]
+    pub fn same(&self, ids: ReceiverIds<'_>) -> Option<bool> {
+        match self {
+            Self::Mac(mac) => ids
+                .mac_address
+                .and_then(MacAddress::parse)
+                .map(|m| m == *mac),
+            Self::Serial(serial) => ReceiverIds {
+                mac_address: None,
+                serial_number: Some(serial),
+            }
+            .same(ids),
+        }
+    }
+}
+
+impl fmt::Display for StableId<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Mac(mac) => fmt::Display::fmt(mac, f),
+            Self::Serial(serial) => f.pad(serial),
+        }
+    }
+}
+
 /// True if both have the same serial number that is not blank.
 #[cfg(any(feature = "mdns", feature = "heos"))]
 pub(crate) fn same_serial(first: Option<&str>, second: Option<&str>) -> bool {
@@ -149,6 +236,21 @@ mod tests {
             mac_address,
             serial_number,
         }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn stable_id_is_stored_with_its_kind() {
+        let mac = StableId::Mac(MacAddress::parse("01:23:45:67:89:ab").unwrap());
+        let text = serde_json::to_string(&mac).unwrap();
+        assert_eq!(text, r#"{"mac":"0123456789AB"}"#);
+        assert_eq!(serde_json::from_str::<StableId<'_>>(&text).unwrap(), mac);
+        // A serial number of 12 hexadecimal digits stays a serial number.
+        let serial = StableId::Serial("0123456789AB".into());
+        let text = serde_json::to_string(&serial).unwrap();
+        assert_eq!(text, r#"{"serial":"0123456789AB"}"#);
+        assert_eq!(serde_json::from_str::<StableId<'_>>(&text).unwrap(), serial);
+        assert!(serde_json::from_str::<StableId<'_>>(r#"{"mac":"bad"}"#).is_err());
     }
 
     #[test]

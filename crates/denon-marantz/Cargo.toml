@@ -13,7 +13,8 @@ exclude = ["/tests"]
 
 [features]
 default = ["telnet", "http", "discovery"]
-# Live events and commands on telnet port 23. Needs `http` to identify the receiver.
+# Live events and commands on telnet port 23, and `probe_tuner`. Needs `http`
+# to identify the receiver.
 telnet = ["http", "dep:denon-marantz-shared", "tokio/io-util", "tokio/macros", "tokio/rt"]
 # AppCommand XML over HTTP.
 http = ["dep:bytes", "dep:denon-marantz-shared", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tracing"]
@@ -25,8 +26,9 @@ mdns = ["discovery", "dep:mdns-sd"]
 heos = ["http", "dep:denon-marantz-heos"]
 # Full message dumps in trace logs. Can contain personal data.
 sensitive-logs = ["denon-marantz-heos?/sensitive-logs"]
-# Serialize and Deserialize for `Info` and `MissingSources`, to store them,
-# and for `Source`, `ListedQuery` and `SamplingRate`.
+# Serialize and Deserialize for `Info`, `MissingSources`, `StableId` and
+# `PresetForm`, to store them, and for `MacAddress`, `Source`, `ListedQuery`
+# and `SamplingRate`.
 serde = ["dep:serde", "denon-marantz-proto/serde"]
 
 [dependencies]

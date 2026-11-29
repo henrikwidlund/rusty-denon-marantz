@@ -49,6 +49,9 @@ const READ_BUFFER: usize = 2048;
 /// [`Error::QueueFull`]. A waiting keep-alive query counts too.
 const MAX_QUEUED: usize = 256;
 
+/// Telnet port of the receivers.
+pub(crate) const TELNET_PORT: u16 = 23;
+
 /// Settings of the telnet connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TelnetConfig {
@@ -150,7 +153,7 @@ pub struct TelnetConfig {
 impl Default for TelnetConfig {
     fn default() -> Self {
         Self {
-            port: 23,
+            port: TELNET_PORT,
             connect_timeout: Duration::from_secs(2),
             write_timeout: Duration::from_secs(2),
             keep_alive: Duration::from_secs(30),

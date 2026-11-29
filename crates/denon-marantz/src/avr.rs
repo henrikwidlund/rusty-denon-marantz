@@ -19,11 +19,12 @@ use denon_marantz_proto::{
     HD_RADIO_STATUS_PATH, INPUT_ASSIGN_PATH, InputAssignment, ListedQueries, ListedQuery,
     NET_AUDIO_STATUS_PATH, NowPlaying, PLAYBACK_2CH_PATH, Playback2Ch, PlayingKind, ReceiverType,
     SOURCE_LEVELS_PATH, SOURCE_NAMES_PATH, SYSTEM_SETTINGS_PATH, SettingsGroup, SourceLevels,
-    SourceNames, SpeakerTable, State, SystemSettings, TUNER_STATUS_PATH, TunerInfo, TunerPage,
-    VideoMenuPage, WEB_INTERFACE_PORT, XLR_ASSIGN_PATH, XlrAssign, Zone,
+    SourceNames, SpeakerTable, State, SystemSettings, TUNER_STATUS_PATH, TunerBand, TunerBands,
+    TunerFrequency, TunerInfo, TunerPage, TunerState, VideoMenuPage, WEB_INTERFACE_PORT,
+    XLR_ASSIGN_PATH, XlrAssign, Zone,
 };
 use denon_marantz_proto::{
-    MAX_QUICK_SELECT, NetworkAudioCommand, SpecFeature, SpecGeneration, ZoneSettingValue,
+    MAX_QUICK_SELECT, NetworkAudioCommand, SpecFeature, SpecGeneration, Toggle, ZoneSettingValue,
 };
 use tokio::sync::{broadcast, watch};
 use tracing::{Instrument, Span};
@@ -42,7 +43,7 @@ use crate::error::Error;
 use crate::heos_link::{HeosLink, HeosOwner, HeosPlayer, HeosPlayerStatus};
 use crate::http::{HttpClient, HttpConfig};
 use crate::identify::{Identified, TypeProof, identify, identify_on};
-use crate::ids::{MacAddress, ReceiverIds, non_blank};
+use crate::ids::{MacAddress, ReceiverIds, StableId, non_blank};
 use crate::pacer::Pacing;
 use crate::priority::Priority;
 use crate::sound_control::SoundControl;
@@ -338,7 +339,8 @@ pub struct Info {
     pub mac_address: Option<String>,
     /// The receiver supports Dirac Live.
     pub dirac_live: bool,
-    /// What the device information says about a tuner.
+    /// What the device information says about a tuner. See also
+    /// [`Avr::tuner_info`].
     pub tuner: TunerInfo,
     /// Number of quick selects (smart selects on Marantz) that the device
     /// information lists. `0` if it says that there are none, `None` if it
@@ -383,12 +385,11 @@ impl Info {
     }
 
     /// The id to store for the receiver, to find it again with
-    /// [`ReceiverIds::same`]. Only one field is set: the MAC address if it is
-    /// valid, else the serial number for a [`ReceiverType::Avr`] receiver.
-    /// Compare ids with [`ReceiverIds::same`], not as text: the MAC address
-    /// is in the form that the receiver gives. When the id is a MAC address,
-    /// [`ReceiverIds::same`] gives `None` if the other ids have no valid MAC
-    /// address, for example a `DiscoveredReceiver` whose type is not proven.
+    /// [`StableId::same`]: the MAC address if it is valid, else the serial
+    /// number for a [`ReceiverType::Avr`] receiver. [`StableId::same`] gives
+    /// `None` if the other ids have no value of that kind, for example a
+    /// `DiscoveredReceiver` whose type is not proven has no valid MAC
+    /// address.
     ///
     /// A [`ReceiverType::Avr`] receiver usually has no `Deviceinfo.xml`, so
     /// it gives no MAC address, and its serial number is the only id.
@@ -403,27 +404,20 @@ impl Info {
     /// receiver of another type than [`ReceiverType::Avr`] has no valid MAC
     /// address, and [`MissingId::SerialNumber`] if a [`ReceiverType::Avr`]
     /// receiver has neither a valid MAC address nor a serial number.
-    pub fn stable_ids(&self) -> Result<ReceiverIds<'_>, MissingId> {
+    pub fn stable_id(&self) -> Result<StableId<'_>, MissingId> {
         if !self.type_proof.is_proven() {
             return Err(MissingId::TypeNotProven);
         }
-        if let Some(mac) = self.mac_address.as_deref()
-            && MacAddress::parse(mac).is_some()
-        {
-            return Ok(ReceiverIds {
-                mac_address: Some(mac),
-                serial_number: None,
-            });
+        if let Some(mac) = self.mac_address.as_deref().and_then(MacAddress::parse) {
+            return Ok(StableId::Mac(mac));
         }
         if self.receiver_type != ReceiverType::Avr {
             return Err(MissingId::MacAddress);
         }
         let serial = self.serial_number.as_deref().and_then(non_blank);
-        let serial = serial.ok_or(MissingId::SerialNumber)?;
-        Ok(ReceiverIds {
-            mac_address: None,
-            serial_number: Some(serial),
-        })
+        serial
+            .map(|serial| StableId::Serial(serial.into()))
+            .ok_or(MissingId::SerialNumber)
     }
 
     /// The name to show for the receiver: [`Info::friendly_name`], else
@@ -433,15 +427,11 @@ impl Info {
     /// brand, so the model name is used only for a blank friendly name.
     #[must_use]
     pub fn display_name(&self) -> &str {
-        [
-            Some(self.friendly_name.as_str()),
+        display_name(
+            Some(&self.friendly_name),
             self.model_name.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|name| !name.is_empty())
-        .unwrap_or(&self.host)
+            &self.host,
+        )
     }
 
     /// Returns true if the device information lists a DAB tuner band.
@@ -458,11 +448,11 @@ impl Info {
     }
 
     /// Returns true if the telnet connection checks the video signal when
-    /// `TelnetConfig::signal_check` is set. Only receivers with HEOS
-    /// ([`Info::has_heos`]) get the checks.
+    /// `TelnetConfig::signal_check` is set, see
+    /// [`SpecGeneration::has_signal_check`].
     #[must_use]
     pub fn has_signal_check(&self) -> bool {
-        self.has_heos()
+        self.spec_generation().has_signal_check()
     }
 
     /// The protocol specs that the receiver follows, from
@@ -703,7 +693,41 @@ impl Info {
     }
 }
 
-/// The receiver gave no id to store, see [`Info::stable_ids`].
+/// The bands that the tuner state shows: the band of a band or frequency
+/// value. A tuning mode value alone gives no bands. `None` if the state has
+/// none of these values.
+pub(crate) fn tuner_bands(tuner: &TunerState) -> Option<TunerBands> {
+    tuner_band(tuner)
+        .map(|band| TunerBands::default().with(band))
+        .or_else(|| (tuner.mode.is_some() || tuner.hd.mode.is_some()).then(TunerBands::default))
+}
+
+/// The band of the band or frequency value of the tuner or of the HD Radio
+/// tuner. `None` if the state has none of these values.
+pub(crate) fn tuner_band(tuner: &TunerState) -> Option<TunerBand> {
+    let hd = &tuner.hd;
+    tuner
+        .band
+        .or_else(|| tuner.frequency.map(TunerFrequency::band))
+        .or_else(|| hd.band.map(TunerBand::from))
+        .or_else(|| hd.frequency.map(TunerFrequency::band))
+}
+
+/// The first name that is not blank, trimmed, else `host`.
+pub(crate) fn display_name<'a>(
+    friendly_name: Option<&'a str>,
+    model_name: Option<&'a str>,
+    host: &'a str,
+) -> &'a str {
+    [friendly_name, model_name]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty())
+        .unwrap_or(host)
+}
+
+/// The receiver gave no id to store, see [`Info::stable_id`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum MissingId {
@@ -1038,6 +1062,22 @@ impl Avr {
     #[must_use]
     pub const fn info(&self) -> &Info {
         &self.info
+    }
+
+    /// The tuner of the receiver: [`Info::tuner`] if it is known, else
+    /// [`TunerInfo::Present`] once the state has a band, frequency or tuning
+    /// mode of the tuner or of the HD Radio tuner, from telnet or from the
+    /// tuner status page. It has the band of that value; a tuning mode alone
+    /// gives no bands. Else [`TunerInfo::Unknown`]: no value does not prove
+    /// that there is no tuner. See also [`probe_tuner`](crate::probe_tuner).
+    #[must_use]
+    pub fn tuner_info(&self) -> TunerInfo {
+        if self.info.tuner != TunerInfo::Unknown {
+            return self.info.tuner;
+        }
+        self.channels
+            .read(|state| tuner_bands(&state.device().tuner))
+            .map_or(TunerInfo::Unknown, TunerInfo::Present)
     }
 
     /// Like [`Info::http_reads`], without the sources that the receiver
@@ -1803,6 +1843,22 @@ impl Avr {
         self.heos.player()
     }
 
+    /// Returns true if HEOS plays in the main zone, see
+    /// [`heos_in_use`](crate::heos_in_use). False while there is no player
+    /// ([`Avr::heos`]).
+    #[cfg(feature = "heos")]
+    #[must_use]
+    pub fn heos_in_use(&self) -> bool {
+        self.heos()
+            .and_then(|player| {
+                player.with_state(|player| {
+                    self.channels
+                        .read(|state| crate::heos_in_use(state, player))
+                })
+            })
+            .unwrap_or(false)
+    }
+
     /// Watches the telnet connection. It is disconnected until
     /// [`Avr::telnet_connect`] has worked, and while the task tries to
     /// connect again.
@@ -1905,6 +1961,31 @@ impl Avr {
             return self.telnet_send(zone, command).await;
         }
         self.http_send(zone, command).await
+    }
+
+    /// Switches a setting to its other value, see [`Toggle::command`], and
+    /// sends the command with [`Avr::send`] to [`Toggle::zone`]. Returns the
+    /// command that was sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NoSuchZone`] if the receiver does not have the zone
+    /// of the toggle, [`Error::AudysseyBlockedByDirac`] for the toggles of
+    /// [`Toggle::is_audyssey`] while a Dirac Live filter is on, as
+    /// [`Audyssey::set_dynamic_eq`] does, and [`Error::ToggleStateUnknown`]
+    /// if the state does not know the value. Nothing is sent then. Else the
+    /// errors of [`Avr::send`].
+    pub async fn toggle(&self, toggle: Toggle) -> Result<Command<'static>, Error> {
+        self.zone(toggle.zone())?;
+        if toggle.is_audyssey() {
+            self.audyssey().check_no_dirac()?;
+        }
+        let command = self
+            .channels
+            .read(|state| toggle.command(state))
+            .ok_or(Error::ToggleStateUnknown(toggle))?;
+        self.send(toggle.zone(), command).await?;
+        Ok(command)
     }
 
     /// Sends a command over HTTP, with the page `formiPhoneAppDirect.xml`
@@ -3202,9 +3283,30 @@ pub(crate) fn test_info(version: &str, brand: Brand, zones: Option<u8>) -> Info 
 
 #[cfg(test)]
 mod tests {
-    use denon_marantz_proto::{DeviceFeature, RemoteKey, SoundSettingValue, ValueRange};
+    use denon_marantz_proto::{
+        DeviceFeature, HdRadioBand, HdTuningMode, RemoteKey, SoundSettingValue, TunerMode,
+        ValueRange,
+    };
 
     use super::*;
+
+    #[test]
+    fn tuner_bands_come_from_band_frequency_or_mode() {
+        let none = TunerBands::default();
+        let mut tuner = TunerState::default();
+        assert_eq!(tuner_bands(&tuner), None);
+        // A tuning mode alone gives no bands.
+        tuner.hd.mode = Some(HdTuningMode::Auto);
+        assert_eq!(tuner_bands(&tuner), Some(none));
+        tuner.hd.mode = None;
+        tuner.mode = Some(TunerMode::Auto);
+        assert_eq!(tuner_bands(&tuner), Some(none));
+        tuner.hd.band = Some(HdRadioBand::Am);
+        assert_eq!(tuner_bands(&tuner), Some(none.with(TunerBand::Am)));
+        // The band of the analog tuner comes first.
+        tuner.band = Some(TunerBand::Fm);
+        assert_eq!(tuner_bands(&tuner), Some(none.with(TunerBand::Fm)));
+    }
 
     #[test]
     fn ids_have_the_mac_address_and_the_serial_number() {
@@ -3218,47 +3320,64 @@ mod tests {
 
     #[test]
     fn stable_id_is_the_mac_address_or_the_serial_number_of_old_receivers() {
-        fn fields(info: &Info) -> Result<(Option<&str>, Option<&str>), MissingId> {
-            info.stable_ids()
-                .map(|ids| (ids.mac_address, ids.serial_number))
-        }
+        let mac = MacAddress::parse("0123456789AB").unwrap();
         let mut info = test_info("0301", Brand::Denon, None);
         info.serial_number = Some("S1".into());
-        assert_eq!(fields(&info), Err(MissingId::MacAddress));
+        assert_eq!(info.stable_id(), Err(MissingId::MacAddress));
         info.mac_address = Some("01:23:45:67:89:ab".into());
-        assert_eq!(fields(&info), Ok((Some("01:23:45:67:89:ab"), None)));
+        assert_eq!(info.stable_id(), Ok(StableId::Mac(mac)));
         info.receiver_type = ReceiverType::Avr;
-        assert_eq!(fields(&info), Ok((Some("01:23:45:67:89:ab"), None)));
+        assert_eq!(info.stable_id(), Ok(StableId::Mac(mac)));
         info.mac_address = Some("not a MAC".into());
-        assert_eq!(fields(&info), Ok((None, Some("S1"))));
-        // The stored id finds the receiver again.
-        let found = ReceiverIds {
-            mac_address: None,
-            serial_number: Some(" S1 "),
-        };
-        assert_eq!(info.stable_ids().unwrap().same(found), Some(true));
+        info.serial_number = Some(" S1 ".into());
+        assert_eq!(info.stable_id(), Ok(StableId::Serial("S1".into())));
         info.type_proof = TypeProof::OldModelPage;
-        assert_eq!(fields(&info), Ok((None, Some("S1"))));
+        assert_eq!(info.stable_id(), Ok(StableId::Serial("S1".into())));
+        info.serial_number = Some("  ".into());
+        assert_eq!(info.stable_id(), Err(MissingId::SerialNumber));
         info.serial_number = None;
-        assert_eq!(fields(&info), Err(MissingId::SerialNumber));
+        assert_eq!(info.stable_id(), Err(MissingId::SerialNumber));
         info.type_proof = TypeProof::Failed;
-        assert_eq!(fields(&info), Err(MissingId::TypeNotProven));
+        assert_eq!(info.stable_id(), Err(MissingId::TypeNotProven));
     }
 
     #[test]
-    fn stable_ids_and_display_name() {
+    fn stable_id_finds_the_receiver_again() {
+        let ids = |mac_address, serial_number| ReceiverIds {
+            mac_address,
+            serial_number,
+        };
+        let mac = StableId::Mac(MacAddress::parse("0123456789AB").unwrap());
+        assert_eq!(mac.same(ids(Some("01-23-45-67-89-ab"), None)), Some(true));
+        assert_eq!(mac.same(ids(Some("0123456789AC"), Some("S1"))), Some(false));
+        assert_eq!(mac.same(ids(Some("bad"), Some("S1"))), None);
+        let serial = StableId::Serial("S1".into());
+        assert_eq!(
+            serial.same(ids(Some("0123456789AB"), Some(" S1 "))),
+            Some(true)
+        );
+        assert_eq!(serial.same(ids(None, Some("S2"))), Some(false));
+        assert_eq!(serial.same(ids(None, Some(" "))), None);
+        assert_eq!(mac.to_string(), "0123456789AB");
+        assert_eq!(serial.to_string(), "S1");
+        assert_eq!(serial.into_owned(), StableId::Serial("S1".into()));
+        assert_eq!(
+            StableId::Serial(" ".into()).same(ids(None, Some("S1"))),
+            None
+        );
+    }
+
+    #[test]
+    fn stable_id_and_display_name() {
         let mut info = test_info("0301", Brand::Denon, None);
-        assert_eq!(info.stable_ids().err(), Some(MissingId::MacAddress));
+        assert_eq!(info.stable_id(), Err(MissingId::MacAddress));
         assert_eq!(info.display_name(), "receiver");
         info.model_name = Some("AVR-X1000".into());
         assert_eq!(info.display_name(), "AVR-X1000");
         info.friendly_name = " Living room ".into();
         assert_eq!(info.display_name(), "Living room");
         info.mac_address = Some("0123456789AB".into());
-        assert_eq!(
-            info.stable_ids().map(|ids| ids.mac_address),
-            Ok(Some("0123456789AB"))
-        );
+        assert!(matches!(info.stable_id(), Ok(StableId::Mac(_))));
     }
 
     #[test]

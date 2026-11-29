@@ -195,6 +195,15 @@ code_enum! {
     }
 }
 
+impl From<HdRadioBand> for TunerBand {
+    fn from(band: HdRadioBand) -> Self {
+        match band {
+            HdRadioBand::Am => Self::Am,
+            HdRadioBand::Fm => Self::Fm,
+        }
+    }
+}
+
 code_enum! {
     /// Dynamic range control of the DAB tuner.
     pub enum DabDrc {

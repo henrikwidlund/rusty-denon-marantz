@@ -142,7 +142,7 @@ impl<'a> Audyssey<'a> {
     }
 
     /// Fails if the state shows that a Dirac filter is selected.
-    fn check_no_dirac(self) -> Result<(), Error> {
+    pub(crate) fn check_no_dirac(self) -> Result<(), Error> {
         match self.avr.setting_status(Feature::Audyssey) {
             SettingStatus::Blocked(Blocker::DiracFilter) => Err(Error::AudysseyBlockedByDirac),
             _ => Ok(()),

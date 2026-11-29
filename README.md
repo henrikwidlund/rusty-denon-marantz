@@ -54,9 +54,15 @@ reads the state again.
   remote keys. For older receivers also REC SELECT and InstaPrevue.
 - Tuner: band, mode, frequency, presets and preset names. Presets work in the
   form 01 to 56 and in the form A1 to G8 of older receivers. The library uses
-  the form that the receiver reports.
+  the form that the receiver reports, else a form that the caller gives, else
+  01 to 56 on current receivers. `probe_tuner` asks on telnet if a receiver
+  has a tuner, which it can tell only while the source is the tuner.
+  `Avr::tuner_info` uses what the tuner reports when `Info::tuner` is
+  unknown.
   - HD Radio in North America models: frequency, multicast channel, presets,
     signal level and station information.
+- Settings with two values: `Avr::toggle` sends the other value and returns
+  the command that it sent.
 - Network audio of older receivers: next, previous, repeat, random, cursor,
   pages and presets with their names.
 - Which settings the receiver offers or blocks now, for example the crossovers
@@ -79,7 +85,8 @@ reads the state again.
   (`Info::hdmi_output_over_http()`). Receivers from about 2016 do.
 - Which `AppCommand` queries the receiver lists (`Info::queries`). Receivers
   from about 2015 list them, and the library sends only those.
-- Whether the receiver has a tuner and which bands it has (`Info::tuner`).
+- Whether the receiver has a tuner and which bands it has (`Info::tuner`,
+  `Avr::tuner_info`, `probe_tuner`).
   Receivers older than about 2013 do not say. Newer receivers do not say
   either: they list a tuner source also when only the models of some regions
   have a tuner.
@@ -407,6 +414,9 @@ With the `heos` feature, `Avr` opens HEOS too:
 - `Avr::watch_heos_status` says when the player of the receiver is found by
   its address or its serial number. `Avr::heos` then gives it for playback.
   `HeosPlayer::with_state` reads its state without a copy.
+- `HeosPlayer::play_pause`, `play_next` and `play_previous` check the controls
+  of the item that plays. `set_repeat` and `set_shuffle` keep the other mode.
+- `Avr::heos_in_use` tells if HEOS plays in the main zone.
 - `Avr::heos_changes` gives the changes of the players, also after HEOS was
   closed and opened again.
 - Volume and mute stay on telnet and HTTP.
@@ -443,13 +453,13 @@ Notes about HEOS:
 
 | Feature | Default | Adds |
 |---|---|---|
-| `telnet` | yes | Live events and commands on port 23. Needs `http`. |
+| `telnet` | yes | Live events and commands on port 23, and `probe_tuner`. Needs `http`. |
 | `http` | yes | AppCommand XML, the web interface and commands over HTTP. |
 | `discovery` | yes | Receiver search with SSDP (`discover`, `discover_until`). Needs `http`. |
 | `mdns` | no | Receiver search with mDNS too (`discover_mdns`, `discover_all`, `discover_all_until`). Starts a thread for each search. Needs `discovery`. |
 | `heos` | no | The HEOS player of the receiver for playback (`Avr::heos`). Needs `http`. |
 | `sensitive-logs` | no | Full messages in trace logs. They can have personal data. |
-| `serde` | no | `Serialize` and `Deserialize` for `Info` and `MissingSources`, to store them for `AvrBuilder::known` and `AvrBuilder::missing`, and for `Source`, `ListedQuery` and `SamplingRate`. |
+| `serde` | no | `Serialize` and `Deserialize` for `Info` and `MissingSources`, to store them for `AvrBuilder::known` and `AvrBuilder::missing`, for `StableId` and `PresetForm`, and for `MacAddress`, `Source`, `ListedQuery` and `SamplingRate`. |
 
 The `denon-marantz-heos` crate has one feature, `sensitive-logs` (off by
 default): full lines in trace logs. They can have personal data.
@@ -685,9 +695,11 @@ makes `Info` serializable.
 To find the stored receiver in a search, for example after its address
 changed, compare `stored.ids().same(found.ids())`. It compares the MAC
 addresses, else the serial numbers. It gives `None` if neither can be
-compared. Store `info.stable_ids()` as the id of the receiver: it gives the
+compared. Store `info.stable_id()` as the id of the receiver: it gives the
 MAC address, or the serial number of an old receiver, and does not change
-from one to the other.
+from one to the other. Its text does not tell if it is a MAC address or a
+serial number, so store the kind too, or store it with the `serde` feature.
+Find the stored id again with `stable_id.same(found.ids())`.
 
 `avr.missing_sources()` tells which HTTP sources the receiver does not have,
 for example a page that answered 404. Store it with `Info` and pass it to

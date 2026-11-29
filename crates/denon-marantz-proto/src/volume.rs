@@ -97,15 +97,16 @@ impl Volume {
 
     /// Volume in dB.
     #[must_use]
-    pub fn db(self) -> f32 {
+    pub const fn db(self) -> f32 {
         self.db_above_min() - 80.0
     }
 
     /// Volume in dB above -80 dB, from 0.0 to 98.0. Receivers show this form
     /// when the volume display is set to absolute.
     #[must_use]
-    pub fn db_above_min(self) -> f32 {
-        f32::from(self.0) / 2.0
+    #[allow(clippy::cast_lossless)] // `f32::from` is not const.
+    pub const fn db_above_min(self) -> f32 {
+        self.0 as f32 / 2.0
     }
 
     /// Volume in steps of 0.5 dB above -80 dB.
@@ -197,6 +198,14 @@ impl fmt::Display for Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn db_works_in_const_context() {
+        const MAX_ABOVE_MIN: f32 = Volume::MAX.db_above_min();
+        const MAX_DB: f32 = Volume::MAX.db();
+        assert!((MAX_ABOVE_MIN - 98.0).abs() < f32::EPSILON);
+        assert!((MAX_DB - 18.0).abs() < f32::EPSILON);
+    }
 
     #[test]
     fn display_is_the_telnet_code() {

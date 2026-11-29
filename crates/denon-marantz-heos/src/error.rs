@@ -68,6 +68,22 @@ pub enum Error {
     /// A setting is not valid.
     #[error("invalid setting: {0}")]
     InvalidConfig(&'static str),
+    /// The item that plays does not allow the command, see
+    /// `PlayerState::controls`. Nothing was sent. The client does not return
+    /// it; `HeosPlayer` of the `denon-marantz` crate does.
+    #[error("{command} is not possible for the item that plays")]
+    NotPossible {
+        /// The command, for example `player/play_next`.
+        command: &'static str,
+    },
+    /// The command needs a value of the player that is not read yet.
+    /// Nothing was sent. The client does not return it; `HeosPlayer` of the
+    /// `denon-marantz` crate does.
+    #[error("{command}: the state of the player is not read yet")]
+    StateUnknown {
+        /// The command, for example `player/set_play_mode`.
+        command: &'static str,
+    },
 }
 
 impl Error {
@@ -134,6 +150,20 @@ impl Error {
     #[must_use]
     pub const fn is_invalid_input(&self) -> bool {
         matches!(self, Self::InvalidCommand(_))
+    }
+
+    /// Returns true if the item that plays does not allow the command.
+    /// Nothing was sent.
+    #[must_use]
+    pub const fn is_not_possible(&self) -> bool {
+        matches!(self, Self::NotPossible { .. })
+    }
+
+    /// Returns true if the command needs a value of the player that is not
+    /// read yet. Nothing was sent.
+    #[must_use]
+    pub const fn is_state_unknown(&self) -> bool {
+        matches!(self, Self::StateUnknown { .. })
     }
 
     /// Returns true if the settings are not valid.
@@ -225,52 +255,69 @@ mod tests {
             },
         };
         // not sent, timeout, network, transient, rejected, invalid response,
-        // invalid input
+        // invalid input, not possible, state unknown
         let cases = [
             (
                 timeout(false),
-                [true, true, false, true, false, false, false],
+                [true, true, false, true, false, false, false, false, false],
             ),
             (
                 timeout(true),
-                [false, true, false, true, false, false, false],
+                [false, true, false, true, false, false, false, false, false],
             ),
             (
                 Error::Network {
                     request: "connect".to_owned(),
                     source: std::io::Error::from(std::io::ErrorKind::ConnectionRefused),
                 },
-                [true, false, true, true, false, false, false],
+                [true, false, true, true, false, false, false, false, false],
             ),
             (
                 Error::NotConnected,
-                [true, false, false, true, false, false, false],
+                [true, false, false, true, false, false, false, false, false],
             ),
             (
                 Error::Disconnected {
                     command: "player/play_next",
                 },
-                [false, false, true, true, false, false, false],
+                [false, false, true, true, false, false, false, false, false],
             ),
             (
                 Error::QueueFull,
-                [true, false, false, true, false, false, false],
+                [true, false, false, true, false, false, false, false, false],
             ),
-            (failed, [false, false, false, false, true, false, false]),
+            (
+                failed,
+                [false, false, false, false, true, false, false, false, false],
+            ),
             (
                 Error::Protocol {
                     command: "player/get_players",
                     source: denon_marantz_heos_proto::Error::NoPayload,
                 },
-                [false, false, false, false, false, true, false],
+                [false, false, false, false, false, true, false, false, false],
             ),
             (
                 Error::InvalidCommand(denon_marantz_heos_proto::Error::InvalidCommandText),
-                [false, false, false, false, false, false, true],
+                [false, false, false, false, false, false, true, false, false],
             ),
             (
                 Error::InvalidConfig("x"),
-                [false, false, false, false, false, false, false],
+                [
+                    false, false, false, false, false, false, false, false, false,
+                ],
+            ),
+            (
+                Error::NotPossible {
+                    command: "player/play_next",
+                },
+                [false, false, false, false, false, false, false, true, false],
+            ),
+            (
+                Error::StateUnknown {
+                    command: "player/set_play_mode",
+                },
+                [false, false, false, false, false, false, false, false, true],
             ),
         ];
         for (error, expected) in cases {
@@ -282,6 +329,8 @@ mod tests {
                 error.is_rejected(),
                 error.is_invalid_response(),
                 error.is_invalid_input(),
+                error.is_not_possible(),
+                error.is_state_unknown(),
             ];
             assert_eq!(found, expected, "{error}");
         }

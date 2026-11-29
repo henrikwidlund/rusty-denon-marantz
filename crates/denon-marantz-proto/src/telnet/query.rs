@@ -448,18 +448,27 @@ pub(super) fn answer_prefix_limit(line: &str) -> usize {
     }
 }
 
-/// Returns true if a command line saves a preset: a tuner preset
-/// (`TPANMEM`), an HD Radio preset (`TPHDMEM`) or a network audio preset
-/// (`NSC`).
+/// The kind of preset that a command line saves, see [`preset_store`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PresetStore {
+    /// A tuner preset (`TPANMEM`) or an HD Radio preset (`TPHDMEM`).
+    Tuner,
+    /// A network audio preset (`NSC`).
+    NetworkAudio,
+}
+
+/// The kind of preset that a command line saves. `None` if the line saves
+/// no preset.
 #[must_use]
-pub fn is_preset_store(line: &str) -> bool {
+pub fn preset_store(line: &str) -> Option<PresetStore> {
     [
-        tuner::STORE_PRESET,
-        tuner::HD_STORE_PRESET,
-        network_audio::STORE_PRESET,
+        (tuner::STORE_PRESET, PresetStore::Tuner),
+        (tuner::HD_STORE_PRESET, PresetStore::Tuner),
+        (network_audio::STORE_PRESET, PresetStore::NetworkAudio),
     ]
-    .iter()
-    .any(|start| line.starts_with(start))
+    .into_iter()
+    .find_map(|(start, kind)| line.starts_with(start).then_some(kind))
 }
 
 /// The values of [`QUERIES`], sorted by text.
@@ -1016,21 +1025,36 @@ mod tests {
     #[test]
     fn preset_store_lines_are_found() {
         use crate::{NetworkAudioCommand, TunerCommand};
-        for command in [
-            Command::Tuner(TunerCommand::StorePreset(1)),
-            Command::Tuner(TunerCommand::StoreLetteredPreset(56)),
-            Command::Tuner(TunerCommand::HdStorePreset(1)),
-            Command::Tuner(TunerCommand::HdStoreLetteredPreset(56)),
-            Command::NetworkAudio(NetworkAudioCommand::StorePreset(1)),
+        for (command, kind) in [
+            (
+                Command::Tuner(TunerCommand::StorePreset(1)),
+                PresetStore::Tuner,
+            ),
+            (
+                Command::Tuner(TunerCommand::StoreLetteredPreset(56)),
+                PresetStore::Tuner,
+            ),
+            (
+                Command::Tuner(TunerCommand::HdStorePreset(1)),
+                PresetStore::Tuner,
+            ),
+            (
+                Command::Tuner(TunerCommand::HdStoreLetteredPreset(56)),
+                PresetStore::Tuner,
+            ),
+            (
+                Command::NetworkAudio(NetworkAudioCommand::StorePreset(1)),
+                PresetStore::NetworkAudio,
+            ),
         ] {
             let mut line = String::new();
             command
                 .write_line(Brand::Denon, Zone::Main, &mut line)
                 .unwrap();
-            assert!(is_preset_store(&line), "{line}");
+            assert_eq!(preset_store(&line), Some(kind), "{line}");
         }
         for line in ["TPAN01", "TPHD01", "NSB00", "NSH", "TPANMEN", ""] {
-            assert!(!is_preset_store(line), "{line}");
+            assert_eq!(preset_store(line), None, "{line}");
         }
     }
 

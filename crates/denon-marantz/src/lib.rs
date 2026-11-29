@@ -121,6 +121,8 @@ mod telnet;
 mod tone_control;
 #[cfg(feature = "http")]
 mod tuner_control;
+#[cfg(feature = "telnet")]
+mod tuner_probe;
 #[cfg(feature = "http")]
 mod video_control;
 #[cfg(feature = "http")]
@@ -131,15 +133,15 @@ pub use denon_marantz_heos as heos;
 pub use denon_marantz_proto as proto;
 pub use denon_marantz_proto::{
     Brand, Change, Channel, ChannelLayout, ChannelLevel, DeviceFeature, DeviceFeatures,
-    DeviceRanges, DeviceState, InOut, ListedQueries, ListedQuery, MAX_QUICK_SELECT,
-    MAX_TUNER_PRESET, NowPlaying, PlayingKind, ReceiverType, SamplingRate, Setting, SignalState,
-    SoundModeEntry, Source, SpecFeature, SpecGeneration, State, ToneLevel, TunerBands, TunerInfo,
-    ValueRange, VideoColor, Volume, Zone, ZoneRanges, ZoneState,
+    DeviceRanges, DeviceState, InOut, KhzText, ListedQueries, ListedQuery, MAX_QUICK_SELECT,
+    MAX_TUNER_PRESET, NowPlaying, PlayingKind, PresetForm, ReceiverType, SamplingRate, Setting,
+    SignalState, SoundModeEntry, Source, SpecFeature, SpecGeneration, State, Toggle, ToneLevel,
+    TunerBands, TunerInfo, ValueRange, VideoColor, Volume, Zone, ZoneRanges, ZoneState,
 };
 pub use error::{Error, ToneBlocker};
 #[cfg(feature = "heos")]
-pub use heos_link::{HeosFailure, HeosPlayer, HeosPlayerStatus};
-pub use ids::{InvalidMacAddress, MacAddress, ReceiverIds};
+pub use heos_link::{HeosFailure, HeosPlayer, HeosPlayerStatus, heos_in_use};
+pub use ids::{InvalidMacAddress, MacAddress, ReceiverIds, StableId};
 #[cfg(feature = "http")]
 pub use pacer::{Adaptive, Pacer, Pacing};
 
@@ -188,6 +190,8 @@ pub use telnet::{Ask, AskWait, TelnetConfig, TelnetEvent, TelnetStatus};
 pub use tone_control::ToneControl;
 #[cfg(feature = "http")]
 pub use tuner_control::TunerControl;
+#[cfg(feature = "telnet")]
+pub use tuner_probe::{probe_tuner, probe_tuner_on};
 #[cfg(feature = "http")]
 pub use video_control::VideoControl;
 #[cfg(feature = "http")]

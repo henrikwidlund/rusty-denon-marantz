@@ -148,6 +148,20 @@ impl DiscoveredReceiver {
             serial_number: self.serial_number.as_deref(),
         }
     }
+
+    /// The name to show for the receiver: [`DiscoveredReceiver::friendly_name`],
+    /// else [`DiscoveredReceiver::model_name`], else
+    /// [`DiscoveredReceiver::host`]. A blank name is skipped. White space at
+    /// the start and the end is removed. The same rule as
+    /// [`Info::display_name`](crate::Info::display_name).
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        crate::avr::display_name(
+            self.friendly_name.as_deref(),
+            self.model_name.as_deref(),
+            &self.host,
+        )
+    }
 }
 
 /// Looks for receivers with SSDP.
@@ -492,6 +506,18 @@ mod tests {
         let ids = r.ids();
         assert_eq!(ids.mac_address, Some("0123456789AB"));
         assert_eq!(ids.serial_number, Some("S1"));
+    }
+
+    #[test]
+    fn display_name_is_the_first_name_that_is_not_blank() {
+        let mut r = receiver("10.0.0.5");
+        assert_eq!(r.display_name(), "10.0.0.5");
+        r.model_name = Some(" AVR-X1000 ".to_owned());
+        assert_eq!(r.display_name(), "AVR-X1000");
+        r.friendly_name = Some("  ".to_owned());
+        assert_eq!(r.display_name(), "AVR-X1000");
+        r.friendly_name = Some(" Living room ".to_owned());
+        assert_eq!(r.display_name(), "Living room");
     }
 
     #[test]

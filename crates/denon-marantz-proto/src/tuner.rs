@@ -166,6 +166,41 @@ pub struct TunerState {
     pub presets: Vec<TunerPreset>,
 }
 
+/// The form of the preset numbers in tuner commands. With the `serde`
+/// feature it is stored as `numbered` or `lettered`.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PresetForm {
+    /// 01 to 56.
+    Numbered,
+    /// A1 to G8, on older receivers.
+    Lettered,
+}
+
+impl PresetForm {
+    /// Returns true for [`PresetForm::Lettered`].
+    #[must_use]
+    pub const fn is_lettered(self) -> bool {
+        matches!(self, Self::Lettered)
+    }
+}
+
+impl From<bool> for PresetForm {
+    /// `true` is [`PresetForm::Lettered`], as in
+    /// [`TunerState::presets_lettered`].
+    fn from(lettered: bool) -> Self {
+        if lettered {
+            Self::Lettered
+        } else {
+            Self::Numbered
+        }
+    }
+}
+
 /// What the DAB tuner reports, on DAB models. A value is `None` until the
 /// receiver reports it. The texts are as the receiver sends them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -273,6 +308,13 @@ pub struct HdRadioState {
 }
 
 impl HdRadioState {
+    /// The form of the HD Radio presets that the receiver reports. `None`
+    /// until it reports a preset.
+    #[must_use]
+    pub fn preset_form(&self) -> Option<PresetForm> {
+        self.presets_lettered.map(PresetForm::from)
+    }
+
     /// Applies the text of an `HD` event that is not about what plays, for
     /// example `SIG LEV 4` or `MODE DIGITAL`. Returns `None` if it is not a
     /// value that this library knows, and whether the state changed
@@ -346,6 +388,13 @@ fn digit(text: &str) -> Option<u8> {
 }
 
 impl TunerState {
+    /// The form of the tuner presets that the receiver reports. `None` until
+    /// it reports a preset. See [`HdRadioState::preset_form`] for HD Radio.
+    #[must_use]
+    pub fn preset_form(&self) -> Option<PresetForm> {
+        self.presets_lettered.map(PresetForm::from)
+    }
+
     /// Applies the text of a `TF` event, for example `AN105000` or
     /// `ANNAME BBC R2 `. Returns `None` if it is not a value that this library
     /// knows, and whether the state changed otherwise.
@@ -695,6 +744,18 @@ fn write_preset(out: &mut String, start: &str, number: u8) -> Result<(), Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn preset_form_is_stored_as_a_word() {
+        for (form, text) in [
+            (PresetForm::Numbered, r#""numbered""#),
+            (PresetForm::Lettered, r#""lettered""#),
+        ] {
+            assert_eq!(serde_json::to_string(&form).unwrap(), text);
+            assert_eq!(serde_json::from_str::<PresetForm>(text).unwrap(), form);
+        }
+    }
 
     const DAB: &[u8] = include_bytes!("../tests/data/xml/M-CR603-formTuner_TunerXml.xml");
     const FM: &[u8] = include_bytes!("../tests/data/xml/Own-formTuner_TunerXml-fm.xml");

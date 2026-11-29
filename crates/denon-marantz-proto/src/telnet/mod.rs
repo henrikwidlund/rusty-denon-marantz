@@ -16,8 +16,8 @@ pub use decoder::LineDecoder;
 pub use event::{DuplicateFilter, Event, EventZone, Message};
 pub(crate) use query::is_end;
 pub use query::{
-    AnswerShape, DEVICE_POWER_QUERY, MAIN_ZONE_POWER_QUERY, Query, QueryGroup, SignalPart,
-    after_appcommand_queries, answer_shape, group_queries, has_on_off_line, is_list_end,
-    is_list_query, is_preset_store, queries, query_for_command, query_for_text, signal_queries,
-    state_queries,
+    AnswerShape, DEVICE_POWER_QUERY, MAIN_ZONE_POWER_QUERY, PresetStore, Query, QueryGroup,
+    SignalPart, after_appcommand_queries, answer_shape, group_queries, has_on_off_line,
+    is_list_end, is_list_query, preset_store, queries, query_for_command, query_for_text,
+    signal_queries, state_queries,
 };

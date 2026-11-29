@@ -138,6 +138,13 @@ impl SpecGeneration {
         matches!(self, Self::Current)
     }
 
+    /// Returns true if receivers of this generation get video signal checks
+    /// on telnet: the same as [`SpecGeneration::has_heos`].
+    #[must_use]
+    pub const fn has_signal_check(self) -> bool {
+        self.has_heos()
+    }
+
     const fn bit(self) -> Option<u8> {
         match self {
             Self::Denon2013 => Some(D13),
@@ -247,7 +254,8 @@ mod tests {
             KNOWN
                 .iter()
                 .chain(&[G::Unknown])
-                .all(|g| g.has_heos() == (*g == G::Current))
+                .all(|g| g.has_heos() == (*g == G::Current)
+                    && g.has_signal_check() == (*g == G::Current))
         );
         assert_eq!(G::of_version(None, Brand::Marantz), G::Unknown);
     }

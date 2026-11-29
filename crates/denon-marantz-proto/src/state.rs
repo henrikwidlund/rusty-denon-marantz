@@ -496,11 +496,17 @@ impl DeviceState {
     /// any Dirac filter, not only by this one.
     #[must_use]
     pub fn dirac_art_active(&self) -> Option<bool> {
-        let Some(number) = self.dirac_filter?.slot_number() else {
+        let Some(slot) = self.dirac_slot(self.dirac_filter?) else {
             return Some(false);
         };
-        let kind = self.dirac_slots[usize::from(number - 1)].kind.as_deref()?;
-        Some(kind.eq_ignore_ascii_case("ART"))
+        Some(slot.kind.as_deref()?.eq_ignore_ascii_case("ART"))
+    }
+
+    /// The Dirac Live slot of this filter. `None` for [`DiracFilter::Off`].
+    #[must_use]
+    pub fn dirac_slot(&self, filter: DiracFilter) -> Option<&DiracSlot> {
+        let number = filter.slot_number()?;
+        self.dirac_slots.get(usize::from(number).checked_sub(1)?)
     }
 
     /// The Dirac Live filter of the slot with this name, if the state knows
@@ -3028,6 +3034,12 @@ mod tests {
             [true, true, false]
         );
         assert_eq!(slots[2].imported, Some(false));
+        let device = state.device();
+        assert_eq!(device.dirac_slot(DiracFilter::Off), None);
+        for (number, slot) in (1..).zip(&device.dirac_slots) {
+            let filter = DiracFilter::from_slot_number(number).unwrap();
+            assert!(std::ptr::eq(device.dirac_slot(filter).unwrap(), slot));
+        }
         // A name of only spaces means the slot has none.
         assert_eq!(apply(&mut state, "OPDLSSL2NAME      "), slot(2));
         assert_eq!(state.device().dirac_slots[1].name, None);

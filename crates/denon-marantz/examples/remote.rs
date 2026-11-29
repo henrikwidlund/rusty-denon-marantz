@@ -59,10 +59,11 @@
 //! room-size CODE, audio-restorer CODE, dialog-enhancer CODE, graphic-eq on or off, input-mode CODE (AUTO, HDMI, DIGITAL, ANALOG or 7.1IN), front-speakers CODE (SPA, SPB, A+B), panorama on or off, speaker-preset 1 or 2, tactile on or off, tactile-up, tactile-down, tactile-lpf HZ, tactile-channel on or off, tactile-channel-level DB, tactile-channel-up, tactile-channel-down (CVTTR, not the same switch as tactile), balance N (-12 to 12, few receivers), balance-left, balance-right, balance-request, lfe-71 DB (0, 5, 10 or 15, LFE level of a 7.1 input), lfe-71-request, channel-volume CHANNEL DB (CHANNEL is FL, FR, C, SW, SL ..., not while a Dirac ART filter is on), channel-up CHANNEL, channel-down CHANNEL, channel-reset, speaker-details (reads the distances, crossovers, channel levels, bass, playback of two-channel sources and the XLR outputs from port 11080), source-details (reads the physical inputs, the source names and the input levels from port 11080), video-details (reads the video menu from port 11080), general-settings (reads the language, the firmware update settings, usage data and the trigger assignment from port 11080), now-playing (reads what network audio, HD radio or the tuner plays and the picture address from the status pages), refresh-now-playing (telnet if it is open, else the status page), request-now-playing (asks on telnet, then use watch to see the events), signal (reads the video signal and the channels from the web interface, asks telnet for the rest), refresh-signal (the same call, `Avr::refresh_signal`), system-settings (reads HDMI control, the menu lock, updates, network control and streaming services from port 11080), settings-availability (lists the settings that the receiver does not offer or blocks now, from port 11080), setting-details (the same for the surround parameters, the HDMI setup and the video output settings),
 //! tuner-up, tuner-down, tuner-frequency HUNDREDTHS, tuner-band CODE (AM, FM, DAB), tuner-mode CODE (AUTO or MANUAL),
 //! tuner-preset-up, tuner-preset-down, tuner-preset N, tuner-store N (N is 1 to 56),
-//! tuner-preset-lettered N, tuner-store-lettered N (always as A1 to G8; tuner-preset and tuner-store choose the form the receiver reports),
+//! tuner-preset-lettered N, tuner-store-lettered N (always as A1 to G8, as on receivers of about 2011 to 2013),
+//! tuner-preset-numbered N, tuner-store-numbered N (01 to 56 unless the receiver has reported A1 to G8; tuner-preset and tuner-store use the form the receiver reports, else 01 to 56 on current receivers, else they fail),
 //! HD Radio receivers only: hd-up, hd-down, hd-multicast N (0 to 8, 0 is analog),
 //! hd-band CODE (AM or FM), hd-mode CODE (AUTOHD, AUTO, MANUAL, ANAAUTO, ANAMANU),
-//! hd-preset-up, hd-preset-down, hd-preset N, hd-store N (N is 1 to 56),
+//! hd-preset-up, hd-preset-down, hd-preset N, hd-store N, hd-preset-numbered N, hd-store-numbered N (N is 1 to 56),
 //! hd-frequency HUNDREDTHS or HUNDREDTHS:CHANNEL (8750 is 87.50 MHz, 105000 is 1050 kHz),
 //! hd-request (asks for the HD Radio state), tuner-presets (asks for the preset names),
 //! tuner-preset-off (North America models only), dab-drc CODE (ONE, HLF, OFF), dab-order CODE (ALP or MLT),
@@ -87,7 +88,8 @@
 use std::time::Duration;
 
 use denon_marantz::{
-    Avr, Command, QueryGroup, RemoteKey, TelnetConfig, ToneControl, VideoControl, ZoneControl,
+    Avr, Command, PresetForm, QueryGroup, RemoteKey, TelnetConfig, ToneControl, VideoControl,
+    ZoneControl,
 };
 use denon_marantz_proto::{
     AspectRatio, AudioRestorer, AudysseyDsx, AutoStandby, BluetoothOutputMode, Channel,
@@ -199,8 +201,11 @@ const DEVICE_COMMANDS: [&str; 21] = [
     "restart-network",
 ];
 
+/// The form for the `-numbered` preset commands.
+const NUMBERED: Option<PresetForm> = Some(PresetForm::Numbered);
+
 /// Commands that the tuner control has methods for.
-const TUNER_COMMANDS: [&str; 27] = [
+const TUNER_COMMANDS: [&str; 31] = [
     "tuner-up",
     "tuner-down",
     "tuner-band",
@@ -211,6 +216,8 @@ const TUNER_COMMANDS: [&str; 27] = [
     "tuner-store",
     "tuner-preset-lettered",
     "tuner-store-lettered",
+    "tuner-preset-numbered",
+    "tuner-store-numbered",
     "hd-up",
     "hd-down",
     "hd-multicast",
@@ -220,6 +227,8 @@ const TUNER_COMMANDS: [&str; 27] = [
     "hd-preset-down",
     "hd-preset",
     "hd-store",
+    "hd-preset-numbered",
+    "hd-store-numbered",
     "hd-frequency",
     "hd-request",
     "tuner-frequency",
@@ -888,10 +897,12 @@ async fn tuner_command(
         }
         "tuner-preset-up" => tuner.preset_up().await?,
         "tuner-preset-down" => tuner.preset_down().await?,
-        "tuner-preset" => tuner.select_preset(number()?).await?,
-        "tuner-store" => tuner.store_preset(number()?).await?,
+        "tuner-preset" => tuner.select_preset(number()?, None).await?,
+        "tuner-store" => tuner.store_preset(number()?, None).await?,
         "tuner-preset-lettered" => tuner.select_lettered_preset(number()?).await?,
         "tuner-store-lettered" => tuner.store_lettered_preset(number()?).await?,
+        "tuner-preset-numbered" => tuner.select_preset(number()?, NUMBERED).await?,
+        "tuner-store-numbered" => tuner.store_preset(number()?, NUMBERED).await?,
         "hd-up" => tuner.hd_frequency_up().await?,
         "hd-down" => tuner.hd_frequency_down().await?,
         "hd-multicast" => {
@@ -908,8 +919,10 @@ async fn tuner_command(
         }
         "hd-preset-up" => tuner.hd_preset_up().await?,
         "hd-preset-down" => tuner.hd_preset_down().await?,
-        "hd-preset" => tuner.select_hd_preset(number()?).await?,
-        "hd-store" => tuner.store_hd_preset(number()?).await?,
+        "hd-preset" => tuner.select_hd_preset(number()?, None).await?,
+        "hd-store" => tuner.store_hd_preset(number()?, None).await?,
+        "hd-preset-numbered" => tuner.select_hd_preset(number()?, NUMBERED).await?,
+        "hd-store-numbered" => tuner.store_hd_preset(number()?, NUMBERED).await?,
         "hd-request" => tuner.request_hd().await?,
         "tuner-frequency" => {
             let frequency = arg

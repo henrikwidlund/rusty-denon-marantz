@@ -12,12 +12,18 @@ use std::time::Duration;
 use common::{
     Fake as FakeReceiver, LogBuffer, avr_x_receiver, avr_x_receiver_with_info, builder, no_heos,
 };
-use denon_marantz::heos::{Change, Error as HeosError, HeosConfig, HeosStatus, PlayerState};
+use denon_marantz::heos::{
+    Change, Error as HeosError, Heos, HeosConfig, HeosStatus, PlayState, PlayerId, PlayerState,
+    RepeatMode,
+};
+use denon_marantz::proto::telnet::Message;
 use denon_marantz::{
-    Avr, Error, HeosFailure, HeosPlayerStatus, HeosStart, ReceiverType, StartOptions,
+    Avr, Error, HeosFailure, HeosPlayer, HeosPlayerStatus, HeosStart, ReceiverType, StartOptions,
+    State, heos_in_use,
 };
 use heos_fake::{
-    Fake, IP, PID, Reply, answer_lines, config, counter, event, from_data, name, wait_until,
+    Fake, IP, PID, Reply, answer_lines, config, counter, echo, event, from_data, name, now_playing,
+    wait_until,
 };
 use tokio::sync::watch;
 
@@ -109,6 +115,8 @@ async fn the_start_opens_heos_and_finds_the_player() {
     assert_eq!(player.with_state(PlayerState::pid), Some(PID));
     player.play_next().await.unwrap();
     assert_eq!(heos.count("player/play_next"), 1);
+    // The main zone state is not known, so HEOS does not count as in use.
+    assert!(!avr.heos_in_use());
 }
 
 /// Checks that the first HEOS connect after line `after` logs in a `heos`
@@ -653,4 +661,157 @@ async fn dropping_the_avr_closes_heos() {
     drop(avr);
     assert!(player.client().is_none());
     assert_eq!(*status.borrow(), HeosPlayerStatus::Disconnected);
+}
+
+/// Answers from the recorded data. The commands that change the player get
+/// [`echo`]. With `station`, the item is a station that can only play and
+/// stop.
+fn transport_device(station: bool) -> impl Fn(&str) -> Reply + Send + Sync + 'static {
+    move |line| match name(line) {
+        "player/set_play_state"
+        | "player/play_next"
+        | "player/play_previous"
+        | "player/set_play_mode" => Reply::Lines(vec![echo(line)]),
+        "player/get_now_playing_media" if station => Reply::Lines(vec![now_playing("Song A")]),
+        _ => from_data(line),
+    }
+}
+
+/// A client of `fake` and the player `pid` of it.
+async fn player_of(fake: &Fake, pid: PlayerId) -> (Arc<Heos>, HeosPlayer) {
+    let heos = Arc::new(
+        Heos::connect_with("127.0.0.1", config(fake.port))
+            .await
+            .unwrap(),
+    );
+    let player = HeosPlayer::of(&heos, pid);
+    (heos, player)
+}
+
+#[tokio::test]
+async fn play_pause_plays_a_stopped_player_and_pauses_a_playing_one() {
+    let fake = Fake::start(transport_device(false)).await;
+    let (_heos, player) = player_of(&fake, PID).await;
+    assert_eq!(player.play_pause().await.unwrap(), PlayState::Play);
+    fake.push(event("player_state_changed", "pid=1234567&state=play"));
+    wait_until(|| player.with_state(|state| state.play_state) == Some(Some(PlayState::Play))).await;
+    assert_eq!(player.play_pause().await.unwrap(), PlayState::Pause);
+    let sent: Vec<_> = fake
+        .seen()
+        .into_iter()
+        .filter(|line| name(line) == "player/set_play_state")
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "heos://player/set_play_state?pid=1234567&state=play",
+            "heos://player/set_play_state?pid=1234567&state=pause",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn controls_of_the_item_refuse_transport_commands() {
+    let fake = Fake::start(transport_device(true)).await;
+    let (_heos, player) = player_of(&fake, PID).await;
+    fake.push(event("player_state_changed", "pid=1234567&state=play"));
+    wait_until(|| player.with_state(|state| state.play_state) == Some(Some(PlayState::Play))).await;
+    let not_possible = |error: HeosError| {
+        assert!(matches!(error, HeosError::NotPossible { .. }), "{error:?}");
+        assert!(error.is_not_possible() && !error.is_not_sent());
+    };
+    not_possible(player.play_pause().await.unwrap_err());
+    not_possible(player.play_next().await.unwrap_err());
+    not_possible(player.play_previous().await.unwrap_err());
+    for command in [
+        "player/set_play_state",
+        "player/play_next",
+        "player/play_previous",
+    ] {
+        assert_eq!(fake.count(command), 0, "{command}");
+    }
+}
+
+#[tokio::test]
+async fn repeat_and_shuffle_keep_the_other_mode() {
+    let fake = Fake::start(transport_device(false)).await;
+    let (_heos, player) = player_of(&fake, PID).await;
+    player.set_repeat(RepeatMode::OnAll).await.unwrap();
+    player.set_shuffle(true).await.unwrap();
+    let sent: Vec<_> = fake
+        .seen()
+        .into_iter()
+        .filter(|line| name(line) == "player/set_play_mode")
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "heos://player/set_play_mode?pid=1234567&repeat=on_all&shuffle=off",
+            "heos://player/set_play_mode?pid=1234567&repeat=on_all&shuffle=on",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_player_that_is_not_known_allows_transport_but_not_one_mode() {
+    let fake = Fake::start(transport_device(true)).await;
+    let (_heos, player) = player_of(&fake, PlayerId(1)).await;
+    let unknown = |error: HeosError| {
+        assert!(matches!(error, HeosError::StateUnknown { .. }), "{error:?}");
+        assert!(error.is_state_unknown() && !error.is_not_sent());
+    };
+    unknown(player.set_repeat(RepeatMode::Off).await.unwrap_err());
+    unknown(player.set_shuffle(false).await.unwrap_err());
+    assert_eq!(fake.count("player/set_play_mode"), 0);
+    player.play_next().await.unwrap();
+    assert_eq!(player.play_pause().await.unwrap(), PlayState::Play);
+}
+
+#[tokio::test]
+async fn a_dropped_client_closes_a_player_of_it() {
+    let fake = Fake::start(transport_device(false)).await;
+    let (heos, player) = player_of(&fake, PID).await;
+    drop(heos);
+    assert!(matches!(
+        player.play_pause().await,
+        Err(HeosError::NotConnected)
+    ));
+}
+
+#[tokio::test]
+async fn heos_is_in_use_while_network_audio_has_a_player_item() {
+    let fake = Fake::start(transport_device(false)).await;
+    let (heos, _player) = player_of(&fake, PID).await;
+    let mut state = State::new(false);
+    let mut apply = |line: &str| {
+        state.apply_message(&Message::parse(line).unwrap());
+        state.clone()
+    };
+    apply("ZMON");
+    // Bluetooth counts as network audio, so only the player tells.
+    let bluetooth = apply("SIBT");
+    let net = apply("SINET");
+    let main_off = apply("ZMOFF");
+    let net_again = apply("ZMON");
+    let stopped = heos.player(PID).unwrap();
+    // The recorded player is stopped and keeps its last item, which a stop
+    // hides.
+    assert_eq!(stopped.play_state, Some(PlayState::Stop));
+    assert!(!heos_in_use(&net, &stopped));
+    assert!(!heos_in_use(&bluetooth, &stopped));
+    fake.push(event("player_state_changed", "pid=1234567&state=pause"));
+    wait_until(|| heos.player(PID).unwrap().play_state == Some(PlayState::Pause)).await;
+    let paused = heos.player(PID).unwrap();
+    assert!(heos_in_use(&net, &paused));
+    assert!(heos_in_use(&net_again, &paused));
+    // The player can play for zone 2 while the main zone is in standby.
+    assert!(!heos_in_use(&main_off, &paused));
+    let cd = apply("SICD");
+    assert!(!heos_in_use(&cd, &paused));
+    let mut unknown = paused;
+    unknown.play_state = None;
+    // While the play state is not known, the item counts.
+    assert!(heos_in_use(&net, &unknown));
+    unknown.now_playing = None;
+    assert!(!heos_in_use(&net, &unknown));
 }

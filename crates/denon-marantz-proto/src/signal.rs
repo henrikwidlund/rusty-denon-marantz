@@ -521,6 +521,13 @@ impl SamplingRate {
         self.hz
     }
 
+    /// The rate in kHz as text without the unit, for example `44.1` or `48`.
+    /// [`Display`](fmt::Display) of the rate adds ` kHz` to it.
+    #[must_use]
+    pub const fn khz_text(self) -> KhzText {
+        KhzText(self)
+    }
+
     /// Reads the code of a telnet event in kHz: `441` is 44.1 kHz, `176` is
     /// 176.4 kHz, and `48K` is 48 kHz. Other codes are read as kHz; no spec
     /// gives the codes of 88.2 and 352.8 kHz. `None` for `NON`, an empty
@@ -572,17 +579,30 @@ impl SamplingRate {
 impl fmt::Display for SamplingRate {
     /// Writes the rate in kHz, for example `44.1 kHz`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let whole = self.hz / 1000;
-        let mut fraction = self.hz % 1000;
+        write!(f, "{} kHz", self.khz_text())
+    }
+}
+
+/// The number of a [`SamplingRate`] in kHz, without the unit. See
+/// [`SamplingRate::khz_text`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KhzText(SamplingRate);
+
+impl fmt::Display for KhzText {
+    /// Writes the number in kHz, for example `44.1`. Zeros at the end of
+    /// the fraction are left out.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let whole = self.0.hz / 1000;
+        let mut fraction = self.0.hz % 1000;
         if fraction == 0 {
-            return write!(f, "{whole} kHz");
+            return write!(f, "{whole}");
         }
         let mut width = 3;
         while fraction.is_multiple_of(10) {
             fraction /= 10;
             width -= 1;
         }
-        write!(f, "{whole}.{fraction:0width$} kHz")
+        write!(f, "{whole}.{fraction:0width$}")
     }
 }
 
@@ -963,6 +983,9 @@ mod tests {
         assert_eq!(SamplingRate::from_hz(48_000).to_string(), "48 kHz");
         assert_eq!(SamplingRate::from_hz(176_400).to_string(), "176.4 kHz");
         assert_eq!(SamplingRate::from_hz(8_005).to_string(), "8.005 kHz");
+        assert_eq!(SamplingRate::from_hz(44_100).khz_text().to_string(), "44.1");
+        assert_eq!(SamplingRate::from_hz(192_000).khz_text().to_string(), "192");
+        assert_eq!(SamplingRate::from_hz(88_200).khz_text().to_string(), "88.2");
     }
 
     #[test]

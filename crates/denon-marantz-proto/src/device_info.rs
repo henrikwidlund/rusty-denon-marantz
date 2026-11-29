@@ -240,7 +240,11 @@ impl ListedQueries {
 /// What `Deviceinfo.xml` says about a tuner.
 ///
 /// It tells if the receiver has a tuner, when the file says so. It does not
-/// tell if the status page of the tuner has the band and the frequency.
+/// tell if the status page of the tuner has the band and the frequency. The
+/// `denon-marantz` crate also gives `Present` from the tuner source
+/// (`probe_tuner`) or from what the tuner reports (`probe_tuner`,
+/// `Avr::tuner_info`). `probe_tuner` never gives `Absent`;
+/// `Avr::tuner_info` gives it only from `Info::tuner`.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -258,6 +262,10 @@ pub enum TunerInfo {
 }
 
 /// The bands of a tuner that `Deviceinfo.xml` lists.
+///
+/// When `probe_tuner` or `Avr::tuner_info` of the `denon-marantz` crate read
+/// it from the tuner, it has only the band that the tuner reports; other
+/// bands can exist.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
