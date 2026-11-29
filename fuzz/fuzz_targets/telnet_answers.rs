@@ -4,7 +4,9 @@
 use std::borrow::Cow;
 
 use denon_marantz_proto::Brand;
-use denon_marantz_proto::telnet::{AnswerLine, AnswerTracker, answer_prefix};
+use denon_marantz_proto::telnet::{
+    AnswerLine, AnswerTracker, answer_prefix, answered_query, is_list_end,
+};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -44,7 +46,50 @@ fuzz_target!(|data: &[u8]| {
                 .filter(|query| line.starts_with(answer_prefix(query)))
                 .max_by_key(|query| answer_prefix(query).len());
             let answered = longest.is_some_and(|query| tracker.answers(query, line));
+            // The stateless match picks a candidate whose prefix starts the
+            // line.
+            let open: Vec<&str> = tracker.open().map(AsRef::as_ref).collect();
+            // Also candidates without text, which match nothing.
+            let mut candidates = open.clone();
+            candidates.extend(["?", " ?", last_query.as_str()]);
+            for known in [Some(brand), None] {
+                if let Some(query) = answered_query(line, &candidates, known) {
+                    let prefix = answer_prefix(query);
+                    assert!(!prefix.is_empty() && line.starts_with(prefix));
+                }
+            }
+            let pick = answered_query(line, &open, Some(brand)).map(str::to_owned);
+            // More known queries can only remove a match, not change it.
+            if let Some(query) = answered_query(line, &open, None) {
+                assert_eq!(pick.as_deref(), Some(query));
+            }
+            let open_before: Vec<String> = open.iter().map(|query| (*query).to_owned()).collect();
+            // The tracker and the stateless match use one rule.
+            if answered {
+                assert_eq!(
+                    pick.as_deref().map(answer_prefix),
+                    longest.map(|query| answer_prefix(query))
+                );
+            }
+            // The end line of an open list that the line answers closes one
+            // open query: that list, or another one with the same prefix.
+            let closes = tracker
+                .open()
+                .any(|query| is_list_end(query, line) && tracker.answers(query, line));
             let kind = tracker.line(line);
+            // A closed query is the one that the stateless match picks.
+            let open_after: Vec<&str> = tracker.open().map(AsRef::as_ref).collect();
+            if open_after.len() < open_before.len() {
+                let closed = open_before
+                    .iter()
+                    .zip(open_after.iter().map(Some).chain([None]))
+                    .find(|(was, is)| is.is_none_or(|is| *is != was.as_str()))
+                    .map(|(was, _)| was.as_str());
+                assert_eq!(closed, pick.as_deref());
+            }
+            if closes {
+                assert_eq!(tracker.open().count(), open_before.len() - 1);
+            }
             if answered {
                 assert_eq!(kind, AnswerLine::Answer);
             }

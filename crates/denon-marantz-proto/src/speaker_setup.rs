@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::channel::Channel;
 use crate::speaker_tables::{BassSettings, SpeakerTable};
+use crate::telnet::is_end;
 
 /// Most entries of each map that are kept. A faulty receiver cannot make the
 /// maps grow without a limit.
@@ -120,7 +121,7 @@ impl SpeakerSetup {
             return Some(insert(&mut self.config, &key, value));
         }
         if let Some(rest) = parameter.strip_prefix("AEQLRS") {
-            if rest.trim() == "END" {
+            if is_end(rest) {
                 return Some(false);
             }
             let (code, value) = split_code(rest)?;
@@ -137,7 +138,7 @@ impl SpeakerSetup {
     }
 
     fn apply_crossover(&mut self, rest: &str) -> Option<bool> {
-        if rest.trim() == "END" {
+        if is_end(rest) {
             return Some(false);
         }
         let (code, value) = rest.split_once(' ')?;

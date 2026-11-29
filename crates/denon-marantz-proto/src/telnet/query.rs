@@ -749,11 +749,91 @@ pub fn is_list_query(text: &str) -> bool {
     LIST_QUERIES.contains(&text)
 }
 
+/// Returns true if `line` is the `END` line of the list that answers the
+/// query text.
+///
+/// Examples: `CVEND` for `CV?`, `SSFUN END` for `SSFUN ?`. Spaces around
+/// `END` do not count. False if [`is_list_query`] is false for the text.
+#[must_use]
+pub fn is_list_end(query: &str, line: &str) -> bool {
+    is_list_query(query)
+        && line
+            .strip_prefix(super::answers::answer_prefix(query))
+            .is_some_and(is_end)
+}
+
+/// Returns true if the text after the answer prefix of a list line is the
+/// `END` that closes the list.
+pub(crate) fn is_end(rest: &str) -> bool {
+    rest.trim() == "END"
+}
+
+/// How the receiver answers a query: how many lines, and how the answer ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AnswerShape {
+    /// One line. Also for unknown texts, and for queries whose answer can
+    /// have several lines that no spec lists, for example `SSVCTZMA ?`.
+    Single,
+    /// Lines that end with an `END` line, see [`is_list_query`] and
+    /// [`is_list_end`]. `CV?` has one line for each channel, and then
+    /// `CVEND`.
+    List,
+    /// One line for each channel, subwoofer or trigger, and no end line, for
+    /// example `Z2CVFL 50` for `Z2CV?`, `PSSWL2 49` for `PSSWL ?` or
+    /// `TR1 ON` for `TR?`. The text before the first space tells the channel
+    /// lines apart. `PSSWL ?` also has an on or off line on some receivers,
+    /// see [`has_on_off_line`].
+    PerChannel,
+    /// Two lines: on or off, and a value, for example `BTTX ON` and
+    /// `BTTX SP`.
+    OnOffAndValue,
+}
+
+/// Queries whose answer has one line for each channel, subwoofer or trigger,
+/// and no end line.
+const PER_CHANNEL_QUERIES: [&str; 4] = ["Z2CV?", "Z3CV?", SUBWOOFER_LEVEL_QUERY, "TR?"];
+
+/// The subwoofer levels: one line for each subwoofer, and on some receivers
+/// an on or off line too.
+const SUBWOOFER_LEVEL_QUERY: &str = "PSSWL ?";
+
+/// Queries whose answer has an on or off line and a value line.
+const ON_OFF_AND_VALUE_QUERIES: [&str; 3] = ["BTTX ?", "CVTTR ?", "PSDIL ?"];
+
+/// Returns how the receiver answers the query text. Exact text only, as
+/// [`Query::text`] gives it. Unknown texts give [`AnswerShape::Single`].
+#[must_use]
+pub fn answer_shape(text: &str) -> AnswerShape {
+    if is_list_query(text) {
+        AnswerShape::List
+    } else if PER_CHANNEL_QUERIES.contains(&text) {
+        AnswerShape::PerChannel
+    } else if ON_OFF_AND_VALUE_QUERIES.contains(&text) {
+        AnswerShape::OnOffAndValue
+    } else {
+        AnswerShape::Single
+    }
+}
+
+/// Returns true if the answer to the query text can have an on or off line
+/// next to its value lines.
+///
+/// The line is only a space and `ON` or `OFF` after the answer prefix, for
+/// example `PSSWL ON` next to `PSSWL 49`. True for
+/// [`AnswerShape::OnOffAndValue`] and for `PSSWL ?`. Exact text only, as
+/// [`Query::text`] gives it.
+#[must_use]
+pub fn has_on_off_line(text: &str) -> bool {
+    text == SUBWOOFER_LEVEL_QUERY || ON_OFF_AND_VALUE_QUERIES.contains(&text)
+}
+
 /// The texts that the answers to the queries of this brand start with.
-pub(super) fn known_answer_prefixes(brand: Brand) -> impl Iterator<Item = &'static str> {
+/// `None` gives the queries of both brands.
+pub(super) fn known_answer_prefixes(brand: Option<Brand>) -> impl Iterator<Item = &'static str> {
     QUERIES
         .iter()
-        .filter(move |query| query.is_for(brand))
+        .filter(move |query| brand.is_none_or(|brand| query.is_for(brand)))
         .map(|query| super::answers::answer_prefix(query.text))
 }
 
@@ -1207,6 +1287,68 @@ mod tests {
             "PSSWL ?", "Z2CV?", "Z3CV?", "CV", "CV ?", "ssfun ?", "SSFUN ? ", "",
         ] {
             assert!(!is_list_query(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn list_end_lines() {
+        for (query, line, expected) in [
+            ("CV?", "CVEND", true),
+            ("CV?", "CV END", true),
+            ("SSFUN ?", "SSFUN END", true),
+            ("SSFUN ?", "SSFUN END ", true),
+            ("OPSMLALL ?", "OPSMLALL END", true),
+            // A line of the list, or another list.
+            ("CV?", "CVFL 50", false),
+            ("SSFUN ?", "SSSOD END", false),
+            ("SSFUN ?", "SSFUNEND1", false),
+            // No list.
+            ("Z2CV?", "Z2CVEND", false),
+            ("PSSWL ?", "PSSWL END", false),
+            ("XY ?", "XY END", false),
+        ] {
+            assert_eq!(is_list_end(query, line), expected, "{query} {line}");
+        }
+    }
+
+    #[test]
+    fn answer_shapes() {
+        use AnswerShape::{List, OnOffAndValue, PerChannel, Single};
+        for (text, shape, on_off) in [
+            ("CV?", List, false),
+            ("OPSMLALL ?", List, false),
+            ("Z2CV?", PerChannel, false),
+            ("Z3CV?", PerChannel, false),
+            ("TR?", PerChannel, false),
+            ("PSSWL ?", PerChannel, true),
+            ("BTTX ?", OnOffAndValue, true),
+            ("CVTTR ?", OnOffAndValue, true),
+            ("PSDIL ?", OnOffAndValue, true),
+            ("MV?", Single, false),
+            // Several lines that no spec lists.
+            ("SSVCTZMA ?", Single, false),
+            ("SSSPC ?", Single, false),
+            ("SSQS ?", Single, false),
+            ("PSSWL ? ", Single, false),
+            ("XY ?", Single, false),
+        ] {
+            assert_eq!(answer_shape(text), shape, "{text}");
+            assert_eq!(has_on_off_line(text), on_off, "{text}");
+        }
+        for list in LIST_QUERIES {
+            assert_eq!(answer_shape(list), List, "{list}");
+        }
+    }
+
+    #[test]
+    fn every_shape_query_is_a_known_query() {
+        for text in PER_CHANNEL_QUERIES.iter().chain(&ON_OFF_AND_VALUE_QUERIES) {
+            assert!(QUERIES.iter().any(|entry| entry.text == *text), "{text}");
+            // One shape for each query.
+            assert!(!is_list_query(text), "{text}");
+        }
+        for text in PER_CHANNEL_QUERIES {
+            assert!(!ON_OFF_AND_VALUE_QUERIES.contains(&text), "{text}");
         }
     }
 

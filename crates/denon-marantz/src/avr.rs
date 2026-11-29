@@ -2098,6 +2098,54 @@ impl Avr {
         if what.is_empty() {
             return Ok(());
         }
+        let queries = self.ask_texts(what)?;
+        self.telnet.ask(queries).await
+    }
+
+    /// As [`Avr::telnet_ask`], and then waits until each of these queries is
+    /// answered, or counts as not answered after
+    /// [`TelnetConfig::answer_quiet`], or until `limit`. Gives the queries
+    /// that were not answered by then, each once. Some receivers never answer
+    /// some queries.
+    ///
+    /// It does not wait for the other queries in the queue. A line answers a
+    /// query as [`answered_query`] finds it among all written queries, and a
+    /// list is answered by its `END` line, see [`is_list_end`]. After the last
+    /// answer it waits a short time for more lines of these queries, for
+    /// example the second line of `TR?`. A query that is only `?` is asked,
+    /// but not given.
+    ///
+    /// The answers are not collected: read the lines with
+    /// [`Avr::telnet_events`], subscribed before this call. Queries that are
+    /// still open at `limit` stay in the queue: they are still written, and
+    /// their answers come as events. With a zero limit, it does not wait.
+    /// Dropping the future is safe.
+    ///
+    /// [`answered_query`]: denon_marantz_proto::telnet::answered_query
+    /// [`is_list_end`]: denon_marantz_proto::telnet::is_list_end
+    ///
+    /// # Errors
+    ///
+    /// As [`Avr::telnet_ask`]. An empty list asks nothing and returns an
+    /// empty list, also without a connection. Returns
+    /// [`Error::NotConnected`] if the connection ends before this returns.
+    #[cfg(feature = "telnet")]
+    pub async fn telnet_ask_wait(
+        &self,
+        what: &[Ask<'_>],
+        limit: Duration,
+    ) -> Result<Vec<std::borrow::Cow<'static, str>>, Error> {
+        if what.is_empty() {
+            return Ok(Vec::new());
+        }
+        let queries = self.ask_texts(what)?;
+        self.telnet.ask_wait(queries, limit).await
+    }
+
+    /// The query texts of `what` for the brand of the receiver, see
+    /// [`Avr::telnet_ask`].
+    #[cfg(feature = "telnet")]
+    fn ask_texts(&self, what: &[Ask<'_>]) -> Result<Vec<std::borrow::Cow<'static, str>>, Error> {
         let brand = self.info.brand;
         let mut queries: Vec<std::borrow::Cow<'static, str>> = Vec::with_capacity(what.len());
         for ask in what {
@@ -2120,7 +2168,7 @@ impl Avr {
                 }
             });
         }
-        self.telnet.ask(queries).await
+        Ok(queries)
     }
 
     /// Asks the receiver on telnet for one group of values, for example the

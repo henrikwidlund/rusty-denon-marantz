@@ -35,7 +35,7 @@ use crate::speaker_extras::{Playback2Ch, XlrAssign};
 use crate::speaker_setup::{SpeakerGroup, SpeakerSetup};
 use crate::speaker_tables::{BassSettings, SpeakerTable};
 use crate::system_settings::SystemSettings;
-use crate::telnet::{Event, Message};
+use crate::telnet::{Event, Message, is_end};
 use crate::tuner::{TunerPage, TunerState};
 use crate::video::VideoSettings;
 use crate::video_menu::{VideoMenu, VideoMenuPart};
@@ -1574,7 +1574,7 @@ impl State {
     /// `TTRLEV 50`. The line `TTR END` closes the list and is ignored.
     fn apply_tactile_transducer(&mut self, parameter: &str) -> Option<Change> {
         let (name, value) = parameter.split_once(' ')?;
-        if value.trim() == "END" {
+        if is_end(value) {
             return None;
         }
         self.device
@@ -1637,7 +1637,7 @@ impl State {
         if let Some(value) = parameter.strip_prefix("TTR ") {
             return self.sound_change(|s| s.apply_tactile_channel(value));
         }
-        let changed = if parameter.trim() == "END" {
+        let changed = if is_end(parameter) {
             let list = std::mem::take(&mut self.pending_channels);
             set_active_channels(&mut self.device.active_channels, list)
         } else {

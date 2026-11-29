@@ -8,7 +8,7 @@
 
 use std::borrow::Cow;
 
-use super::query::{is_list_query, known_answer_prefixes};
+use super::query::{is_end, is_list_query, known_answer_prefixes};
 use crate::brand::Brand;
 
 /// What a line from the receiver means for the written queries.
@@ -65,16 +65,12 @@ impl AnswerTracker {
     /// that was answered since the last [`AnswerTracker::forget_answered`]
     /// closes nothing.
     pub fn line(&mut self, line: &str) -> AnswerLine {
-        let open = self
-            .open
-            .iter()
-            .enumerate()
-            .filter(|(_, open)| line.starts_with(answer_prefix(&open.query)))
-            .max_by_key(|(_, open)| answer_prefix(&open.query).len());
-        if let Some((index, open)) = open {
-            let prefix = answer_prefix(&open.query);
-            if !self.longer_known(line, prefix.len()) && !self.longer_answered(line, prefix.len()) {
-                if !open.list || line[prefix.len()..].trim() == "END" {
+        let open = self.open.iter().map(|open| open.query.as_ref());
+        if let Some(index) = best_match(line, open, Some(self.brand)) {
+            let open = &self.open[index];
+            let len = answer_prefix(&open.query).len();
+            if !self.longer_answered(line, len) {
+                if !open.list || is_end(&line[len..]) {
                     let open = self.open.remove(index);
                     self.answered.push(open.query);
                 }
@@ -116,7 +112,7 @@ impl AnswerTracker {
                     let other = answer_prefix(other);
                     other.len() > prefix.len() && line.starts_with(other)
                 })
-            && (!is_list_query(query) || rest.trim() == "END")
+            && (!is_list_query(query) || is_end(rest))
     }
 
     /// Notes that a line answered `query` after it stopped being open. Call
@@ -177,9 +173,51 @@ impl AnswerTracker {
 
     /// True if a known query with a longer text than `len` matches the line.
     fn longer_known(&self, line: &str, len: usize) -> bool {
-        known_answer_prefixes(self.brand)
-            .any(|prefix| prefix.len() > len && line.starts_with(prefix))
+        longer_known(line, len, Some(self.brand))
     }
+}
+
+/// Finds the query that `line` answers among `candidates`: the one with the
+/// longest answer prefix (see [`answer_prefix`]) that the line starts with.
+/// `MSQUICK0` answers `MSQUICK ?`, not `MS?`.
+///
+/// Gives `None` if no candidate matches, or if a known query that is not a
+/// candidate matches the line with a longer answer prefix: `MSQUICK0`
+/// answers none of `["MS?"]` for a Denon receiver or with `None`. The known
+/// queries are those of `brand`, or of both brands if it is `None`. A
+/// candidate without text, such as `?`, matches nothing. Each line of a list
+/// matches its query; see [`is_list_end`](super::is_list_end) for the end
+/// line. If several candidates have the same answer prefix, the last one is
+/// given.
+#[must_use]
+pub fn answered_query<'a, S: AsRef<str>>(
+    line: &str,
+    candidates: &'a [S],
+    brand: Option<Brand>,
+) -> Option<&'a str> {
+    best_match(line, candidates.iter().map(AsRef::as_ref), brand)
+        .map(|index| candidates[index].as_ref())
+}
+
+/// The index of the query that `line` answers, see [`answered_query`].
+fn best_match<'a>(
+    line: &str,
+    candidates: impl Iterator<Item = &'a str>,
+    brand: Option<Brand>,
+) -> Option<usize> {
+    let (index, len) = candidates
+        .map(answer_prefix)
+        .enumerate()
+        .filter(|(_, prefix)| !prefix.is_empty() && line.starts_with(prefix))
+        .map(|(index, prefix)| (index, prefix.len()))
+        .max_by_key(|(_, len)| *len)?;
+    (!longer_known(line, len, brand)).then_some(index)
+}
+
+/// True if a known query of `brand`, or of both brands if it is `None`, with
+/// an answer prefix longer than `len` matches the line.
+fn longer_known(line: &str, len: usize, brand: Option<Brand>) -> bool {
+    known_answer_prefixes(brand).any(|prefix| prefix.len() > len && line.starts_with(prefix))
 }
 
 /// The text that the answer to a query starts with: the query without its
@@ -347,6 +385,43 @@ mod tests {
         // Also after it was answered, for its later lines.
         assert_eq!(raw.line("MSXYZ 1"), AnswerLine::Answer);
         assert!(!raw.answers("MS?", "MSXYZ 2"));
+    }
+
+    #[test]
+    fn answered_query_takes_the_longest_known_prefix() {
+        let candidates = ["MS?", "MSQUICK ?", "PSIMAX ?", "SSQSN1 ?", "?"];
+        for (line, brand, expected) in [
+            ("MSDOLBY ATMOS", Some(Brand::Denon), Some("MS?")),
+            ("MSQUICK0", Some(Brand::Denon), Some("MSQUICK ?")),
+            ("PSIMAX AUTO", None, Some("PSIMAX ?")),
+            // A longer known query that is not a candidate.
+            ("PSIMAXSWM AUTO", Some(Brand::Denon), None),
+            ("PSIMAXSWM AUTO", None, None),
+            // `MSSMART ?` is a Marantz query only.
+            ("MSSMART1", Some(Brand::Denon), Some("MS?")),
+            ("MSSMART1", Some(Brand::Marantz), None),
+            ("MSSMART1", None, None),
+            // An unknown candidate uses its own text.
+            ("SSQSN1 Movie", None, Some("SSQSN1 ?")),
+            // No candidate, and a candidate without text matches nothing.
+            ("MVMAX 98", None, None),
+            ("", None, None),
+        ] {
+            assert_eq!(
+                answered_query(line, &candidates, brand),
+                expected,
+                "{line} {brand:?}"
+            );
+        }
+        let owned = vec![String::from("CV?")];
+        assert_eq!(answered_query("CVEND", &owned, None), Some("CV?"));
+        // The same answer prefix: the last one is given.
+        assert_eq!(
+            answered_query("CVFL 50", &["CV?", "CV ?"], None),
+            Some("CV ?")
+        );
+        let none: [&str; 0] = [];
+        assert_eq!(answered_query("MV50", &none, None), None);
     }
 
     #[test]

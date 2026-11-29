@@ -3,6 +3,7 @@
 use std::mem;
 
 use crate::sound_mode::{SoundModeGroup, words_eq_ignore_case};
+use crate::telnet::is_end;
 
 code_enum! {
     /// Group of a sound mode in the list of the receiver.
@@ -135,7 +136,7 @@ impl SoundModeList {
     /// true if the list changed.
     pub(crate) fn apply_op(&mut self, parameter: &str) -> Option<bool> {
         let rest = parameter.strip_prefix("SMLALL ")?.trim_end();
-        if rest == "END" {
+        if is_end(rest) {
             let list = mem::take(&mut self.pending);
             if list.is_empty() || list == self.modes {
                 return Some(false);

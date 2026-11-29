@@ -729,6 +729,12 @@ does not need to.
 `Ask::Raw` asks a query as text, for a query of another model that the library
 does not know. `telnet_refresh_group` asks a whole group.
 
+`telnet_ask_wait` asks like `telnet_ask` and waits until these queries are
+answered, up to a time limit. It gives the queries without an answer. Read the
+answer lines with `telnet_events`. `answered_query`, `is_list_end` and
+`answer_shape` in `denon_marantz_proto::telnet` tell which query a line
+answers and how an answer ends.
+
 The table lists the query groups in the order of `QueryGroup::DEFAULT_ORDER`.
 The counts are the queries for a Denon and for a Marantz receiver. Some queries
 are not sent:

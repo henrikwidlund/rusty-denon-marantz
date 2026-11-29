@@ -675,6 +675,17 @@ async fn connected_without_queries(telnet: &FakeTelnet) -> Avr {
     connected_without_queries_with(telnet, telnet_config(telnet.port)).await
 }
 
+/// As [`connected_without_queries`], with this
+/// [`TelnetConfig::answer_quiet`]. A long time leaves room for a slow test
+/// machine before an answer counts as missed.
+async fn connected_with_quiet(telnet: &FakeTelnet, answer_quiet: Duration) -> Avr {
+    let config = TelnetConfig {
+        answer_quiet,
+        ..telnet_config(telnet.port)
+    };
+    connected_without_queries_with(telnet, config).await
+}
+
 /// As [`connected_without_queries`], with `config` for the other settings.
 async fn connected_without_queries_with(telnet: &FakeTelnet, config: TelnetConfig) -> Avr {
     static NONE: [QueryGroup; 0] = [];
@@ -753,6 +764,115 @@ async fn ask_sends_nothing_if_one_entry_is_not_valid() {
     assert_invalid_text(&error);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(sent(&telnet).len(), before);
+}
+
+#[tokio::test]
+async fn ask_wait_gives_the_queries_without_an_answer() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, Duration::from_secs(1)).await;
+    let mut events = avr.telnet_events();
+    let answer = async {
+        wait_sent(&telnet, &["MU?", "XYZ ?"]).await;
+        telnet.send(b"MUOFF\r");
+    };
+    let asks = [Query::Mute.into(), Ask::Raw("XYZ ?")];
+    let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::from_secs(5)), answer);
+    assert_eq!(missed.unwrap(), ["XYZ ?"]);
+    // The answer came before the wait ended.
+    let event = events.try_recv().unwrap();
+    assert_eq!((event.event, &*event.parameter), (Event::Mu, "OFF"));
+}
+
+#[tokio::test]
+async fn ask_wait_sends_nothing_if_one_entry_is_not_valid() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let before = sent(&telnet).len();
+    let error = avr
+        .telnet_ask_wait(
+            &[Query::Mute.into(), Ask::Raw("PWON")],
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::InvalidRequest(_)), "{error}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(sent(&telnet).len(), before);
+}
+
+#[tokio::test]
+async fn ask_wait_with_a_zero_limit_gives_the_queries_and_still_asks_them() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let mut events = avr.telnet_events();
+    let open = avr
+        .telnet_ask_wait(&[Query::Mute.into(), Ask::Raw("XYZ ?")], Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(open, ["MU?", "XYZ ?"]);
+    wait_sent(&telnet, &["MU?", "XYZ ?"]).await;
+    // The answer comes as an event.
+    telnet.send(b"MUOFF\r");
+    let event = timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((event.event, &*event.parameter), (Event::Mu, "OFF"));
+}
+
+#[tokio::test]
+async fn ask_wait_with_an_empty_list_needs_no_connection() {
+    let http = avr_x_receiver().await;
+    let avr = builder(&http, ReceiverType::AvrX).connect().await.unwrap();
+    let none = avr.telnet_ask_wait(&[], Duration::ZERO).await.unwrap();
+    assert_eq!(none, [] as [&str; 0]);
+}
+
+#[tokio::test]
+async fn ask_wait_with_a_huge_limit_waits_for_the_answer() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, Duration::from_secs(5)).await;
+    let answer = async {
+        wait_sent(&telnet, &["MU?"]).await;
+        telnet.send(b"MUOFF\r");
+    };
+    let asks = [Query::Mute.into()];
+    let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::MAX), answer);
+    assert_eq!(missed.unwrap(), [] as [&str; 0]);
+}
+
+#[tokio::test]
+async fn ask_wait_fails_when_the_connection_ends() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, Duration::from_secs(5)).await;
+    let close = async {
+        wait_sent(&telnet, &["XYZ ?"]).await;
+        telnet.close();
+    };
+    let asks = [Ask::Raw("XYZ ?")];
+    let (result, ()) = tokio::join!(
+        timeout(
+            Duration::from_secs(3),
+            avr.telnet_ask_wait(&asks, Duration::from_secs(60))
+        ),
+        close
+    );
+    let error = result.unwrap().unwrap_err();
+    assert!(matches!(error, Error::NotConnected), "{error}");
+}
+
+#[tokio::test]
+async fn ask_wait_gives_the_open_queries_at_its_limit() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, Duration::from_secs(5)).await;
+    let missed = timeout(
+        Duration::from_secs(2),
+        avr.telnet_ask_wait(&[Ask::Raw("XYZ ?")], Duration::from_millis(300)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(missed, ["XYZ ?"]);
 }
 
 #[tokio::test]
@@ -836,6 +956,17 @@ async fn ask_needs_an_open_connection() {
     let avr = builder(&http, ReceiverType::AvrX).connect().await.unwrap();
     let error = avr
         .telnet_ask(&[Query::DiracFilter.into()])
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::NotConnected), "{error}");
+}
+
+#[tokio::test]
+async fn ask_wait_needs_an_open_connection() {
+    let http = avr_x_receiver().await;
+    let avr = builder(&http, ReceiverType::AvrX).connect().await.unwrap();
+    let error = avr
+        .telnet_ask_wait(&[Query::Mute.into()], Duration::from_secs(1))
         .await
         .unwrap_err();
     assert!(matches!(error, Error::NotConnected), "{error}");
@@ -3102,6 +3233,14 @@ async fn connected_with_signal_wait(telnet: &FakeTelnet, wait: Duration) -> Avr 
 
 fn count_sent(telnet: &FakeTelnet, query: &str) -> usize {
     sent(telnet).iter().filter(|line| *line == query).count()
+}
+
+/// Waits until each of `queries` was sent at least once.
+async fn wait_sent(telnet: &FakeTelnet, queries: &[&str]) {
+    wait_until("the asked queries", || {
+        queries.iter().all(|query| count_sent(telnet, query) > 0)
+    })
+    .await;
 }
 
 #[tokio::test]
