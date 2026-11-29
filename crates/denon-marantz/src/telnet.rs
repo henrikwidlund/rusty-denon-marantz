@@ -609,7 +609,7 @@ impl Telnet {
 
     async fn wait_for_answers(&self, limit: Duration, start: bool) -> Result<SyncResult, Error> {
         let (done, answered) = oneshot::channel();
-        let deadline = Instant::now() + limit;
+        let deadline = deadline_after(limit);
         self.request(Request::Synced {
             done,
             deadline,
@@ -629,11 +629,7 @@ impl Telnet {
         limit: Duration,
     ) -> Result<Vec<Cow<'static, str>>, Error> {
         let (done, answered) = oneshot::channel();
-        let now = Instant::now();
-        // A limit too large for the clock waits about 30 years: no limit.
-        let deadline = now
-            .checked_add(limit)
-            .unwrap_or_else(|| now + Duration::from_secs(FAR_FUTURE_SECS));
+        let deadline = deadline_after(limit);
         self.request(Request::AskWait {
             queries,
             done,
@@ -761,6 +757,14 @@ fn is_waiting(
 
 /// A time far enough away to stand for no limit, in seconds: about 30 years.
 const FAR_FUTURE_SECS: u64 = 30 * 365 * 24 * 60 * 60;
+
+/// The time `limit` from now. A limit too large for the clock gives about
+/// 30 years: no limit.
+fn deadline_after(limit: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(limit)
+        .unwrap_or_else(|| now + Duration::from_secs(FAR_FUTURE_SECS))
+}
 
 /// Longest time a query waits after the last write for the receiver to be quiet.
 const MAX_QUERY_WAIT: Duration = Duration::from_secs(1);
@@ -2586,11 +2590,13 @@ mod tests {
         queue.answers.written(Cow::Borrowed("MV?"));
         let mut waiting = waiter(&mut queue);
         queue.answer_line("MV50", start);
-        // A volume ramp of another client: only the first line is close enough.
-        for step in 1..20 {
-            queue.answer_line("MV51", start + ms(step * 200));
-        }
+        // A volume ramp of another client: only the first line after the answer
+        // is close enough.
+        queue.answer_line("MV51", start + ms(200));
+        queue.answer_line("MV52", start + ms(400));
         assert_eq!(queue.answer_time(quiet), Some(start + ms(500)));
+        queue.check_answers(start + ms(400), quiet);
+        assert!(waiting.try_recv().is_err());
         queue.check_answers(start + ms(500), quiet);
         assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&[]));
     }
@@ -2786,7 +2792,8 @@ mod tests {
         let mut waiting = asked_waiter(&mut queue, &["MV?"], start + ms(9000));
         write_next(&mut queue);
         queue.answer_line("MV50", start);
-        // A volume ramp of another client: only the first line is close enough.
+        // A volume ramp of another client: only the first line after the answer
+        // is close enough.
         queue.answer_line("MV51", start + ms(200));
         queue.answer_line("MV52", start + ms(400));
         assert_eq!(queue.answer_time(quiet), Some(start + ms(500)));

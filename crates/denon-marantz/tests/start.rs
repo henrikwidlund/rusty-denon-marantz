@@ -262,6 +262,25 @@ async fn all_synced_reports_the_queries_without_an_answer() {
 }
 
 #[tokio::test]
+async fn all_synced_with_a_huge_telnet_wait_waits_for_the_answers() {
+    let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
+    let avr = started(&web, &telnet).await;
+    let mut started = avr
+        .start_with(StartOptions::new().telnet_wait(Duration::MAX))
+        .await
+        .unwrap();
+    let waiting = tokio::spawn(async move {
+        started.all_synced().await;
+        started
+    });
+    answer_until_done(&telnet, &waiting, &[]).await;
+    let mut started = waiting.await.unwrap();
+    let report = started.all_synced().await;
+    assert_eq!(report.telnet_sync, TelnetSync::Done);
+    assert_eq!(report.telnet_not_answered, NONE);
+}
+
+#[tokio::test]
 async fn all_synced_reports_a_query_missed_before_it_was_called() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
     let avr = started_with(
