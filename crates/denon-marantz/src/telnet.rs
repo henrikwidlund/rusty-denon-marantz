@@ -250,6 +250,21 @@ pub enum Ask<'a> {
     Raw(&'a str),
 }
 
+/// The result of [`Avr::telnet_ask_wait`](crate::Avr::telnet_ask_wait).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AskWait {
+    /// The queries that were not answered, each once.
+    pub unanswered: Vec<Cow<'static, str>>,
+    /// True if the time limit came first. `unanswered` then also has the
+    /// queries that still wait for their write or their answer. These stay in
+    /// the queue, and their answers can still come as events. It can be true
+    /// with no unanswered query, when the limit came while it waited for more
+    /// lines of an answer. False if each query was answered or counted as not
+    /// answered after [`TelnetConfig::answer_quiet`].
+    pub timed_out: bool,
+}
+
 impl From<Query> for Ask<'_> {
     fn from(query: Query) -> Self {
         Self::Query(query)
@@ -621,14 +636,13 @@ impl Telnet {
     }
 
     /// Asks these queries after the ones that wait, and waits until each of
-    /// them is answered or counts as not answered, or until `limit`. Gives
-    /// the queries that were not answered. See
+    /// them is answered or counts as not answered, or until `limit`. See
     /// [`Avr::telnet_ask_wait`](crate::Avr::telnet_ask_wait).
     pub(crate) async fn ask_wait(
         &self,
         queries: Vec<Cow<'static, str>>,
         limit: Duration,
-    ) -> Result<Vec<Cow<'static, str>>, Error> {
+    ) -> Result<AskWait, Error> {
         let (done, answered) = oneshot::channel();
         let deadline = time::from_now(limit);
         self.request(Request::AskWait {
@@ -638,7 +652,14 @@ impl Telnet {
         })
         .await?;
         match answered.await.unwrap_or(Err(Error::NotConnected))? {
-            SyncResult::Done(open) | SyncResult::TimedOut(open) => Ok(open),
+            SyncResult::Done(unanswered) => Ok(AskWait {
+                unanswered,
+                timed_out: false,
+            }),
+            SyncResult::TimedOut(unanswered) => Ok(AskWait {
+                unanswered,
+                timed_out: true,
+            }),
         }
     }
 

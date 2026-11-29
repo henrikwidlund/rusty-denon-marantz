@@ -47,7 +47,7 @@ use crate::pacer::Pacing;
 use crate::priority::Priority;
 use crate::sound_control::SoundControl;
 #[cfg(feature = "telnet")]
-use crate::telnet::{Ask, Telnet, TelnetConfig, TelnetEvent, TelnetStatus};
+use crate::telnet::{Ask, AskWait, Telnet, TelnetConfig, TelnetEvent, TelnetStatus};
 use crate::tone_control::ToneControl;
 use crate::tuner_control::TunerControl;
 use crate::video_control::VideoControl;
@@ -2105,8 +2105,8 @@ impl Avr {
     /// As [`Avr::telnet_ask`], and then waits until each of these queries is
     /// answered, or counts as not answered after
     /// [`TelnetConfig::answer_quiet`], or until `limit`. Gives the queries
-    /// that were not answered by then, each once. Some receivers never answer
-    /// some queries.
+    /// that were not answered by then, each once, and tells if `limit` came
+    /// first. Some receivers never answer some queries.
     ///
     /// It does not wait for the other queries in the queue. A line answers a
     /// query as [`answered_query`] finds it among all written queries, and a
@@ -2118,8 +2118,9 @@ impl Avr {
     /// The answers are not collected: read the lines with
     /// [`Avr::telnet_events`], subscribed before this call. Queries that are
     /// still open at `limit` stay in the queue: they are still written, and
-    /// their answers come as events. With a zero limit, it does not wait.
-    /// Dropping the future is safe.
+    /// their answers come as events. With a zero limit, it does not wait: it
+    /// gives all queries that it waits for, with `timed_out` true. Dropping
+    /// the future is safe.
     ///
     /// [`answered_query`]: denon_marantz_proto::telnet::answered_query
     /// [`is_list_end`]: denon_marantz_proto::telnet::is_list_end
@@ -2127,16 +2128,16 @@ impl Avr {
     /// # Errors
     ///
     /// As [`Avr::telnet_ask`]. An empty list asks nothing and returns an
-    /// empty list, also without a connection. Returns
+    /// empty [`AskWait`], also without a connection. Returns
     /// [`Error::NotConnected`] if the connection ends before this returns.
     #[cfg(feature = "telnet")]
     pub async fn telnet_ask_wait(
         &self,
         what: &[Ask<'_>],
         limit: Duration,
-    ) -> Result<Vec<std::borrow::Cow<'static, str>>, Error> {
+    ) -> Result<AskWait, Error> {
         if what.is_empty() {
-            return Ok(Vec::new());
+            return Ok(AskWait::default());
         }
         let queries = self.ask_texts(what)?;
         self.telnet.ask_wait(queries, limit).await

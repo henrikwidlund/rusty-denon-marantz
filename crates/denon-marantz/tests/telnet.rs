@@ -14,8 +14,8 @@ use common::{
     receiver_with_info_and_signal_answers, wait_until,
 };
 use denon_marantz::{
-    Ask, Avr, Blocker, Command, Error, Feature, PageStatus, Query, QueryGroup, SettingStatus,
-    SkipReason, TelnetConfig, TelnetEvent, TelnetStatus, ToneBlocker,
+    Ask, AskWait, Avr, Blocker, Command, Error, Feature, PageStatus, Query, QueryGroup,
+    SettingStatus, SkipReason, TelnetConfig, TelnetEvent, TelnetStatus, ToneBlocker,
 };
 use denon_marantz_proto::telnet::{Event, EventZone, group_queries, state_queries};
 use denon_marantz_proto::{
@@ -777,7 +777,9 @@ async fn ask_wait_gives_the_queries_without_an_answer() {
     };
     let asks = [Query::Mute.into(), Ask::Raw("XYZ ?")];
     let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::from_secs(5)), answer);
-    assert_eq!(missed.unwrap(), ["XYZ ?"]);
+    let missed = missed.unwrap();
+    assert_eq!(missed.unanswered, ["XYZ ?"]);
+    assert!(!missed.timed_out);
     // The answer came before the wait ended.
     let event = events.try_recv().unwrap();
     assert_eq!((event.event, &*event.parameter), (Event::Mu, "OFF"));
@@ -809,7 +811,8 @@ async fn ask_wait_with_a_zero_limit_gives_the_queries_and_still_asks_them() {
         .telnet_ask_wait(&[Query::Mute.into(), Ask::Raw("XYZ ?")], Duration::ZERO)
         .await
         .unwrap();
-    assert_eq!(open, ["MU?", "XYZ ?"]);
+    assert_eq!(open.unanswered, ["MU?", "XYZ ?"]);
+    assert!(open.timed_out);
     wait_sent(&telnet, &["MU?", "XYZ ?"]).await;
     // The answer comes as an event.
     telnet.send(b"MUOFF\r");
@@ -825,7 +828,7 @@ async fn ask_wait_with_an_empty_list_needs_no_connection() {
     let http = avr_x_receiver().await;
     let avr = builder(&http, ReceiverType::AvrX).connect().await.unwrap();
     let none = avr.telnet_ask_wait(&[], Duration::ZERO).await.unwrap();
-    assert_eq!(none, [] as [&str; 0]);
+    assert_eq!(none, AskWait::default());
 }
 
 #[tokio::test]
@@ -838,7 +841,7 @@ async fn ask_wait_with_a_huge_limit_waits_for_the_answer() {
     };
     let asks = [Query::Mute.into()];
     let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::MAX), answer);
-    assert_eq!(missed.unwrap(), [] as [&str; 0]);
+    assert_eq!(missed.unwrap(), AskWait::default());
 }
 
 #[tokio::test]
@@ -861,7 +864,7 @@ async fn huge_times_in_the_config_keep_the_connection_working() {
     };
     let asks = [Query::Mute.into()];
     let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::from_secs(5)), answer);
-    assert_eq!(missed.unwrap(), [] as [&str; 0]);
+    assert_eq!(missed.unwrap(), AskWait::default());
 }
 
 #[tokio::test]
@@ -895,7 +898,8 @@ async fn ask_wait_gives_the_open_queries_at_its_limit() {
     .await
     .unwrap()
     .unwrap();
-    assert_eq!(missed, ["XYZ ?"]);
+    assert_eq!(missed.unanswered, ["XYZ ?"]);
+    assert!(missed.timed_out);
 }
 
 #[tokio::test]

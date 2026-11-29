@@ -183,7 +183,7 @@ pub use sound_control::SoundControl;
 #[cfg(feature = "http")]
 pub use status::{Blocker, Feature, SettingStatus};
 #[cfg(feature = "telnet")]
-pub use telnet::{Ask, TelnetConfig, TelnetEvent, TelnetStatus};
+pub use telnet::{Ask, AskWait, TelnetConfig, TelnetEvent, TelnetStatus};
 #[cfg(feature = "http")]
 pub use tone_control::ToneControl;
 #[cfg(feature = "http")]
