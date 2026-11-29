@@ -16,6 +16,7 @@ use denon_marantz_heos_proto::{
 use denon_marantz_shared::host::UrlHost;
 use denon_marantz_shared::task::{Refuse, drop_requests, refusing_requests, until_stopped};
 use denon_marantz_shared::tcp::{self, ConnectError};
+use denon_marantz_shared::time;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -248,7 +249,9 @@ impl Worker {
             reconnected = true;
             if matches!(end, End::NotRegistered(_)) {
                 first_wait = refused_wait;
-                refused_wait = (refused_wait * 2).min(self.config.reconnect_max);
+                refused_wait = refused_wait
+                    .saturating_mul(2)
+                    .min(self.config.reconnect_max);
             } else {
                 first_wait = self.config.reconnect_min;
                 refused_wait = self.config.reconnect_min;
@@ -283,7 +286,7 @@ impl Worker {
                 Ok(connections) => return Some(connections),
                 Err(error) => tracing::debug!(host = %self.host, %error, "HEOS reconnect failed"),
             }
-            wait = (wait * 2).min(self.config.reconnect_max);
+            wait = wait.saturating_mul(2).min(self.config.reconnect_max);
         }
     }
 }
@@ -503,7 +506,7 @@ impl<'a> Session<'a> {
                 name,
                 reply,
                 sent: now,
-                deadline: now + self.config().command_timeout,
+                deadline: time::after(now, self.config().command_timeout),
             });
         }
         Ok(())
@@ -531,11 +534,11 @@ impl<'a> Session<'a> {
     /// The next time that a timer is due.
     fn next_wake(&self) -> Instant {
         let config = self.config();
-        let mut wake = self.event_read + config.keep_alive;
+        let mut wake = time::after(self.event_read, config.keep_alive);
         if let Some(pending) = &self.pending {
             wake = wake.min(pending.deadline);
         } else if self.queue.is_empty() {
-            wake = wake.min(self.command_active + config.keep_alive);
+            wake = wake.min(time::after(self.command_active, config.keep_alive));
         }
         for &(_, due) in &self.now_playing_due {
             wake = wake.min(due);
@@ -572,12 +575,12 @@ impl<'a> Session<'a> {
         }
         if self.pending.is_none()
             && self.queue.is_empty()
-            && self.command_active + config.keep_alive <= now
+            && time::after(self.command_active, config.keep_alive) <= now
         {
             tracing::trace!(host = %self.worker.host, "HEOS command connection idle, sending a heartbeat");
             self.queue.push_back(Job::internal(Command::HeartBeat));
         }
-        if self.event_read + config.keep_alive <= now {
+        if time::after(self.event_read, config.keep_alive) <= now {
             if self.event_asked {
                 return Err(End::Silent);
             }
@@ -660,7 +663,8 @@ impl<'a> Session<'a> {
         let config = *self.config();
         if let Some(pending) = &mut self.pending {
             let limit = config.slow_command_limit.max(config.command_timeout);
-            pending.deadline = (Instant::now() + config.command_timeout).min(pending.sent + limit);
+            pending.deadline =
+                time::from_now(config.command_timeout).min(time::after(pending.sent, limit));
         }
     }
 
@@ -756,8 +760,8 @@ impl<'a> Session<'a> {
         match &event {
             Event::PlayerStateChanged { pid, state } => shared.set_play_state(*pid, *state),
             Event::NowPlayingChanged { pid } => {
-                if !self.now_playing_due.iter().any(|(due, _)| due == pid) {
-                    let due = Instant::now() + self.config().now_playing_delay;
+                if !self.now_playing_due.iter().any(|(queued, _)| queued == pid) {
+                    let due = time::from_now(self.config().now_playing_delay);
                     self.now_playing_due.push((*pid, due));
                 }
             }

@@ -6,11 +6,11 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    Fake, PID, Reply, answer, config, connect, echo, event, from_data, name, next_change,
-    under_process, wait_until,
+    Fake, PID, Reply, answer, config, connect, connect_with, echo, event, from_data, name,
+    next_change, under_process, wait_until,
 };
 use denon_marantz_heos::{
-    Change, Error, Heos, HeosConfig, MediaType, PlayMode, PlayerId, QueueId, RepeatMode,
+    Change, Error, HeosConfig, MediaType, PlayMode, PlayerId, QueueId, RepeatMode,
 };
 
 /// Answers from the data. Commands without an answer there get [`echo`].
@@ -199,16 +199,12 @@ async fn under_process_allows_more_time() {
         _ => from_data(line),
     })
     .await;
-    let heos = Heos::connect_with(
-        "127.0.0.1",
-        HeosConfig {
-            command_timeout: Duration::from_millis(900),
-            slow_command_limit: Duration::from_millis(3000),
-            ..config(fake.port)
-        },
-    )
-    .await
-    .unwrap();
+    let heos = connect_with(HeosConfig {
+        command_timeout: Duration::from_millis(900),
+        slow_command_limit: Duration::from_millis(3000),
+        ..config(fake.port)
+    })
+    .await;
     assert_eq!(heos.favorites(None).await.unwrap().items.len(), 2);
 }
 

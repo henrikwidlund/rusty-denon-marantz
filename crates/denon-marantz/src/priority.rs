@@ -3,10 +3,9 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use denon_marantz_shared::time;
 use tokio::sync::{Mutex as OrderLock, MutexGuard as OrderGuard, Notify};
 use tokio::time::Instant;
-
-use crate::time;
 
 /// Makes HTTP reads wait while a command waits or runs, and for a pause after
 /// the last command. One value is shared by all HTTP clients of one receiver.

@@ -7,8 +7,8 @@ build messages. The other crates do the IO with tokio.
 
 Dashed arrows are optional dependencies. The label lists the features of
 `denon-marantz` that turn them on directly. Any one of the listed features is
-enough. `discovery`, `heos` and `mdns` turn on `http`, and `mdns` turns on
-`discovery`.
+enough. `telnet`, `discovery`, `heos` and `mdns` turn on `http`, and `mdns`
+turns on `discovery`.
 
 ```mermaid
 flowchart TD

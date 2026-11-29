@@ -24,6 +24,7 @@ use denon_marantz_proto::{Brand, DAB_QUERIES, HD_RADIO_QUERIES, Power, TUNER_QUE
 use denon_marantz_shared::host::UrlHost;
 use denon_marantz_shared::task::{Refuse, drop_requests, refusing_requests, until_stopped};
 use denon_marantz_shared::tcp::{self, ConnectError};
+use denon_marantz_shared::time;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot, watch};
@@ -34,7 +35,6 @@ use tracing::{Instrument, Span};
 use crate::avr::{Info, Offered};
 use crate::channels::Channels;
 use crate::error::Error;
-use crate::time;
 
 /// Events that a slow subscriber can fall behind before it loses some.
 const EVENT_CAPACITY: usize = 256;

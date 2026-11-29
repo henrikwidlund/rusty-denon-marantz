@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use denon_marantz_discovery::ssdp::{self, Location, Response, SearchTarget};
 use denon_marantz_proto::{Brand, DeviceDescription, ReceiverType};
+use denon_marantz_shared::time;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
@@ -16,7 +17,6 @@ use crate::error::Error;
 use crate::http::{HttpClient, HttpConfig};
 use crate::identify::{TypeProof, identify, identify_on};
 use crate::ids::ReceiverIds;
-use crate::time;
 
 #[cfg(feature = "mdns")]
 mod mdns;

@@ -3,10 +3,10 @@
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use denon_marantz_shared::time;
 use tokio::time::Instant;
 
 use crate::error::Error;
-use crate::time;
 
 /// Answers slower than this say nothing about the speed of the receiver.
 const SLOW_ANSWER: Duration = Duration::from_secs(2);

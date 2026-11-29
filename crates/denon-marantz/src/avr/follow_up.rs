@@ -11,6 +11,7 @@ use bytes::Bytes;
 use denon_marantz_proto::appcommand::{self, Definition, Endpoint, SettingsPart};
 use denon_marantz_proto::telnet::QueryGroup;
 use denon_marantz_proto::{Brand, PlayingKind, State, TUNER_STATUS_PATH, TunerPage, Zone};
+use denon_marantz_shared::time;
 #[cfg(feature = "telnet")]
 use tokio::sync::watch;
 use tokio::sync::{broadcast, mpsc};
@@ -27,7 +28,6 @@ use crate::error::Error;
 use crate::http::HttpClient;
 #[cfg(feature = "telnet")]
 use crate::telnet::{Telnet, TelnetStatus};
-use crate::time;
 
 /// When the values that a command over HTTP changed are read.
 ///

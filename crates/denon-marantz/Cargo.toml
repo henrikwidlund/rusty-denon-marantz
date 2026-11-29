@@ -16,7 +16,7 @@ default = ["telnet", "http", "discovery"]
 # Live events and commands on telnet port 23. Needs `http` to identify the receiver.
 telnet = ["http", "dep:denon-marantz-shared", "tokio/io-util", "tokio/macros", "tokio/rt"]
 # AppCommand XML over HTTP.
-http = ["dep:bytes", "dep:denon-marantz-shared", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tracing"]
+http = ["dep:bytes", "dep:denon-marantz-shared", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tracing"]
 # Find receivers with SSDP.
 discovery = ["http", "tokio/macros", "tokio/rt", "dep:denon-marantz-discovery", "dep:if-addrs", "dep:socket2"]
 # Find receivers with mDNS too. Opens its own multicast sockets and a thread.
@@ -39,7 +39,7 @@ hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "sync", "time"] }
+tokio = { workspace = true, optional = true, features = ["net", "sync", "time"] }
 tracing = { workspace = true, optional = true }
 if-addrs = { workspace = true, optional = true }
 mdns-sd = { workspace = true, optional = true }

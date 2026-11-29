@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use common::{
     Fake, IP, LOOPBACK_V6, LogBuffer, PID, REGISTER, Reply, answer, answer_lines, config, connect,
-    counter, event, failure, from_data, name, next_change, now_playing, wait_for_registers,
-    wait_until,
+    connect_with, counter, event, failure, from_data, name, next_change, now_playing,
+    under_process, wait_for_registers, wait_until,
 };
 use denon_marantz_heos::proto::ErrorCode;
 use denon_marantz_heos::{
@@ -184,6 +184,48 @@ async fn a_burst_of_now_playing_events_gives_one_read() {
     assert_eq!(state.now_playing.unwrap().song, "Song A");
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(fake.count("player/get_now_playing_media"), 2);
+}
+
+#[tokio::test]
+async fn huge_times_in_the_config_keep_the_connection_working() {
+    // With the short delay, the timer runs and reads what plays.
+    for (delay, more_reads) in [(Duration::MAX, 0), (Duration::from_millis(50), 1)] {
+        let fake = Fake::start(|line| match name(line) {
+            // "Under process" extends the deadline.
+            "player/play_next" => Reply::Lines(vec![
+                under_process("player/play_next"),
+                answer("player/play_next"),
+            ]),
+            _ => from_data(line),
+        })
+        .await;
+        let heos = connect_with(HeosConfig {
+            command_timeout: Duration::MAX,
+            slow_command_limit: Duration::MAX,
+            keep_alive: Duration::MAX,
+            now_playing_delay: delay,
+            ..config(fake.port)
+        })
+        .await;
+        let reads = fake.count("player/get_now_playing_media");
+        let mut events = heos.events();
+        fake.push(event("player_now_playing_changed", "pid=1234567"));
+        let changed = Event::NowPlayingChanged { pid: PID };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while events.recv().await.unwrap() != changed {}
+        })
+        .await
+        .expect("no now playing event");
+        heos.play_next(PID).await.unwrap();
+        wait_until(|| fake.count("player/get_now_playing_media") >= reads + more_reads).await;
+        // No more reads follow. A huge delay has no end.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            fake.count("player/get_now_playing_media"),
+            reads + more_reads
+        );
+        assert_eq!(heos.status(), HeosStatus::Connected);
+    }
 }
 
 #[tokio::test]
@@ -409,15 +451,11 @@ async fn a_sent_command_is_not_failed_by_a_refused_register() {
         _ => from_data(line),
     })
     .await;
-    let heos = Heos::connect_with(
-        "127.0.0.1",
-        HeosConfig {
-            command_timeout: Duration::from_secs(2),
-            ..config(fake.port)
-        },
-    )
-    .await
-    .unwrap();
+    let heos = connect_with(HeosConfig {
+        command_timeout: Duration::from_secs(2),
+        ..config(fake.port)
+    })
+    .await;
     wait_for_registers(&fake, 1).await;
     let mut status = heos.watch_status();
     // The refusal comes late, so that the command is written first.
@@ -450,16 +488,12 @@ async fn a_sent_command_is_not_failed_by_a_refused_register() {
 #[tokio::test]
 async fn the_wait_doubles_with_each_refused_register_in_a_row() {
     let fake = Fake::start(from_data).await;
-    let heos = Heos::connect_with(
-        "127.0.0.1",
-        HeosConfig {
-            reconnect_min: Duration::from_millis(100),
-            reconnect_max: Duration::from_secs(2),
-            ..config(fake.port)
-        },
-    )
-    .await
-    .unwrap();
+    let heos = connect_with(HeosConfig {
+        reconnect_min: Duration::from_millis(100),
+        reconnect_max: Duration::from_secs(2),
+        ..config(fake.port)
+    })
+    .await;
     wait_for_registers(&fake, 1).await;
     let mut status = heos.watch_status();
     let mut reconnect = async |refusals: usize| {
@@ -486,15 +520,11 @@ async fn the_wait_doubles_with_each_refused_register_in_a_row() {
 #[tokio::test]
 async fn idle_connections_send_heartbeats() {
     let fake = Fake::start(from_data).await;
-    let heos = Heos::connect_with(
-        "127.0.0.1",
-        HeosConfig {
-            keep_alive: Duration::from_millis(100),
-            ..config(fake.port)
-        },
-    )
-    .await
-    .unwrap();
+    let heos = connect_with(HeosConfig {
+        keep_alive: Duration::from_millis(100),
+        ..config(fake.port)
+    })
+    .await;
     // One on each connection.
     wait_until(|| fake.count("system/heart_beat") >= 2).await;
     assert_eq!(heos.status(), HeosStatus::Connected);
@@ -507,16 +537,12 @@ async fn a_silent_device_counts_as_lost() {
         _ => from_data(line),
     })
     .await;
-    let heos = Heos::connect_with(
-        "127.0.0.1",
-        HeosConfig {
-            keep_alive: Duration::from_millis(100),
-            command_timeout: Duration::from_secs(5),
-            ..config(fake.port)
-        },
-    )
-    .await
-    .unwrap();
+    let heos = connect_with(HeosConfig {
+        keep_alive: Duration::from_millis(100),
+        command_timeout: Duration::from_secs(5),
+        ..config(fake.port)
+    })
+    .await;
     let mut status = heos.watch_status();
     status
         .wait_for(|status| *status == HeosStatus::Disconnected)

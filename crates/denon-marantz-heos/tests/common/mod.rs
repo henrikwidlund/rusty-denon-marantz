@@ -317,9 +317,12 @@ async fn serve(
 
 /// Connects to the fake device with [`config`].
 pub(crate) async fn connect(fake: &Fake) -> Heos {
-    Heos::connect_with("127.0.0.1", config(fake.port))
-        .await
-        .unwrap()
+    connect_with(config(fake.port)).await
+}
+
+/// Connects to the fake device at the port of `config`.
+pub(crate) async fn connect_with(config: HeosConfig) -> Heos {
+    Heos::connect_with("127.0.0.1", config).await.unwrap()
 }
 
 /// Waits for the next change. Panics after two seconds.

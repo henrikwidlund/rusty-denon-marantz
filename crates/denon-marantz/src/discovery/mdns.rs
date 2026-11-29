@@ -5,6 +5,7 @@ use std::net::IpAddr;
 
 use denon_marantz_discovery::mdns::{SERVICE_TYPE, Service, choose_address};
 use denon_marantz_proto::{Brand, ReceiverType};
+use denon_marantz_shared::time;
 use mdns_sd::{ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent};
 
 use super::{
@@ -14,7 +15,6 @@ use super::{
 use crate::error::Error;
 use crate::identify::{Identified, identify, identify_on};
 use crate::ids::same_serial;
-use crate::time;
 
 /// Most services that are used. An announcement can name any number of them.
 const MAX_SERVICES: usize = 64;

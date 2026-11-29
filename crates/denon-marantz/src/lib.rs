@@ -88,8 +88,8 @@ mod command;
 mod details;
 mod error;
 mod ids;
+#[cfg(feature = "http")]
 mod pacer;
-mod time;
 
 #[cfg(feature = "http")]
 mod audyssey;
@@ -140,6 +140,7 @@ pub use error::{Error, ToneBlocker};
 #[cfg(feature = "heos")]
 pub use heos_link::{HeosFailure, HeosPlayer, HeosPlayerStatus};
 pub use ids::{InvalidMacAddress, MacAddress, ReceiverIds};
+#[cfg(feature = "http")]
 pub use pacer::{Adaptive, Pacer, Pacing};
 
 #[cfg(feature = "http")]
