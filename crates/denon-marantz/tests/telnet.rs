@@ -18,7 +18,7 @@ use denon_marantz::{
     SettingStatus, SkipReason, Source, TelnetConfig, TelnetEvent, TelnetStatus, Toggle,
     ToneBlocker,
 };
-use denon_marantz_proto::telnet::{Event, EventZone, group_queries, state_queries};
+use denon_marantz_proto::telnet::{Event, EventZone, group_queries, is_query_line, state_queries};
 use denon_marantz_proto::{
     AudioRestorer, AudysseyDsx, AutoStandby, BluetoothOutputMode, Brand, Channel, ChannelLevel,
     DabDrc, DabStationOrder, DeviceFeature, DeviceFeatures, DigitalCodec, DimmerMode, DiracFilter,
@@ -1516,7 +1516,7 @@ async fn zone_methods_send_the_commands_of_the_zone() {
     wait_until("the commands", || sent(&telnet).len() >= 7).await;
     let commands: Vec<String> = sent(&telnet)
         .into_iter()
-        .filter(|line| !line.ends_with('?'))
+        .filter(|line| !is_query_line(line))
         .collect();
     assert_eq!(
         commands,
@@ -1557,7 +1557,7 @@ async fn zone_methods_refuse_what_cannot_work() {
     // Only the queries after the connect went out.
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
-        sent(&telnet).iter().all(|line| line.ends_with('?')),
+        sent(&telnet).iter().all(|line| is_query_line(line)),
         "{:?}",
         sent(&telnet)
     );
@@ -2196,7 +2196,7 @@ async fn auto_standby_and_sleep_work_in_every_zone() {
 fn commands_sent(telnet: &FakeTelnet) -> Vec<String> {
     sent(telnet)
         .into_iter()
-        .filter(|line| !line.ends_with('?'))
+        .filter(|line| !is_query_line(line))
         .collect()
 }
 
@@ -2728,6 +2728,33 @@ async fn setting_status_agrees_with_the_setters() {
 }
 
 #[tokio::test]
+async fn toggle_from_checks_the_dirac_filter_in_the_given_state() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    telnet.send(b"PSDIRAC 1\r");
+    wait_until("the filter", || {
+        avr.snapshot().device().dirac_filter == Some(DiracFilter::Slot1)
+    })
+    .await;
+    let mut state = avr.snapshot();
+    assert_eq!(state.device().dirac_filter, Some(DiracFilter::Slot1));
+    let error = avr.toggle_from(&state, Toggle::Lfc).await.unwrap_err();
+    assert!(matches!(error, Error::AudysseyBlockedByDirac), "{error:?}");
+    let filter_off = Command::SetDiracFilter(DiracFilter::Off);
+    state.apply_command(avr.info().brand, Zone::Main, &filter_off);
+    let error = avr.toggle_from(&state, Toggle::Lfc).await.unwrap_err();
+    assert!(
+        matches!(error, Error::ToggleStateUnknown(Toggle::Lfc)),
+        "{error:?}"
+    );
+    state.apply_command(avr.info().brand, Zone::Main, &Command::Lfc(true));
+    let sent = avr.toggle_from(&state, Toggle::Lfc).await.unwrap();
+    assert_eq!(sent, Command::Lfc(false));
+    wait_until("the command", || !commands_sent(&telnet).is_empty()).await;
+    assert_eq!(commands_sent(&telnet), ["PSLFC OFF"]);
+}
+
+#[tokio::test]
 async fn a_toggle_sends_the_other_value_and_returns_it() {
     let telnet = FakeTelnet::start().await;
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
@@ -2755,6 +2782,27 @@ async fn a_toggle_sends_the_other_value_and_returns_it() {
     assert_eq!(sent, Command::PowerStandby);
     wait_until("the commands", || commands_sent(&telnet).len() >= 2).await;
     assert_eq!(commands_sent(&telnet), ["PSGEQ OFF", "Z2OFF"]);
+    // A copy with the sent commands switches back before the receiver
+    // answers.
+    let mut state = avr.snapshot();
+    for expected in [false, true, false] {
+        let sent = avr.toggle_from(&state, Toggle::GraphicEq).await.unwrap();
+        assert_eq!(
+            sent,
+            Command::SetSoundSetting(SoundSettingValue::GraphicEq(expected))
+        );
+        state.apply_command(avr.info().brand, Zone::Main, &sent);
+    }
+    wait_until("the commands", || commands_sent(&telnet).len() >= 5).await;
+    assert_eq!(
+        commands_sent(&telnet)[2..],
+        ["PSGEQ OFF", "PSGEQ ON", "PSGEQ OFF"]
+    );
+    let error = avr
+        .toggle_from(&state, Toggle::Power(Zone::Zone3))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::NoSuchZone(Zone::Zone3)), "{error:?}");
 }
 
 #[tokio::test]

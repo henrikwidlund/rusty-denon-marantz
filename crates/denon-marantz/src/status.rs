@@ -4,6 +4,7 @@ use denon_marantz_proto::DeviceState;
 use denon_marantz_proto::telnet::Query;
 
 use crate::avr::Avr;
+use crate::error::Error;
 
 /// A group of settings that the receiver can refuse in some states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -111,6 +112,15 @@ impl Avr {
         let state = self.state();
         let state = state.borrow();
         status_of(feature.query(), state.device(), self.dirac().is_ok())
+    }
+
+    /// Returns [`Error::AudysseyBlockedByDirac`] if a Dirac Live filter in
+    /// `device` blocks the Audyssey settings.
+    pub(crate) fn check_no_dirac_in(&self, device: &DeviceState) -> Result<(), Error> {
+        match status_of(Feature::Audyssey.query(), device, self.dirac().is_ok()) {
+            SettingStatus::Blocked(Blocker::DiracFilter) => Err(Error::AudysseyBlockedByDirac),
+            _ => Ok(()),
+        }
     }
 }
 

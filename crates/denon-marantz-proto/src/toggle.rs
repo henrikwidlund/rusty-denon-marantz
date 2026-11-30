@@ -248,8 +248,10 @@ mod tests {
                 Some(expected),
                 "{toggle:?}"
             );
-            // The toggle line, applied as an answer, switches back.
-            apply(&mut state, expected);
+            // The toggle command, applied as an answer, switches back.
+            let command = toggle.command(&state).unwrap();
+            let applied = state.apply_command(Brand::Denon, toggle.zone(), &command);
+            assert!(applied.is_some(), "{toggle:?}");
             assert_eq!(
                 line(toggle, &state).as_deref(),
                 Some(reported),
@@ -266,7 +268,12 @@ mod tests {
         assert_eq!(line(Toggle::Imax, &state).as_deref(), Some("PSIMAX OFF"));
         apply(&mut state, "PSIMAX OFF");
         assert_eq!(line(Toggle::Imax, &state).as_deref(), Some("PSIMAX AUTO"));
-        apply(&mut state, "PSIMAX AUTO");
+        let command = Toggle::Imax.command(&state).unwrap();
+        assert!(
+            state
+                .apply_command(Brand::Denon, Zone::Main, &command)
+                .is_some()
+        );
         assert_eq!(line(Toggle::Imax, &state).as_deref(), Some("PSIMAX OFF"));
     }
 

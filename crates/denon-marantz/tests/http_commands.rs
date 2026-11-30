@@ -95,12 +95,14 @@ async fn text_with_a_space_is_encoded() {
 async fn a_query_is_not_sent_over_http() {
     let fake = receiver().await;
     let avr = connect(&fake, None).await;
-    let error = avr
-        .http_send(Zone::Main, Command::Raw("PW?"))
-        .await
-        .unwrap_err();
-    assert!(matches!(error, Error::QueryNeedsTelnet), "{error}");
-    assert!(error.is_unsupported() && !error.is_not_connected());
+    for text in ["PW?", "PW? "] {
+        let error = avr
+            .http_send(Zone::Main, Command::Raw(text))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::QueryNeedsTelnet), "{error}");
+        assert!(error.is_unsupported() && !error.is_not_connected());
+    }
     assert_eq!(commands(&fake), [] as [String; 0]);
 }
 

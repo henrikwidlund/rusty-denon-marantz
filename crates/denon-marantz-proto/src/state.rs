@@ -14,6 +14,7 @@
 use std::borrow::Cow;
 
 use crate::appcommand::Field;
+use crate::brand::Brand;
 use crate::device_settings::{BLUETOOTH_LEVELS, bluetooth_level_db};
 use crate::general_menu::{GeneralPart, GeneralSettings};
 use crate::input_pages::SourceLevels;
@@ -33,7 +34,7 @@ use crate::speaker_extras::{Playback2Ch, XlrAssign};
 use crate::speaker_setup::{SpeakerGroup, SpeakerSetup};
 use crate::speaker_tables::{BassSettings, SpeakerTable};
 use crate::system_settings::SystemSettings;
-use crate::telnet::{Event, Message, is_end};
+use crate::telnet::{Command, Event, Message, is_end, is_query_line};
 use crate::tuner::{TunerPage, TunerState};
 use crate::video::VideoSettings;
 use crate::video_menu::{VideoMenu, VideoMenuPart};
@@ -741,6 +742,57 @@ impl State {
             Event::Op => self.apply_option(parameter),
             _ => None,
         }
+    }
+
+    /// Applies a command as if the receiver had sent back the line that the
+    /// command writes for `brand` and `zone`. Returns what changed. Use it to
+    /// keep a copy of the state that has the commands sent but not answered
+    /// yet. Like [`State::apply_message`], it can add follow-up changes, see
+    /// [`State::take_follow_ups`].
+    ///
+    /// Values that the receiver changes because of the command, but that the
+    /// line does not carry, do not change. For example
+    /// [`Command::DevicePowerOn`] does not change the power of the zones of a
+    /// receiver with more than one zone. [`Command::PowerOn`] and
+    /// [`Command::PowerStandby`] change the power of the zone, also on a
+    /// receiver with only the main zone. The receiver can answer with another
+    /// value: a sound mode name such as `MOVIE` is stored as sent, in upper
+    /// case, and the receiver reports the mode that it chose.
+    ///
+    /// Use it for commands that set a value, such as the commands of
+    /// [`Toggle`](crate::Toggle). Queries, [`Command::VolumeUp`],
+    /// [`Command::VolumeDown`], [`Command::SoundModeNext`] and
+    /// [`Command::SoundModePrevious`] change nothing. Other steps and saves
+    /// write lines that the receiver does not send, so they can leave a value
+    /// that the receiver never reports. Take a new state from the receiver
+    /// after them.
+    pub fn apply_command(
+        &mut self,
+        brand: Brand,
+        zone: Zone,
+        command: &Command<'_>,
+    ) -> Option<Change> {
+        if matches!(command, Command::SoundModeNext | Command::SoundModePrevious) {
+            return None;
+        }
+        let mut line = String::with_capacity(32);
+        command.write_line(brand, zone, &mut line).ok()?;
+        let line = line.strip_suffix('\r')?;
+        if is_query_line(line) {
+            return None;
+        }
+        let message = Message::parse(line)?;
+        if message.event == Event::Zm {
+            // `apply_message` ignores `ZM` on a receiver with only the main
+            // zone, because it answers `ZM` commands with `PW`. `PW` has
+            // `STANDBY` where `ZM` has `OFF`.
+            let parameter = match message.parameter {
+                "OFF" if self.single_zone => "STANDBY",
+                parameter => parameter,
+            };
+            return self.set_power(message.zone.zone()?, parameter);
+        }
+        self.apply_message(&message)
     }
 
     /// Stores the physical inputs of the sources, from the input assign page
@@ -2057,6 +2109,73 @@ mod tests {
             change(Some(Zone::Main), Setting::Power)
         );
         assert_eq!(state.zone(Zone::Main).power, Some(Power::Standby));
+    }
+
+    #[test]
+    fn applied_commands_change_what_their_line_carries() {
+        for (single_zone, brand) in [(false, Brand::Denon), (true, Brand::Marantz)] {
+            let mut state = State::new(single_zone);
+            let power = change(Some(Zone::Main), Setting::Power);
+            assert_eq!(
+                state.apply_command(brand, Zone::Main, &Command::PowerOn),
+                power
+            );
+            assert_eq!(state.zone(Zone::Main).power, Some(Power::On));
+            assert_eq!(
+                state.apply_command(brand, Zone::Main, &Command::PowerStandby),
+                power
+            );
+            let off = if single_zone {
+                Power::Standby
+            } else {
+                Power::Off
+            };
+            assert_eq!(state.zone(Zone::Main).power, Some(off));
+            // Device power is the main zone power only on a receiver with
+            // only the main zone.
+            let device_on = state.apply_command(brand, Zone::Main, &Command::DevicePowerOn);
+            assert_eq!(device_on, if single_zone { power } else { None });
+        }
+        let mut state = State::new(false);
+        let volume = Volume::from_telnet("40").unwrap();
+        assert_eq!(
+            state.apply_command(Brand::Marantz, Zone::Zone2, &Command::SetVolume(volume)),
+            change(Some(Zone::Zone2), Setting::Volume)
+        );
+        assert_eq!(state.zone(Zone::Zone2).volume, Some(volume));
+        assert_eq!(state.zone(Zone::Main).volume, None);
+        // Queries, volume and sound mode steps, device power on a receiver
+        // with zones, and commands that cannot be written change nothing.
+        let source = Source::Other("bad\rname".into());
+        let queries = ["MV?", "SI?", "SI? ", "MS?", "ZM?", "PSDIL ?"];
+        let commands = [
+            Command::VolumeUp,
+            Command::VolumeDown,
+            Command::SoundModeNext,
+            Command::SoundModePrevious,
+            Command::DevicePowerOn,
+            Command::SelectSource(&source),
+        ];
+        for command in queries.map(Command::Raw).iter().chain(&commands) {
+            assert_eq!(
+                state.apply_command(Brand::Denon, Zone::Main, command),
+                None,
+                "{command:?}"
+            );
+        }
+        assert_eq!(state.zone(Zone::Zone2).volume, Some(volume));
+        // A source select of the main zone also clears now playing.
+        apply(&mut state, "NSE1Song");
+        let tuner = Source::Tuner;
+        assert_eq!(
+            state.apply_command(Brand::Denon, Zone::Main, &Command::SelectSource(&tuner)),
+            change(Some(Zone::Main), Setting::Source)
+        );
+        assert_eq!(state.zone(Zone::Main).source, Some(Source::Tuner));
+        assert_eq!(
+            state.take_follow_ups(),
+            [change(None, Setting::NowPlaying).unwrap()]
+        );
     }
 
     #[test]

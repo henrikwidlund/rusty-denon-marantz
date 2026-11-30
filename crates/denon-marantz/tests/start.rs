@@ -27,7 +27,9 @@ use denon_marantz::{
     QueryGroup, ReceiverType, SkipReason, StartOptions, Started, TelnetConfig, TelnetStart,
     TelnetSync, UpdateMethod, Zone,
 };
-use denon_marantz_proto::telnet::{SignalPart, answer_prefix, group_queries, signal_queries};
+use denon_marantz_proto::telnet::{
+    SignalPart, answer_prefix, group_queries, is_query_line, signal_queries,
+};
 use denon_marantz_proto::{AUDIO_CHANNELS_PATH, Brand, VIDEO_SIGNAL_PATH};
 
 const VIDEO_PAGE: &[u8] =
@@ -148,7 +150,7 @@ async fn a_connection_to_a_receiver_with_one_zone_sends_no_zone_2_or_3_queries()
     let received = telnet.received();
     let sent = lines(&received);
     assert!(sent.contains(&"PW?") && !sent.contains(&"ZM?"), "{sent:?}");
-    for line in sent.iter().filter(|line| line.ends_with('?')) {
+    for line in sent.iter().filter(|line| is_query_line(line)) {
         assert!(!line.contains("Z2") && !line.contains("Z3"), "{line}");
     }
 }
@@ -387,7 +389,7 @@ async fn all_synced_ends_with_no_answer_after_the_wait() {
     );
     let received = telnet.received();
     let written = lines(&received);
-    for query in written.iter().filter(|line| line.ends_with('?')) {
+    for query in written.iter().filter(|line| is_query_line(line)) {
         assert_eq!(
             open.iter().filter(|open| open == query).count(),
             1,
@@ -563,7 +565,7 @@ async fn the_start_asks_for_each_query_once() {
     let mut asked: Vec<&str> = sent[..sent.len() - zones]
         .iter()
         .copied()
-        .filter(|line| line.ends_with('?'))
+        .filter(|line| is_query_line(line))
         .collect();
     let total = asked.len();
     asked.sort_unstable();

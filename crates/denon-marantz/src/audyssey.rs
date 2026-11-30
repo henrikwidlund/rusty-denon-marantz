@@ -143,10 +143,9 @@ impl<'a> Audyssey<'a> {
 
     /// Fails if the state shows that a Dirac filter is selected.
     pub(crate) fn check_no_dirac(self) -> Result<(), Error> {
-        match self.avr.setting_status(Feature::Audyssey) {
-            SettingStatus::Blocked(Blocker::DiracFilter) => Err(Error::AudysseyBlockedByDirac),
-            _ => Ok(()),
-        }
+        let state = self.avr.state();
+        let state = state.borrow();
+        self.avr.check_no_dirac_in(state.device())
     }
 
     fn containment_amount(self) -> Option<ContainmentAmount> {

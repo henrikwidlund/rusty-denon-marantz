@@ -62,7 +62,8 @@ reads the state again.
   - HD Radio in North America models: frequency, multicast channel, presets,
     signal level and station information.
 - Settings with two values: `Avr::toggle` sends the other value and returns
-  the command that it sent.
+  the command that it sent. `Avr::toggle_from` takes the value from a copy of
+  the state, and `State::apply_command` adds sent commands to that copy.
 - Network audio of older receivers: next, previous, repeat, random, cursor,
   pages and presets with their names.
 - Which settings the receiver offers or blocks now, for example the crossovers

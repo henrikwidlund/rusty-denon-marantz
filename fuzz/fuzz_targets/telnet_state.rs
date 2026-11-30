@@ -1,8 +1,9 @@
 //! Text lines straight into the parser and the state. Names, levels and the
 //! quick select must stay in their documented ranges. A source is never empty
 //! and has no spaces at the end. Each toggle that the state knows writes one
-//! line. Lines that start with `@` stand for HTTP values, so that telnet and
-//! HTTP source names mix: `@1Name` is the source name of zone 1 to 3 from an
+//! line, and the command applied with `State::apply_command` switches it.
+//! Lines that start with `@` stand for HTTP values, so that telnet and HTTP
+//! source names mix: `@1Name` is the source name of zone 1 to 3 from an
 //! `AppCommand` answer, and `@RName=New` is a new name of a source. `@RName`
 //! without `=` clears the name.
 #![no_main]
@@ -38,7 +39,8 @@ fuzz_target!(|data: &[u8]| {
     check_toggles(&state);
 });
 
-/// Asserts that each toggle that the state knows writes one line.
+/// Asserts that each toggle that the state knows writes one line, and that
+/// applying its command twice gives the first command again.
 fn check_toggles(state: &State) {
     let mut out = String::new();
     for &toggle in Toggle::ALL {
@@ -48,6 +50,16 @@ fn check_toggles(state: &State) {
                 .write_line(Brand::Denon, toggle.zone(), &mut out)
                 .unwrap();
             assert_eq!(out.matches(['\r', '\n']).count(), 1, "{out:?}");
+            // The command, applied as an answer, switches the toggle, and
+            // two switches give the first command again.
+            let mut applied = state.clone();
+            let zone = toggle.zone();
+            let first = applied.apply_command(Brand::Denon, zone, &command);
+            assert!(first.is_some(), "{toggle:?}");
+            let back = toggle.command(&applied).unwrap();
+            let second = applied.apply_command(Brand::Denon, zone, &back);
+            assert!(second.is_some(), "{toggle:?}");
+            assert_eq!(toggle.command(&applied), Some(command), "{toggle:?}");
         }
     }
 }

@@ -770,6 +770,13 @@ pub fn is_list_query(text: &str) -> bool {
     LIST_QUERIES.contains(&text)
 }
 
+/// Returns true if a command line asks for a value: it ends with `?`. White
+/// space at the end, such as spaces and the carriage return, is ignored.
+#[must_use]
+pub fn is_query_line(line: &str) -> bool {
+    line.trim_end().ends_with('?')
+}
+
 /// Returns true if `line` is the `END` line of the list that answers the
 /// query text.
 ///
@@ -1021,6 +1028,16 @@ mod tests {
     use crate::telnet::Command;
 
     const BRANDS: [Brand; 2] = [Brand::Denon, Brand::Marantz];
+
+    #[test]
+    fn a_query_line_ends_with_a_question_mark() {
+        assert!(is_query_line("PW?\r"));
+        assert!(is_query_line("DIM ?\r"));
+        assert!(is_query_line("MV?"));
+        assert!(!is_query_line("PWON\r"));
+        assert!(is_query_line("PW? \r"));
+        assert!(!is_query_line(""));
+    }
 
     #[test]
     fn preset_store_lines_are_found() {
@@ -1392,7 +1409,7 @@ mod tests {
     fn every_query_asks_for_a_value() {
         for brand in BRANDS {
             for query in state_queries(brand) {
-                assert!(query.ends_with('?'), "{query}");
+                assert!(is_query_line(query), "{query}");
             }
         }
     }

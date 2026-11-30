@@ -34,12 +34,6 @@ pub(crate) fn encode_checked(
     encode(brand, zone, command)
 }
 
-/// Returns true if the line asks for a value. The receiver does not answer
-/// that over HTTP.
-pub(crate) fn is_query(line: &str) -> bool {
-    line.trim_end().ends_with('?')
-}
-
 /// The path and query that run the line over HTTP.
 pub(crate) fn http_path(line: &str) -> String {
     let text = line.trim_end();
@@ -178,13 +172,6 @@ mod tests {
             http_path("NAME a&b=c#d%e+f é\r"),
             "/goform/formiPhoneAppDirect.xml?NAME%20a%26b%3Dc%23d%25e%2Bf%20%C3%A9"
         );
-    }
-
-    #[test]
-    fn a_query_is_found() {
-        assert!(is_query("PW?\r"));
-        assert!(is_query("DIM ?\r"));
-        assert!(!is_query("PWON\r"));
     }
 
     #[test]

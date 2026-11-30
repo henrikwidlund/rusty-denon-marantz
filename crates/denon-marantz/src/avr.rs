@@ -11,7 +11,7 @@ use denon_marantz_proto::appcommand::{
 };
 use denon_marantz_proto::status_page::{self, Page};
 use denon_marantz_proto::telnet::{
-    Command, Message, Query, QueryGroup, SignalPart, query_for_command,
+    Command, Message, Query, QueryGroup, SignalPart, is_query_line, query_for_command,
 };
 use denon_marantz_proto::{
     BASS_PATH, BassSettings, Brand, CHANNEL_LEVELS_PATH, CROSSOVERS_PATH, Change, DISTANCES_PATH,
@@ -1976,16 +1976,44 @@ impl Avr {
     /// if the state does not know the value. Nothing is sent then. Else the
     /// errors of [`Avr::send`].
     pub async fn toggle(&self, toggle: Toggle) -> Result<Command<'static>, Error> {
-        self.zone(toggle.zone())?;
-        if toggle.is_audyssey() {
-            self.audyssey().check_no_dirac()?;
-        }
         let command = self
             .channels
-            .read(|state| toggle.command(state))
-            .ok_or(Error::ToggleStateUnknown(toggle))?;
+            .read(|state| self.toggle_command(state, toggle))?;
         self.send(toggle.zone(), command).await?;
         Ok(command)
+    }
+
+    /// [`Avr::toggle`] with the values in `state` instead of the state of
+    /// the receiver. The Dirac Live check also uses `state`. Use it with a
+    /// copy of the state that has the commands sent but not answered yet, so
+    /// that a toggle sent again before the answer switches back: after it
+    /// returns the command, call `state.apply_command(avr.info().brand,
+    /// toggle.zone(), &command)`. The receiver can ignore a command, so take
+    /// a new [`Avr::snapshot`] as the copy when no sent command waits for its
+    /// answer, for example a short time after the last command. An answer to
+    /// an older command must not replace a copy that has newer commands.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Avr::toggle`].
+    pub async fn toggle_from(
+        &self,
+        state: &State,
+        toggle: Toggle,
+    ) -> Result<Command<'static>, Error> {
+        let command = self.toggle_command(state, toggle)?;
+        self.send(toggle.zone(), command).await?;
+        Ok(command)
+    }
+
+    fn toggle_command(&self, state: &State, toggle: Toggle) -> Result<Command<'static>, Error> {
+        self.zone(toggle.zone())?;
+        if toggle.is_audyssey() {
+            self.check_no_dirac_in(state.device())?;
+        }
+        toggle
+            .command(state)
+            .ok_or(Error::ToggleStateUnknown(toggle))
     }
 
     /// Sends a command over HTTP, with the page `formiPhoneAppDirect.xml`
@@ -2016,7 +2044,7 @@ impl Avr {
     /// an HTTP request if it fails.
     pub async fn http_send(&self, zone: Zone, command: Command<'_>) -> Result<(), Error> {
         let line = command::encode_checked(self.info.brand, &self.info.ranges, zone, &command)?;
-        if command::is_query(&line) {
+        if is_query_line(&line) {
             return Err(Error::QueryNeedsTelnet);
         }
         {
@@ -2245,6 +2273,8 @@ impl Avr {
                 }
                 Ask::Raw(text) => {
                     let mut line = command::encode(brand, Zone::Main, &Command::Raw(text))?;
+                    // The answers are matched to the exact text, so nothing
+                    // may follow the question mark.
                     if !text.ends_with('?') {
                         return Err(Error::InvalidRequest(format!(
                             "query {text:?} does not end with ?"
