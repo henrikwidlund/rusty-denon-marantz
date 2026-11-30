@@ -2179,6 +2179,12 @@ impl Avr {
     /// Asks the receiver for its state again on telnet. The answers are
     /// events, and events that repeat the last value are shown again. The
     /// names of the zones are not on telnet: [`Avr::refresh`] reads them too.
+    /// [`Avr::telnet_refresh_wait`] also waits for the answers.
+    ///
+    /// Queries that wait for their write and are not part of the refresh are
+    /// dropped, for example queries from [`Avr::telnet_ask`] or
+    /// [`Avr::telnet_refresh_group`]. Queries that [`Avr::telnet_ask_wait`] or
+    /// [`Avr::telnet_refresh_wait`] still waits for stay.
     ///
     /// # Errors
     ///
@@ -2195,7 +2201,8 @@ impl Avr {
     /// waits is not added again. The answers are events, and events that
     /// repeat the last value are shown again.
     ///
-    /// A [`Query`](crate::Query) gives the query of the brand of the receiver. [`Ask::Raw`]
+    /// A [`Query`](crate::Query) gives the query of the brand of the receiver. [`Ask::Group`]
+    /// gives the queries of a group that the receiver offers. [`Ask::Raw`]
     /// asks a query as text. Send only queries from the protocol
     /// specification: the receiver can read unknown text that ends with `?`
     /// as a setter and change a setting.
@@ -2207,14 +2214,15 @@ impl Avr {
     /// [`Error::InvalidCommand`] if the text of a raw query is empty or has a
     /// control character. Returns [`Error::NotConnected`] if the telnet
     /// connection is not open. Nothing is asked if there is an error. The
-    /// queue limit of [`Avr::telnet_send`] does not apply here. An empty
-    /// list asks nothing and returns `Ok`, also without a connection.
+    /// queue limit of [`Avr::telnet_send`] does not apply here. A list
+    /// without queries, also one with only groups without an offered query,
+    /// asks nothing and returns `Ok`, also without a connection.
     #[cfg(feature = "telnet")]
     pub async fn telnet_ask(&self, what: &[Ask<'_>]) -> Result<(), Error> {
-        if what.is_empty() {
+        let queries = self.ask_texts(what)?;
+        if queries.is_empty() {
             return Ok(());
         }
-        let queries = self.ask_texts(what)?;
         self.telnet.ask(queries).await
     }
 
@@ -2243,8 +2251,8 @@ impl Avr {
     ///
     /// # Errors
     ///
-    /// As [`Avr::telnet_ask`]. An empty list asks nothing and returns an
-    /// empty [`AskWait`], also without a connection. Returns
+    /// As [`Avr::telnet_ask`]. A list without queries asks nothing and
+    /// returns an empty [`AskWait`], also without a connection. Returns
     /// [`Error::NotConnected`] if the connection ends before this returns.
     #[cfg(feature = "telnet")]
     pub async fn telnet_ask_wait(
@@ -2252,11 +2260,38 @@ impl Avr {
         what: &[Ask<'_>],
         limit: Duration,
     ) -> Result<AskWait, Error> {
-        if what.is_empty() {
+        let queries = self.ask_texts(what)?;
+        if queries.is_empty() {
             return Ok(AskWait::default());
         }
-        let queries = self.ask_texts(what)?;
         self.telnet.ask_wait(queries, limit).await
+    }
+
+    /// As [`Avr::telnet_refresh`], then asks `extra` after the refresh
+    /// queries, for example an [`Ask::Group`] that
+    /// [`TelnetConfig::query_groups`] does not have. Then waits as
+    /// [`Avr::telnet_ask_wait`] does, for the refresh queries and `extra`.
+    ///
+    /// The refresh queries are the power query and the queries of
+    /// [`TelnetConfig::query_groups`] that the receiver offers. A query in
+    /// `extra` that the refresh also asks is asked and given once. Queries
+    /// that wait for their write can be dropped, see [`Avr::telnet_refresh`]:
+    /// pass them in `extra`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Avr::telnet_ask`] for `extra`. Nothing is asked, also
+    /// not the refresh, if there is an error. Returns
+    /// [`Error::NotConnected`] if the telnet connection is not open, also if
+    /// `extra` is empty, or if the connection ends before this returns.
+    #[cfg(feature = "telnet")]
+    pub async fn telnet_refresh_wait(
+        &self,
+        extra: &[Ask<'_>],
+        limit: Duration,
+    ) -> Result<AskWait, Error> {
+        let extra = self.ask_texts(extra)?;
+        self.telnet.refresh_wait(extra, limit).await
     }
 
     /// The query texts of `what` for the brand of the receiver, see
@@ -2271,6 +2306,14 @@ impl Avr {
                     std::borrow::Cow::Borrowed(query.text(brand).ok_or_else(|| {
                         Error::InvalidRequest(format!("{query:?} has no query for {brand:?}"))
                     })?)
+                }
+                Ask::Group(group) => {
+                    queries.extend(
+                        self.telnet
+                            .offered_group(group)
+                            .map(std::borrow::Cow::Borrowed),
+                    );
+                    continue;
                 }
                 Ask::Raw(text) => {
                     let mut line = command::encode(brand, Zone::Main, &Command::Raw(text))?;
@@ -2297,7 +2340,8 @@ impl Avr {
     /// is called. Queries of features that [`Info::features`] does not list,
     /// that [`Info::spec_generation`] does not have, or of a zone that the
     /// receiver does not have (see [`Info::zone_count`]), are not sent. A
-    /// group can then be empty, and then nothing changes.
+    /// group can then be empty, and then nothing changes. [`Ask::Group`] with
+    /// [`Avr::telnet_ask`] asks the same queries.
     ///
     /// The receiver does not send the values that depend on a changed value,
     /// for example the Dirac Live filters of another speaker preset. A caller

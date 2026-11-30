@@ -661,14 +661,27 @@ async fn a_group_that_was_left_out_can_be_fetched_later() {
     let core = 1 + fake_group_queries(QueryGroup::Core).count();
     wait_until("the core queries", || sent(&telnet).len() >= core).await;
     avr.telnet_refresh_group(QueryGroup::Names).await.unwrap();
+    assert_sent_after(&telnet, core, &names_queries()).await;
+}
+
+/// The queries of the names group that the fake receiver gets.
+fn names_queries() -> Vec<String> {
     let names: Vec<String> = fake_group_queries(QueryGroup::Names)
         .map(str::to_owned)
         .collect();
-    wait_until("the names queries", || {
-        sent(&telnet).len() >= core + names.len()
+    assert_ne!(names, Vec::<String>::new());
+    names
+}
+
+/// Waits until `expected` follows the first `before` sent lines, and checks
+/// that nothing else follows.
+async fn assert_sent_after(telnet: &FakeTelnet, before: usize, expected: &[String]) {
+    wait_until("the expected queries", || {
+        sent(telnet).len() >= before + expected.len()
     })
     .await;
-    assert_eq!(sent(&telnet)[core..], names);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(sent(telnet)[before..], *expected);
 }
 
 /// A connection that fetched nothing at connect, and what it sent so far.
@@ -843,6 +856,144 @@ async fn ask_wait_with_a_huge_limit_waits_for_the_answer() {
     let asks = [Query::Mute.into()];
     let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::MAX), answer);
     assert_eq!(missed.unwrap(), AskWait::default());
+}
+
+#[tokio::test]
+async fn ask_sends_the_offered_queries_of_a_group() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let before = sent(&telnet).len();
+    avr.telnet_ask(&[QueryGroup::Names.into()]).await.unwrap();
+    assert_sent_after(&telnet, before, &names_queries()).await;
+}
+
+#[tokio::test]
+async fn refresh_wait_asks_and_gives_the_offered_queries_of_a_group() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let before = sent(&telnet).len();
+    let power = sent(&telnet)[0].clone();
+    let open = avr
+        .telnet_refresh_wait(&[QueryGroup::Names.into()], Duration::ZERO)
+        .await
+        .unwrap();
+    assert!(open.timed_out);
+    let mut expected = vec![power];
+    expected.extend(names_queries());
+    assert_eq!(open.unanswered, expected);
+    assert_sent_after(&telnet, before, &expected).await;
+}
+
+#[tokio::test]
+async fn ask_wait_for_a_group_without_offered_queries_sends_nothing() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let mut older = group_queries(Brand::Denon, QueryGroup::Older).peekable();
+    assert!(older.peek().is_some());
+    assert!(older.all(|query| !SpecGeneration::Current.allows(query)));
+    let before = sent(&telnet).len();
+    let group = [QueryGroup::Older.into()];
+    let none = avr
+        .telnet_ask_wait(&group, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(none, AskWait::default());
+    avr.telnet_ask(&group).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(sent(&telnet).len(), before);
+    // Without a connection too.
+    avr.telnet_disconnect().await;
+    assert_eq!(
+        avr.telnet_ask_wait(&group, Duration::ZERO).await.unwrap(),
+        AskWait::default()
+    );
+    avr.telnet_ask(&group).await.unwrap();
+}
+
+#[tokio::test]
+async fn refresh_wait_waits_for_the_refresh_queries() {
+    refresh_wait_waits_for_the_last_answer(false).await;
+}
+
+#[tokio::test]
+async fn refresh_wait_waits_for_the_extra_queries() {
+    refresh_wait_waits_for_the_last_answer(true).await;
+}
+
+/// Answers the power query of the refresh and the extra mute query of a
+/// refresh wait, the power query first if `power_first`. The wait must not
+/// end before the second answer.
+async fn refresh_wait_waits_for_the_last_answer(power_first: bool) {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, Duration::from_secs(5)).await;
+    // Without query groups, the refresh asks only the power query.
+    let power = sent(&telnet)[0].clone();
+    // One answer for each of the two power queries.
+    let answer = power.replace('?', "ON\r");
+    let power_answers = format!("{answer}{answer}");
+    let (first, second) = if power_first {
+        (power_answers.as_str(), "MUOFF\r")
+    } else {
+        ("MUOFF\r", power_answers.as_str())
+    };
+    let asks = [Query::Mute.into()];
+    let mut wait = std::pin::pin!(avr.telnet_refresh_wait(&asks, Duration::from_secs(10)));
+    let first_answered = async {
+        wait_until("the power query again", || count_sent(&telnet, &power) == 2).await;
+        wait_sent(&telnet, &["MU?"]).await;
+        telnet.send(first.as_bytes());
+        // Longer than the settle time after the last answer.
+        tokio::time::sleep(Duration::from_millis(800)).await;
+    };
+    tokio::select! {
+        result = &mut wait => panic!("the wait ended before the second answer: {result:?}"),
+        () = first_answered => {}
+    }
+    telnet.send(second.as_bytes());
+    assert_eq!(wait.await.unwrap(), AskWait::default());
+}
+
+#[tokio::test]
+async fn refresh_wait_with_a_zero_limit_gives_each_query_once() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    wait_until("the first query", || !sent(&telnet).is_empty()).await;
+    let open = avr
+        .telnet_refresh_wait(&[Query::Mute.into(), Ask::Raw("XYZ ?")], Duration::ZERO)
+        .await
+        .unwrap();
+    assert!(open.timed_out);
+    // The power query of the refresh is given first, and the mute query once.
+    assert_eq!(open.unanswered[0], sent(&telnet)[0]);
+    assert_eq!(open.unanswered.iter().filter(|q| *q == "MU?").count(), 1);
+    assert_eq!(open.unanswered.last().unwrap(), "XYZ ?");
+    let refresh = 1 + current_state_queries().count();
+    assert_eq!(open.unanswered.len(), refresh + 1);
+}
+
+#[tokio::test]
+async fn refresh_wait_sends_nothing_if_an_extra_query_is_not_valid() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let before = sent(&telnet).len();
+    let error = avr
+        .telnet_refresh_wait(&[Ask::Raw("PWON")], Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::InvalidRequest(_)), "{error}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(sent(&telnet).len(), before);
+}
+
+#[tokio::test]
+async fn refresh_wait_needs_a_connection() {
+    let http = avr_x_receiver().await;
+    let avr = builder(&http, ReceiverType::AvrX).connect().await.unwrap();
+    let error = avr
+        .telnet_refresh_wait(&[], Duration::ZERO)
+        .await
+        .unwrap_err();
+    assert!(error.is_not_connected(), "{error:?}");
 }
 
 #[tokio::test]

@@ -247,13 +247,20 @@ pub struct TelnetEvent {
 pub enum Ask<'a> {
     /// A value that the library knows. The query depends on the brand.
     Query(Query),
+    /// The queries of a group, as [`Avr::telnet_refresh_group`] sends them:
+    /// without the queries of values that the receiver does not offer. A
+    /// group can then have no query.
+    ///
+    /// [`Avr::telnet_refresh_group`]: crate::Avr::telnet_refresh_group
+    Group(QueryGroup),
     /// A query as text, for example `PSDYNEQ ?`, for a query that the library
     /// does not know, such as one of an older or a newer model. It must end
     /// with `?` and have no control character.
     Raw(&'a str),
 }
 
-/// The result of [`Avr::telnet_ask_wait`](crate::Avr::telnet_ask_wait).
+/// The result of [`Avr::telnet_ask_wait`](crate::Avr::telnet_ask_wait) and
+/// [`Avr::telnet_refresh_wait`](crate::Avr::telnet_refresh_wait).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AskWait {
@@ -273,6 +280,12 @@ pub struct AskWait {
 impl From<Query> for Ask<'_> {
     fn from(query: Query) -> Self {
         Self::Query(query)
+    }
+}
+
+impl From<QueryGroup> for Ask<'_> {
+    fn from(group: QueryGroup) -> Self {
+        Self::Group(group)
     }
 }
 
@@ -336,6 +349,13 @@ enum Request {
     /// answered, or count as not answered, or at `deadline`.
     AskWait {
         queries: Vec<Cow<'static, str>>,
+        done: oneshot::Sender<Result<SyncResult, Error>>,
+        deadline: Instant,
+    },
+    /// As [`Request::Refresh`], then ask `extra`, and tell the caller as
+    /// [`Request::AskWait`] does for the refresh queries and `extra`.
+    RefreshWait {
+        extra: Vec<Cow<'static, str>>,
         done: oneshot::Sender<Result<SyncResult, Error>>,
         deadline: Instant,
     },
@@ -424,6 +444,11 @@ impl Queries {
     /// offer, see [`Info::offers`].
     fn wanted(self, query: &str) -> bool {
         self.offered.offers_text(query)
+    }
+
+    /// The queries of `group` that the receiver offers.
+    fn group(self, group: QueryGroup) -> impl Iterator<Item = &'static str> {
+        group_queries(self.brand, group).filter(move |query| self.wanted(query))
     }
 
     fn all(self) -> VecDeque<Cow<'static, str>> {
@@ -593,8 +618,7 @@ impl Telnet {
             .filter(|(index, group)| {
                 !QueryGroup::START_ORDER.contains(group) && !groups[..*index].contains(group)
             })
-            .flat_map(|(_, group)| group_queries(self.queries.brand, *group))
-            .filter(|query| self.queries.wanted(query))
+            .flat_map(|(_, group)| self.queries.group(*group))
             .collect()
     }
 
@@ -602,6 +626,13 @@ impl Telnet {
     /// offer, see [`Info::offers`].
     pub(crate) fn wanted(&self, query: &str) -> bool {
         self.queries.wanted(query)
+    }
+
+    /// The queries of `group` that the receiver offers, as
+    /// [`Avr::telnet_refresh_group`](crate::Avr::telnet_refresh_group) sends
+    /// them.
+    pub(crate) fn offered_group(&self, group: QueryGroup) -> impl Iterator<Item = &'static str> {
+        self.queries.group(group)
     }
 
     /// Waits until no query waits for a write and each written query is
@@ -648,14 +679,39 @@ impl Telnet {
         queries: Vec<Cow<'static, str>>,
         limit: Duration,
     ) -> Result<AskWait, Error> {
-        let (done, answered) = oneshot::channel();
-        let deadline = time::from_now(limit);
-        self.request(Request::AskWait {
+        self.wait_request(limit, |done, deadline| Request::AskWait {
             queries,
             done,
             deadline,
         })
-        .await?;
+        .await
+    }
+
+    /// Asks the task to query the state of the receiver again, then `extra`,
+    /// and waits for these queries as [`Telnet::ask_wait`] does. See
+    /// [`Avr::telnet_refresh_wait`](crate::Avr::telnet_refresh_wait).
+    pub(crate) async fn refresh_wait(
+        &self,
+        extra: Vec<Cow<'static, str>>,
+        limit: Duration,
+    ) -> Result<AskWait, Error> {
+        self.wait_request(limit, |done, deadline| Request::RefreshWait {
+            extra,
+            done,
+            deadline,
+        })
+        .await
+    }
+
+    /// Passes the request that `request` makes, and waits for its answer
+    /// until `limit`.
+    async fn wait_request(
+        &self,
+        limit: Duration,
+        request: impl FnOnce(oneshot::Sender<Result<SyncResult, Error>>, Instant) -> Request,
+    ) -> Result<AskWait, Error> {
+        let (done, answered) = oneshot::channel();
+        self.request(request(done, time::from_now(limit))).await?;
         match answered.await.unwrap_or(Err(Error::NotConnected))? {
             SyncResult::Done(unanswered) => Ok(AskWait {
                 unanswered,
@@ -841,7 +897,7 @@ struct Waiter {
 }
 
 /// The queries of a caller that waits for these queries only, see
-/// [`Request::AskWait`].
+/// [`Request::AskWait`] and [`Request::RefreshWait`].
 struct Asked {
     /// The queries that the caller asked.
     queries: Vec<Cow<'static, str>>,
@@ -1405,8 +1461,7 @@ impl Queue {
     }
 
     /// Adds queries that a caller asks for, see [`Queue::ask`], and a caller
-    /// that waits for these queries only. A query without text is not
-    /// waited for.
+    /// that waits for these queries only, see [`Queue::wait_for_asked`].
     fn ask_and_wait(
         &mut self,
         filter: &mut DuplicateFilter,
@@ -1415,6 +1470,17 @@ impl Queue {
         deadline: Instant,
     ) {
         self.ask(filter, queries.iter().cloned());
+        self.wait_for_asked(queries, done, deadline);
+    }
+
+    /// Adds a caller that waits for these queries only. A query without text
+    /// is not waited for.
+    fn wait_for_asked(
+        &mut self,
+        queries: Vec<Cow<'static, str>>,
+        done: oneshot::Sender<Result<SyncResult, Error>>,
+        deadline: Instant,
+    ) {
         let now = Instant::now();
         let mut remaining: Vec<Cow<'static, str>> = Vec::with_capacity(queries.len());
         for query in &queries {
@@ -1434,6 +1500,53 @@ impl Queue {
                 last_line: now,
             }),
         });
+    }
+
+    /// Does what a caller asks for. `queries` gives the queries of a refresh
+    /// and of a group.
+    fn handle(&mut self, filter: &mut DuplicateFilter, queries: Queries, request: Request) {
+        match request {
+            Request::Send(outgoing) => self.push_user(outgoing),
+            Request::Refresh => self.refresh_all(filter, queries.all()),
+            Request::RefreshGroup(group) => self.ask(filter, queries.group(group)),
+            Request::Queries(asked) => self.ask(filter, asked),
+            Request::Synced {
+                done,
+                deadline,
+                start,
+            } => self.add_waiter(done, deadline, start),
+            Request::AskWait {
+                queries: asked,
+                done,
+                deadline,
+            } => self.ask_and_wait(filter, asked, done, deadline),
+            Request::RefreshWait {
+                extra,
+                done,
+                deadline,
+            } => {
+                let all = queries.all();
+                let refresh = all.len();
+                let mut asked = Vec::with_capacity(refresh + extra.len());
+                asked.extend(all.iter().cloned());
+                asked.extend(extra);
+                self.refresh_all(filter, all);
+                self.add(asked[refresh..].iter().cloned());
+                self.wait_for_asked(asked, done, deadline);
+            }
+        }
+    }
+
+    /// Asks the receiver for its state again: replaces the queries that wait
+    /// for a write with `all`, see [`Queue::refresh`], and shows all answers,
+    /// also those that repeat the last value.
+    fn refresh_all(&mut self, filter: &mut DuplicateFilter, all: VecDeque<Cow<'static, str>>) {
+        filter.clear();
+        self.refresh(all);
+        // The caller wants all answers.
+        self.own.clear();
+        // All are asked again.
+        self.start_missed.clear();
     }
 
     /// Replaces the queries that wait for a write with `all`. Asked queries
@@ -1656,29 +1769,7 @@ impl Worker {
                     Err(error) => break End::Failed(error),
                 },
                 request = requests.recv() => match request {
-                    Some(Request::Send(outgoing)) => queue.push_user(outgoing),
-                    Some(Request::Refresh) => {
-                        filter.clear();
-                        queue.refresh(self.queries.all());
-                        // The caller wants all answers.
-                        queue.own.clear();
-                        // All are asked again.
-                        queue.start_missed.clear();
-                    }
-                    Some(Request::RefreshGroup(group)) => {
-                        let queries = self.queries;
-                        queue.ask(
-                            &mut filter,
-                            group_queries(queries.brand, group).filter(|query| queries.wanted(query)),
-                        );
-                    }
-                    Some(Request::Queries(queries)) => queue.ask(&mut filter, queries),
-                    Some(Request::Synced { done, deadline, start }) => {
-                        queue.add_waiter(done, deadline, start);
-                    }
-                    Some(Request::AskWait { queries, done, deadline }) => {
-                        queue.ask_and_wait(&mut filter, queries, done, deadline);
-                    }
+                    Some(request) => queue.handle(&mut filter, self.queries, request),
                     None => break End::Shutdown,
                 },
                 () = tokio::time::sleep_until(time::after(idle_since, self.config.keep_alive)) => {
@@ -2728,6 +2819,45 @@ mod tests {
         assert!(waiting.try_recv().is_err());
         write_next(&mut queue);
         (queue, waiting)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refresh_wait_asks_the_refresh_then_the_kept_then_the_extra_queries() {
+        let queries = test_queries(Brand::Denon, Some(3), "");
+        let all = queries.all();
+        assert!(has(&all, "MU?"));
+        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("XA ?")]), Brand::Denon);
+        let _kept = asked_waiter(
+            &mut queue,
+            &["XB ?"],
+            Instant::now() + Duration::from_secs(9),
+        );
+        queue.own.push("MU?");
+        queue.start_missed.push(Cow::Borrowed("MS?"));
+        let mut filter = DuplicateFilter::new();
+        let line = "INFSIGRES I 4K";
+        assert!(filter.accept(line));
+        assert!(!filter.accept(line));
+        let (done, _waiting) = oneshot::channel();
+        let extra = ["MU?", "XC ?"].map(Cow::Borrowed).to_vec();
+        let request = Request::RefreshWait {
+            extra,
+            done,
+            deadline: Instant::now() + Duration::from_secs(9),
+        };
+        queue.handle(&mut filter, queries, request);
+        // All answers are shown again.
+        assert!(filter.accept(line));
+        // The query that waits only for its write is dropped.
+        let mut expected: Vec<_> = all.iter().cloned().collect();
+        expected.extend(["XB ?", "XC ?"].map(Cow::Borrowed));
+        assert_eq!(queue.background, expected);
+        assert_eq!(queue.own, Vec::<&str>::new());
+        assert_eq!(queue.start_missed, Vec::<Cow<'static, str>>::new());
+        let asked = queue.waiters[1].asked.as_ref().unwrap();
+        let mut once: Vec<_> = all.iter().cloned().collect();
+        once.push(Cow::Borrowed("XC ?"));
+        assert_eq!(asked.remaining, once);
     }
 
     #[tokio::test(start_paused = true)]

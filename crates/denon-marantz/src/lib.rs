@@ -14,7 +14,8 @@
 //!   `refresh_signal_pages` reads the signal pages over HTTP too, and asks
 //!   telnet only for BT.2020 after a change.
 //! - `telnet_*` uses the telnet connection: `telnet_connect`, `telnet_send`,
-//!   `telnet_refresh`, `telnet_ask`, `telnet_events`.
+//!   `telnet_refresh`, `telnet_refresh_wait`, `telnet_ask`, `telnet_ask_wait`,
+//!   `telnet_events`.
 //! - `refresh*` picks the way for you: `refresh`, `refresh_signal` and
 //!   `refresh_now_playing`.
 //! - `send` and `http_send` send a command: `send` uses telnet while it is open
