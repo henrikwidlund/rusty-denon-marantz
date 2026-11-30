@@ -74,9 +74,9 @@ reads the state again.
   TIDAL Connect, Qobuz Connect).
 - Menu settings that only the web interface has: the on-screen display, TV
   format, screen saver, HDMI upscaler, HDCP and the 4K/8K format of each input,
-  the levels of the inputs, how two-channel sources are played, what the XLR
-  outputs carry (models with XLR outputs only), the language, the firmware
-  update settings, usage data and what switches each trigger output.
+  the levels of the current source, how two-channel sources are played, what
+  the XLR outputs carry (models with XLR outputs only), the language, the
+  firmware update settings, usage data and what switches each trigger output.
 - What plays: title, artist, album and station of network audio and HD radio,
   band and frequency of the tuner, and the address of the picture. A receiver
   that uses HEOS for network audio does not give this: use the

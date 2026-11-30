@@ -1328,13 +1328,14 @@ impl Avr {
     }
 
     /// Reads the physical input of each source, the names of the sources
-    /// (default, user and automatic) and the levels of the analog and digital
-    /// inputs from the web interface on port 11080.
+    /// (default, user and automatic) and the levels of the current source from
+    /// the web interface on port 11080.
     ///
     /// Telnet has the names that the user gave, but not the others and not the
     /// inputs. The pages do not send changes: call it again to read them
     /// again. The values are in
-    /// [`DeviceState::sources`](denon_marantz_proto::DeviceState::sources).
+    /// [`DeviceState::sources`](denon_marantz_proto::DeviceState::sources) and
+    /// [`DeviceState::source_levels`](denon_marantz_proto::DeviceState::source_levels).
     ///
     /// The result says what happened to each page. A page that the receiver
     /// does not have or refuses is not an error.

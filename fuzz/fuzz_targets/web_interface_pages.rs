@@ -70,8 +70,11 @@ fuzz_target!(|data: &[u8]| {
         let _ = state.apply_xlr_assign(page);
     }
     if let Ok(levels) = SourceLevels::parse(data) {
-        assert!(levels.analog_db.is_some() || levels.digital_db.is_some());
-        for db in levels.analog_db.into_iter().chain(levels.digital_db) {
+        assert_ne!(levels, SourceLevels::default());
+        for db in [levels.source_db, levels.analog_db, levels.digital_db]
+            .into_iter()
+            .flatten()
+        {
             assert!((-12..=12).contains(&db), "{db}");
         }
         let _ = state.apply_source_levels(levels);

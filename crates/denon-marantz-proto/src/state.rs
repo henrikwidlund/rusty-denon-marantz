@@ -89,7 +89,7 @@ pub enum Setting {
     Playback2Ch,
     /// What the XLR outputs of the subwoofers carry, from the web interface.
     XlrAssign,
-    /// The levels of the analog and digital inputs, from the web interface.
+    /// The levels of the current source, from the web interface.
     SourceLevels,
     /// Variable or fixed volume of a zone.
     VolumeMode,
@@ -407,7 +407,7 @@ pub struct DeviceState {
     pub playback_2ch: Option<Playback2Ch>,
     /// What the XLR outputs carry. `None` until the page was read.
     pub xlr_assign: Option<XlrAssign>,
-    /// The levels of the inputs.
+    /// The levels of the current source.
     pub source_levels: SourceLevels,
     /// The sound settings that the state has no value for above, such as
     /// the audio restorer. Telnet reports them.
@@ -867,7 +867,7 @@ impl State {
         })
     }
 
-    /// Stores the levels of the inputs. They are
+    /// Stores the levels of the current source. They are
     /// [`DeviceState::source_levels`].
     pub fn apply_source_levels(&mut self, levels: SourceLevels) -> Option<Change> {
         self.device_change(Setting::SourceLevels, |device| {
@@ -3914,6 +3914,7 @@ mod tests {
         );
         assert_eq!(state.apply_xlr_assign(xlr()), None);
         let levels = SourceLevels {
+            source_db: None,
             analog_db: Some(1),
             digital_db: None,
         };

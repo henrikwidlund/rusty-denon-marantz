@@ -20,13 +20,21 @@ pub const SOURCE_NAMES_PATH: &str = "/ajax/inputs/get_config?type=3";
 /// Path of the source levels page.
 pub const SOURCE_LEVELS_PATH: &str = "/ajax/inputs/get_config?type=5";
 
-/// The level that the receiver adds to the inputs of one kind, in whole dB
-/// from -12 to 12.
+/// The levels that the receiver adds to the current source, in whole dB from
+/// -12 to 12.
+///
+/// The page shows only the current source. Its content depends on the
+/// source: a source with physical inputs, such as `MPLAY`, has a level for
+/// its analog and one for its digital inputs. A source such as `NET` has one
+/// level for the whole source. After a source change, the values are those of
+/// the old source until the page is read again.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SourceLevels {
-    /// The level of the analog inputs.
+    /// The level of the whole source.
+    pub source_db: Option<i8>,
+    /// The level of the analog inputs of the source.
     pub analog_db: Option<i8>,
-    /// The level of the digital inputs.
+    /// The level of the digital inputs of the source.
     pub digital_db: Option<i8>,
 }
 
@@ -47,6 +55,7 @@ impl SourceLevels {
         let node = root.node();
         let level = |name: &str| number::<i8>(node, name).filter(|db| (-12..=12).contains(db));
         let levels = Self {
+            source_db: level("SourceLevel"),
             analog_db: level("AnalogInputs"),
             digital_db: level("DigitalInputs"),
         };
@@ -383,7 +392,30 @@ mod tests {
             "../tests/data/xml/AVC-A10H-web-inputs-source-levels.xml"
         ))
         .unwrap();
-        assert_eq!((levels.analog_db, levels.digital_db), (Some(0), Some(0)));
+        assert_eq!(
+            levels,
+            SourceLevels {
+                source_db: None,
+                analog_db: Some(0),
+                digital_db: Some(0),
+            }
+        );
+        let net = SourceLevels::parse(include_bytes!(
+            "../tests/data/xml/AVC-A10H-web-inputs-source-levels-net.xml"
+        ))
+        .unwrap();
+        assert_eq!(
+            net,
+            SourceLevels {
+                source_db: Some(0),
+                analog_db: None,
+                digital_db: None,
+            }
+        );
+        let single =
+            SourceLevels::parse(b"<SourceLevels><SourceLevel>-12</SourceLevel></SourceLevels>")
+                .unwrap();
+        assert_eq!(single.source_db, Some(-12));
         let odd = SourceLevels::parse(
             b"<SourceLevels><AnalogInputs>-3</AnalogInputs><DigitalInputs>40</DigitalInputs></SourceLevels>",
         )
@@ -394,6 +426,10 @@ mod tests {
         assert!(SourceLevels::parse(b"<SourceLevels/>").is_err());
         assert!(
             SourceLevels::parse(b"<SourceLevels><AnalogInputs>99</AnalogInputs></SourceLevels>")
+                .is_err()
+        );
+        assert!(
+            SourceLevels::parse(b"<SourceLevels><SourceLevel>13</SourceLevel></SourceLevels>")
                 .is_err()
         );
     }

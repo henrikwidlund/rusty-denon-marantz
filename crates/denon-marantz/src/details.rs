@@ -90,7 +90,7 @@ pub struct SourceDetails {
     pub assignments: PageStatus,
     /// The default and automatic names of the sources.
     pub names: PageStatus,
-    /// The levels of the analog and digital inputs.
+    /// The levels of the current source.
     pub levels: PageStatus,
 }
 
