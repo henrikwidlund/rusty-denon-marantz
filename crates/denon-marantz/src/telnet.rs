@@ -264,6 +264,10 @@ pub enum Ask<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AskWait {
+    /// The queries that it waited for, each once, in the order that they
+    /// were asked. A query with no text before its `?` is not waited for. If
+    /// no query of this list was answered, `unanswered` has all of them.
+    pub waited: Vec<Cow<'static, str>>,
     /// The queries that were not answered, each once.
     /// [`query_for_text`](denon_marantz_proto::telnet::query_for_text) gives
     /// the [`Query`](denon_marantz_proto::telnet::Query) of a known text.
@@ -349,16 +353,24 @@ enum Request {
     /// answered, or count as not answered, or at `deadline`.
     AskWait {
         queries: Vec<Cow<'static, str>>,
-        done: oneshot::Sender<Result<SyncResult, Error>>,
+        reply: AskReply,
         deadline: Instant,
     },
     /// As [`Request::Refresh`], then ask `extra`, and tell the caller as
     /// [`Request::AskWait`] does for the refresh queries and `extra`.
     RefreshWait {
         extra: Vec<Cow<'static, str>>,
-        done: oneshot::Sender<Result<SyncResult, Error>>,
+        reply: AskReply,
         deadline: Instant,
     },
+}
+
+/// How the task answers a caller that waits for asked queries.
+struct AskReply {
+    /// Gets the queries that the caller waits for, when the wait begins.
+    waited: oneshot::Sender<Vec<Cow<'static, str>>>,
+    /// Gets the end of the wait.
+    done: oneshot::Sender<Result<SyncResult, Error>>,
 }
 
 impl Refuse for Request {
@@ -679,9 +691,9 @@ impl Telnet {
         queries: Vec<Cow<'static, str>>,
         limit: Duration,
     ) -> Result<AskWait, Error> {
-        self.wait_request(limit, |done, deadline| Request::AskWait {
+        self.wait_request(limit, |reply, deadline| Request::AskWait {
             queries,
-            done,
+            reply,
             deadline,
         })
         .await
@@ -695,9 +707,9 @@ impl Telnet {
         extra: Vec<Cow<'static, str>>,
         limit: Duration,
     ) -> Result<AskWait, Error> {
-        self.wait_request(limit, |done, deadline| Request::RefreshWait {
+        self.wait_request(limit, |reply, deadline| Request::RefreshWait {
             extra,
-            done,
+            reply,
             deadline,
         })
         .await
@@ -708,20 +720,23 @@ impl Telnet {
     async fn wait_request(
         &self,
         limit: Duration,
-        request: impl FnOnce(oneshot::Sender<Result<SyncResult, Error>>, Instant) -> Request,
+        request: impl FnOnce(AskReply, Instant) -> Request,
     ) -> Result<AskWait, Error> {
+        let (waited, waiting) = oneshot::channel();
         let (done, answered) = oneshot::channel();
-        self.request(request(done, time::from_now(limit))).await?;
-        match answered.await.unwrap_or(Err(Error::NotConnected))? {
-            SyncResult::Done(unanswered) => Ok(AskWait {
-                unanswered,
-                timed_out: false,
-            }),
-            SyncResult::TimedOut(unanswered) => Ok(AskWait {
-                unanswered,
-                timed_out: true,
-            }),
-        }
+        let reply = AskReply { waited, done };
+        self.request(request(reply, time::from_now(limit))).await?;
+        // The task drops both senders if it does not take the request.
+        let waited = waiting.await.map_err(|_| Error::NotConnected)?;
+        let (unanswered, timed_out) = match answered.await.unwrap_or(Err(Error::NotConnected))? {
+            SyncResult::Done(unanswered) => (unanswered, false),
+            SyncResult::TimedOut(unanswered) => (unanswered, true),
+        };
+        Ok(AskWait {
+            waited,
+            unanswered,
+            timed_out,
+        })
     }
 
     /// Asks the task to send these queries after the ones that wait.
@@ -1466,19 +1481,19 @@ impl Queue {
         &mut self,
         filter: &mut DuplicateFilter,
         queries: Vec<Cow<'static, str>>,
-        done: oneshot::Sender<Result<SyncResult, Error>>,
+        reply: AskReply,
         deadline: Instant,
     ) {
         self.ask(filter, queries.iter().cloned());
-        self.wait_for_asked(queries, done, deadline);
+        self.wait_for_asked(queries, reply, deadline);
     }
 
-    /// Adds a caller that waits for these queries only. A query without text
-    /// is not waited for.
+    /// Adds a caller that waits for these queries only, and tells it which
+    /// queries these are. A query without text is not waited for.
     fn wait_for_asked(
         &mut self,
         queries: Vec<Cow<'static, str>>,
-        done: oneshot::Sender<Result<SyncResult, Error>>,
+        reply: AskReply,
         deadline: Instant,
     ) {
         let now = Instant::now();
@@ -1488,8 +1503,9 @@ impl Queue {
                 remaining.push(query.clone());
             }
         }
+        let _ = reply.waited.send(remaining.clone());
         self.waiters.push(Waiter {
-            done,
+            done: reply.done,
             missed: Vec::new(),
             deadline,
             start: false,
@@ -1517,12 +1533,12 @@ impl Queue {
             } => self.add_waiter(done, deadline, start),
             Request::AskWait {
                 queries: asked,
-                done,
+                reply,
                 deadline,
-            } => self.ask_and_wait(filter, asked, done, deadline),
+            } => self.ask_and_wait(filter, asked, reply, deadline),
             Request::RefreshWait {
                 extra,
-                done,
+                reply,
                 deadline,
             } => {
                 let all = queries.all();
@@ -1532,7 +1548,7 @@ impl Queue {
                 asked.extend(extra);
                 self.refresh_all(filter, all);
                 self.add(asked[refresh..].iter().cloned());
-                self.wait_for_asked(asked, done, deadline);
+                self.wait_for_asked(asked, reply, deadline);
             }
         }
     }
@@ -2798,9 +2814,11 @@ mod tests {
         queries: &[&'static str],
         deadline: Instant,
     ) -> oneshot::Receiver<Result<SyncResult, Error>> {
+        let (waited, _) = oneshot::channel();
         let (done, waiting) = oneshot::channel();
         let queries = queries.iter().copied().map(Cow::Borrowed).collect();
-        queue.ask_and_wait(&mut DuplicateFilter::new(), queries, done, deadline);
+        let reply = AskReply { waited, done };
+        queue.ask_and_wait(&mut DuplicateFilter::new(), queries, reply, deadline);
         waiting
     }
 
@@ -2838,11 +2856,12 @@ mod tests {
         let line = "INFSIGRES I 4K";
         assert!(filter.accept(line));
         assert!(!filter.accept(line));
+        let (waited, mut waited_list) = oneshot::channel();
         let (done, _waiting) = oneshot::channel();
         let extra = ["MU?", "XC ?"].map(Cow::Borrowed).to_vec();
         let request = Request::RefreshWait {
             extra,
-            done,
+            reply: AskReply { waited, done },
             deadline: Instant::now() + Duration::from_secs(9),
         };
         queue.handle(&mut filter, queries, request);
@@ -2858,6 +2877,8 @@ mod tests {
         let mut once: Vec<_> = all.iter().cloned().collect();
         once.push(Cow::Borrowed("XC ?"));
         assert_eq!(asked.remaining, once);
+        // The caller gets the same list when the wait begins.
+        assert_eq!(waited_list.try_recv().unwrap(), once);
     }
 
     #[tokio::test(start_paused = true)]

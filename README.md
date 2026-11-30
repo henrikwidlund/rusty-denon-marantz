@@ -745,10 +745,10 @@ changing, for example a Dirac filter that blocks tone control.
 does not know. `telnet_refresh_group` and `Ask::Group` ask a whole group.
 
 `telnet_ask_wait` asks like `telnet_ask` and waits until these queries are
-answered, up to a time limit. It gives the queries without an answer, and tells
-if the time limit came first. Read the answer lines with `telnet_events`.
-`telnet_refresh_wait` does the same for all queries of `telnet_refresh`, plus
-the queries that it is given.
+answered, up to a time limit. It gives the queries that it waited for and the
+ones without an answer, and tells if the time limit came first. Read the answer
+lines with `telnet_events`. `telnet_refresh_wait` does the same for all queries
+of `telnet_refresh`, plus the queries that it is given.
 `answered_query`, `is_list_end` and `answer_shape` in
 `denon_marantz_proto::telnet` tell which query a line answers and how an answer
 ends.

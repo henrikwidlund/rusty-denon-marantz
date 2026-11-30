@@ -780,6 +780,13 @@ async fn ask_sends_nothing_if_one_entry_is_not_valid() {
     assert_eq!(sent(&telnet).len(), before);
 }
 
+/// Checks that a wait for `waited` ended with each of them answered.
+fn assert_answered(result: &AskWait, waited: &[&str]) {
+    assert_eq!(result.waited, waited);
+    assert_eq!(result.unanswered, Vec::<String>::new());
+    assert!(!result.timed_out);
+}
+
 #[tokio::test]
 async fn ask_wait_gives_the_queries_without_an_answer() {
     let telnet = FakeTelnet::start().await;
@@ -792,6 +799,7 @@ async fn ask_wait_gives_the_queries_without_an_answer() {
     let asks = [Query::Mute.into(), Ask::Raw("XYZ ?")];
     let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::from_secs(5)), answer);
     let missed = missed.unwrap();
+    assert_eq!(missed.waited, ["MU?", "XYZ ?"]);
     assert_eq!(missed.unanswered, ["XYZ ?"]);
     assert!(!missed.timed_out);
     // The answer came before the wait ended.
@@ -826,6 +834,7 @@ async fn ask_wait_with_a_zero_limit_gives_the_queries_and_still_asks_them() {
         .await
         .unwrap();
     assert_eq!(open.unanswered, ["MU?", "XYZ ?"]);
+    assert_eq!(open.waited, open.unanswered);
     assert!(open.timed_out);
     wait_sent(&telnet, &["MU?", "XYZ ?"]).await;
     // The answer comes as an event.
@@ -835,6 +844,18 @@ async fn ask_wait_with_a_zero_limit_gives_the_queries_and_still_asks_them() {
         .unwrap()
         .unwrap();
     assert_eq!((event.event, &*event.parameter), (Event::Mu, "OFF"));
+}
+
+#[tokio::test]
+async fn ask_wait_does_not_wait_for_a_query_that_is_only_a_question_mark() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let open = avr
+        .telnet_ask_wait(&[Ask::Raw("?"), Query::Mute.into()], Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(open.waited, ["MU?"]);
+    assert_eq!(open.unanswered, ["MU?"]);
 }
 
 #[tokio::test]
@@ -855,7 +876,7 @@ async fn ask_wait_with_a_huge_limit_waits_for_the_answer() {
     };
     let asks = [Query::Mute.into()];
     let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::MAX), answer);
-    assert_eq!(missed.unwrap(), AskWait::default());
+    assert_answered(&missed.unwrap(), &["MU?"]);
 }
 
 #[tokio::test]
@@ -881,6 +902,7 @@ async fn refresh_wait_asks_and_gives_the_offered_queries_of_a_group() {
     let mut expected = vec![power];
     expected.extend(names_queries());
     assert_eq!(open.unanswered, expected);
+    assert_eq!(open.waited, expected);
     assert_sent_after(&telnet, before, &expected).await;
 }
 
@@ -950,7 +972,7 @@ async fn refresh_wait_waits_for_the_last_answer(power_first: bool) {
         () = first_answered => {}
     }
     telnet.send(second.as_bytes());
-    assert_eq!(wait.await.unwrap(), AskWait::default());
+    assert_answered(&wait.await.unwrap(), &[&power, "MU?"]);
 }
 
 #[tokio::test]
@@ -969,6 +991,7 @@ async fn refresh_wait_with_a_zero_limit_gives_each_query_once() {
     assert_eq!(open.unanswered.last().unwrap(), "XYZ ?");
     let refresh = 1 + current_state_queries().count();
     assert_eq!(open.unanswered.len(), refresh + 1);
+    assert_eq!(open.waited, open.unanswered);
 }
 
 #[tokio::test]
@@ -1016,7 +1039,7 @@ async fn huge_times_in_the_config_keep_the_connection_working() {
     };
     let asks = [Query::Mute.into()];
     let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::from_secs(5)), answer);
-    assert_eq!(missed.unwrap(), AskWait::default());
+    assert_answered(&missed.unwrap(), &["MU?"]);
 }
 
 #[tokio::test]
@@ -1050,6 +1073,7 @@ async fn ask_wait_gives_the_open_queries_at_its_limit() {
     .await
     .unwrap()
     .unwrap();
+    assert_eq!(missed.waited, ["XYZ ?"]);
     assert_eq!(missed.unanswered, ["XYZ ?"]);
     assert!(missed.timed_out);
 }

@@ -2229,15 +2229,16 @@ impl Avr {
     /// As [`Avr::telnet_ask`], and then waits until each of these queries is
     /// answered, or counts as not answered after
     /// [`TelnetConfig::answer_quiet`], or until `limit`. Gives the queries
-    /// that were not answered by then, each once, and tells if `limit` came
-    /// first. Some receivers never answer some queries.
+    /// that it waited for and the ones that were not answered by then, each
+    /// once, and tells if `limit` came first. Some receivers never answer
+    /// some queries.
     ///
     /// It does not wait for the other queries in the queue. A line answers a
     /// query as [`answered_query`] finds it among all written queries, and a
     /// list is answered by its `END` line, see [`is_list_end`]. After the last
     /// answer it waits a short time for more lines of these queries, for
-    /// example the second line of `TR?`. A query that is only `?` is asked,
-    /// but not given.
+    /// example the second line of `TR?`. A query with no text before its `?`
+    /// is asked, but not given.
     ///
     /// The answers are not collected: read the lines with
     /// [`Avr::telnet_events`], subscribed before this call. Queries that are
