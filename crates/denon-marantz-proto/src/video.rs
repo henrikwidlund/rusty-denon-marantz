@@ -40,6 +40,9 @@ impl HdmiUpscaler {
 
 /// The video settings of a receiver. A value is `None` until the receiver
 /// reports it. A receiver only reports the settings that it has.
+///
+/// Which receivers have a setting: see the variant of [`VideoSettingValue`]
+/// with the same name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VideoSettings {
     /// Video processing mode.
@@ -48,11 +51,11 @@ pub struct VideoSettings {
     pub hdmi_output: Option<HdmiOutput>,
     /// Where the HDMI audio is decoded.
     pub hdmi_audio: Option<HdmiAudioDecode>,
-    /// Aspect ratio. Older receivers only.
+    /// Aspect ratio.
     pub aspect_ratio: Option<AspectRatio>,
-    /// Vertical stretch is on. Older receivers only.
+    /// Vertical stretch is on.
     pub vertical_stretch: Option<bool>,
-    /// Resolution of the analog to HDMI conversion. Older receivers only.
+    /// Resolution of the analog to HDMI conversion.
     pub resolution: Option<VideoResolution>,
     /// HDMI upscaler.
     pub hdmi_upscaler: Option<HdmiUpscaler>,
@@ -116,11 +119,13 @@ pub enum VideoSettingValue {
     HdmiOutput(HdmiOutput),
     /// Sets where the HDMI audio is decoded.
     HdmiAudio(HdmiAudioDecode),
-    /// Sets the aspect ratio.
+    /// Sets the aspect ratio. Older receivers only.
     AspectRatio(AspectRatio),
-    /// Turns the vertical stretch on (`true`) or off (`false`).
+    /// Turns the vertical stretch on (`true`) or off (`false`). Older receivers
+    /// only.
     VerticalStretch(bool),
-    /// Sets the resolution of the analog to HDMI conversion.
+    /// Sets the resolution of the analog to HDMI conversion. Older receivers
+    /// only.
     Resolution(VideoResolution),
     /// Sets the HDMI upscaler.
     HdmiUpscaler(HdmiUpscaler),

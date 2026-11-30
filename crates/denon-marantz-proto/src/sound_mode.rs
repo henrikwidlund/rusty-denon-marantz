@@ -1,5 +1,7 @@
 //! Sound mode groups and the raw modes reported by receivers.
 
+use crate::telnet::Query;
+
 code_enum! {
     /// Sound mode group. The code is the name sent to select the mode.
     pub enum SoundModeGroup {
@@ -277,11 +279,7 @@ impl SoundModeGroup {
     /// Guesses the group of an unknown raw sound mode from words in its name.
     #[must_use]
     pub fn guess_from_raw(raw: &str) -> Option<Self> {
-        let has = |word: &str| {
-            raw.as_bytes()
-                .windows(word.len())
-                .any(|w| w.eq_ignore_ascii_case(word.as_bytes()))
-        };
+        let has = |word: &str| contains_ignore_case(raw, word);
         if has("DTS") {
             Some(Self::DtsSurround)
         } else if has("DOLBY") {
@@ -296,6 +294,101 @@ impl SoundModeGroup {
             None
         }
     }
+}
+
+/// The sound mode settings that a receiver answers in a sound mode, see
+/// [`SoundModeUse::answers`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SoundModeUse(ModeKind);
+
+/// The kinds of sound modes that differ in [`SoundModeUse::answers`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ModeKind {
+    /// No sound mode, or one that this library does not know.
+    Unknown,
+    /// A mode with a room size: Rock Arena, Jazz Club, Mono Movie, Video Game,
+    /// Super Stadium, Classic Concert, Wide Screen and the Auro modes.
+    RoomSize,
+    /// A Dolby `PLII` Music mode.
+    ProLogicMusic,
+    /// A DTS Neo:6 Music mode.
+    Neo6Music,
+    /// A DTS Neo:X Music mode.
+    NeoXMusic,
+    /// Any other known mode.
+    Other,
+}
+
+impl SoundModeUse {
+    /// The use of the raw sound mode as the receiver reports it with `MS`,
+    /// for example [`ZoneState::sound_mode`](crate::ZoneState::sound_mode).
+    /// `None` and a mode that [`SoundModeGroup::from_raw`] does not know give
+    /// a use that answers all queries.
+    #[must_use]
+    pub fn of(sound_mode: Option<&str>) -> Self {
+        use SoundModeGroup as G;
+        let Some(raw) = sound_mode else {
+            return Self(ModeKind::Unknown);
+        };
+        let has = |word: &str| contains_ignore_case(raw, word);
+        Self(match SoundModeGroup::from_raw(raw) {
+            None => ModeKind::Unknown,
+            Some(
+                G::RockArena
+                | G::JazzClub
+                | G::MonoMovie
+                | G::VideoGame
+                | G::SuperStadium
+                | G::ClassicConcert
+                | G::WideScreen
+                | G::Auro3d
+                | G::Auro2dSurround,
+            ) => ModeKind::RoomSize,
+            Some(G::Music) if has("PL2") || has("PLII") => ModeKind::ProLogicMusic,
+            Some(G::Music) if has("NEO:6") => ModeKind::Neo6Music,
+            Some(G::Music) if has("NEO:X") => ModeKind::NeoXMusic,
+            Some(_) => ModeKind::Other,
+        })
+    }
+
+    /// Returns false if the receiver does not answer the query in this sound
+    /// mode:
+    ///
+    /// - `PSRSZ` (room size): only in Rock Arena, Jazz Club, Mono Movie, Video
+    ///   Game, Super Stadium, Classic Concert, Wide Screen and the Auro modes.
+    /// - `PSPAN`, `PSDIM` and `PSCEN`: only in Dolby `PLII` Music.
+    /// - `PSCEI`: only in DTS Neo:6 Music.
+    /// - `PSCEG`: only in DTS Neo:X Music.
+    /// - `PSCLV`: in no known mode. The specs do not say which modes use it.
+    /// - `PSCEW`: in no known mode. No spec has it. A receiver answers either
+    ///   `PSCEN` or `PSCEW` for the center width.
+    ///
+    /// True for all other queries, and for all queries if the sound mode is
+    /// not known.
+    #[must_use]
+    pub const fn answers(self, query: Query) -> bool {
+        let kind = self.0;
+        if matches!(kind, ModeKind::Unknown) {
+            return true;
+        }
+        match query {
+            Query::RoomSize => matches!(kind, ModeKind::RoomSize),
+            Query::Panorama | Query::Dimension | Query::CenterWidth => {
+                matches!(kind, ModeKind::ProLogicMusic)
+            }
+            Query::CenterImage => matches!(kind, ModeKind::Neo6Music),
+            Query::CenterGain => matches!(kind, ModeKind::NeoXMusic),
+            Query::CenterLevel | Query::CenterWidthCew => false,
+            _ => true,
+        }
+    }
+}
+
+/// Returns true if `text` has `word`, ignoring ASCII case.
+fn contains_ignore_case(text: &str, word: &str) -> bool {
+    text.as_bytes()
+        .windows(word.len())
+        .any(|part| part.eq_ignore_ascii_case(word.as_bytes()))
 }
 
 /// Compares the words, ignoring ASCII case and the white space around them.
@@ -321,6 +414,94 @@ mod tests {
         assert!(words_eq_ignore_case("Dolby  Atmos", "dolby\tatmos "));
         assert!(!words_eq_ignore_case("Dolby Atmos", "Dolby"));
         assert!(!words_eq_ignore_case("Dolby", "Dolby Atmos"));
+    }
+
+    /// The queries that [`SoundModeUse::answers`] can refuse, and `PSCES ?`
+    /// that it always answers.
+    const MODE_QUERIES: [Query; 9] = [
+        Query::RoomSize,
+        Query::Panorama,
+        Query::Dimension,
+        Query::CenterWidth,
+        Query::CenterWidthCew,
+        Query::CenterImage,
+        Query::CenterGain,
+        Query::CenterLevel,
+        Query::CenterSpread,
+    ];
+
+    /// The queries of [`MODE_QUERIES`] that the mode answers.
+    fn answered(mode: Option<&str>) -> Vec<Query> {
+        let used = SoundModeUse::of(mode);
+        MODE_QUERIES
+            .into_iter()
+            .filter(|query| used.answers(*query))
+            .collect()
+    }
+
+    #[test]
+    fn sound_modes_answer_the_settings_that_they_use() {
+        use Query as Q;
+        let music = [Q::Panorama, Q::Dimension, Q::CenterWidth];
+        for mode in [
+            "STEREO",
+            "MCH STEREO",
+            "MATRIX",
+            "NEURAL:X",
+            "DOLBY AUDIO-DSUR",
+            "DIRECT",
+            "VIRTUAL",
+            "MUSIC",
+        ] {
+            assert_eq!(answered(Some(mode)), [Q::CenterSpread], "{mode}");
+        }
+        for mode in [
+            "ROCK ARENA",
+            "Jazz  Club",
+            "MONO MOVIE",
+            "VIDEO GAME",
+            "SUPER STADIUM",
+            "CLASSIC CONCERT",
+            "WIDE SCREEN",
+            "AURO3D",
+            "AURO2DSURR",
+        ] {
+            assert_eq!(
+                answered(Some(mode)),
+                [Q::RoomSize, Q::CenterSpread],
+                "{mode}"
+            );
+        }
+        for mode in ["DOLBY PL2 M", "PLIIX MUSIC", "dolby plii ms", "DTS+PL2X M"] {
+            let mut expected = music.to_vec();
+            expected.push(Q::CenterSpread);
+            assert_eq!(answered(Some(mode)), expected, "{mode}");
+        }
+        for mode in ["DTS NEO:6 M", "DTS NEO:6 MUSIC"] {
+            assert_eq!(
+                answered(Some(mode)),
+                [Q::CenterImage, Q::CenterSpread],
+                "{mode}"
+            );
+        }
+        for mode in ["DTS NEO:X M", "M CH IN+NEO:X M"] {
+            assert_eq!(
+                answered(Some(mode)),
+                [Q::CenterGain, Q::CenterSpread],
+                "{mode}"
+            );
+        }
+        // Movie and game modes of the same decoders do not use the settings.
+        for mode in ["DOLBY PL2 C", "DTS NEO:6 C", "DTS NEO:X G"] {
+            assert_eq!(answered(Some(mode)), [Q::CenterSpread], "{mode}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_sound_mode_answers_all() {
+        for mode in [None, Some(""), Some("NEW MODE"), Some("ROCK ARENA X")] {
+            assert_eq!(answered(mode), MODE_QUERIES, "{mode:?}");
+        }
     }
 
     #[test]

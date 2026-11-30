@@ -907,6 +907,36 @@ async fn refresh_wait_asks_and_gives_the_offered_queries_of_a_group() {
 }
 
 #[tokio::test]
+async fn ask_wait_skips_group_queries_that_the_sound_mode_does_not_answer() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let mut events = avr.telnet_events();
+    telnet.send(b"MSSTEREO\r");
+    timeout(Duration::from_secs(2), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        avr.snapshot().zone(Zone::Main).sound_mode.as_deref(),
+        Some("STEREO")
+    );
+    let sound = [QueryGroup::Sound.into()];
+    let open = avr.telnet_ask_wait(&sound, Duration::ZERO).await.unwrap();
+    let has = |open: &AskWait, text: &str| open.waited.iter().any(|query| query == text);
+    // Stereo uses neither room size nor center level.
+    assert!(!has(&open, "PSRSZ ?"));
+    assert!(!has(&open, "PSCLV ?"));
+    assert!(has(&open, "PSBAS ?"));
+    // They are still asked.
+    wait_sent(&telnet, &["PSRSZ ?", "PSCLV ?"]).await;
+    // A named query is waited for in every sound mode.
+    let named = [QueryGroup::Sound.into(), Query::RoomSize.into()];
+    let open = avr.telnet_ask_wait(&named, Duration::ZERO).await.unwrap();
+    assert!(has(&open, "PSRSZ ?"));
+    assert!(!has(&open, "PSCLV ?"));
+}
+
+#[tokio::test]
 async fn ask_wait_for_a_group_without_offered_queries_sends_nothing() {
     let telnet = FakeTelnet::start().await;
     let avr = connected_without_queries(&telnet).await;

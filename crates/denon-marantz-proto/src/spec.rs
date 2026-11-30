@@ -57,6 +57,10 @@ pub enum SpecFeature {
     NetworkAudio,
     /// `SD7.1IN` and `PSLFL`: the 7.1 channel input and its LFE level.
     SevenOneIn,
+    /// `PSCEG`: the center gain of the DTS Neo:X Music mode.
+    CenterGain,
+    /// `PSCLV`: the center level. Only specs of receivers with HEOS list it.
+    CenterLevel,
 }
 
 /// Bits of [`SpecFeature::generations`].
@@ -81,6 +85,8 @@ impl SpecFeature {
         Self::SourceMenu,
         Self::NetworkAudio,
         Self::SevenOneIn,
+        Self::CenterGain,
+        Self::CenterLevel,
     ];
 
     /// The generations whose specs list the feature for at least one model.
@@ -94,6 +100,8 @@ impl SpecFeature {
             Self::SurroundBackMode => D13,
             Self::DynamicCompression | Self::SourceMenu => M13,
             Self::AutoFlagDetect => 0,
+            Self::CenterGain => M13 | D15,
+            Self::CenterLevel => CURRENT,
             Self::DialogLevel => D15,
             Self::SevenOneIn => M13 | D15 | CURRENT,
         }
@@ -222,6 +230,8 @@ impl Query {
             Self::HeightGain => F::HeightGain,
             Self::DialogLevel => F::DialogLevel,
             Self::InstaPrevue => F::InstaPrevue,
+            Self::CenterGain => F::CenterGain,
+            Self::CenterLevel => F::CenterLevel,
             _ => return None,
         })
     }
@@ -277,8 +287,10 @@ mod tests {
             SpecFeature::SourceMenu => 10,
             SpecFeature::NetworkAudio => 11,
             SpecFeature::SevenOneIn => 12,
+            SpecFeature::CenterGain => 13,
+            SpecFeature::CenterLevel => 14,
         };
-        assert_eq!(SpecFeature::ALL.len(), 13);
+        assert_eq!(SpecFeature::ALL.len(), 15);
         for (i, feature) in SpecFeature::ALL.iter().enumerate() {
             assert_eq!(index(*feature), i, "{feature:?}");
         }
@@ -294,7 +306,7 @@ mod tests {
     #[test]
     fn matrix_follows_the_specs() {
         use SpecFeature as F;
-        let rows: [(F, [bool; 4]); 13] = [
+        let rows: [(F, [bool; 4]); 15] = [
             (F::ProLogicMode, [true, true, true, false]),
             (F::AudysseyDsx, [true, true, true, false]),
             (F::HeightGain, [true, true, true, false]),
@@ -308,6 +320,8 @@ mod tests {
             (F::EffectSpeakersOff, [true, true, false, false]),
             (F::DialogLevel, [false, false, true, false]),
             (F::SevenOneIn, [false, true, true, true]),
+            (F::CenterGain, [false, true, true, false]),
+            (F::CenterLevel, [false, false, false, true]),
         ];
         assert_eq!(rows.len(), SpecFeature::ALL.len());
         for (feature, expected) in rows {
@@ -339,6 +353,15 @@ mod tests {
             ("PSLFL 05", Some(F::SevenOneIn)),
             ("PSLFE 05", None),
             ("PSDIL ON", Some(F::DialogLevel)),
+            ("PSPAN ON", None),
+            ("PSDIM 03", None),
+            ("PSCEN 07", None),
+            ("PSCEW 07", None),
+            ("PSCEI 10", None),
+            ("PSCES ON", None),
+            ("PSCEG 10", Some(F::CenterGain)),
+            ("PSCLV 50", Some(F::CenterLevel)),
+            ("PSRSZ M", None),
             ("NS9A", None),
         ] {
             assert_eq!(spec_feature_of_line(line), feature, "{line}");
@@ -347,6 +370,14 @@ mod tests {
         assert!(G::Denon2015.allows("PSMODE: ?"));
         assert!(G::Current.allows("MV?"));
         assert!(G::Current.allows("XX ?"));
+        assert!(G::Current.allows("PSPAN ?"));
+        assert!(!G::Current.allows("PSCEG ?"));
+        assert!(!G::Denon2013.allows("PSCEG ?"));
+        assert!(G::Current.allows("PSCLV ?"));
+        assert!(!G::Denon2015.allows("PSCLV ?"));
+        assert!(G::Denon2015.allows("PSCEG ?"));
+        assert!(G::Current.allows("PSCEW ?"));
+        assert!(G::Current.allows("PSRSZ ?"));
         assert!(!G::Current.allows_line("PSDSX ONHW"));
         assert!(G::Current.allows_line("MV50"));
     }
@@ -380,6 +411,8 @@ mod tests {
             "MNPRV ON",
             "MNSRC ON",
             "SD7.1IN",
+            "PSCEG 10",
+            "PSCLV 50",
         ];
         for feature in SpecFeature::ALL {
             let found = lines

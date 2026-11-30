@@ -243,7 +243,9 @@ pub struct StartReport {
     /// [`Avr::telnet_ask`] as [`Ask::Raw`](crate::Ask::Raw). Queries that the
     /// connection asks by itself, for example for a signal check, are not in
     /// it. A query whose answer comes late, but before the report, is not in
-    /// it.
+    /// it. It can have queries of sound settings that the current sound mode
+    /// does not answer, see
+    /// [`SoundModeUse`](denon_marantz_proto::SoundModeUse).
     pub telnet_not_answered: Vec<Cow<'static, str>>,
     /// What the start did with the HEOS connection. Neither wait waits for
     /// HEOS.

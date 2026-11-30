@@ -48,7 +48,8 @@ code_enum! {
 }
 
 code_enum! {
-    /// DAC filter mode (Marantz).
+    /// DAC filter mode, see
+    /// [`SoundSettingValue::DacFilter`](crate::SoundSettingValue::DacFilter).
     pub enum DacFilter {
         Mode1 = "MODE1", "Mode 1";
         Mode2 = "MODE2", "Mode 2";
@@ -130,7 +131,8 @@ impl InputModeState {
 }
 
 code_enum! {
-    /// Aspect ratio of the picture. Older receivers only.
+    /// Aspect ratio of the picture, see
+    /// [`VideoSettingValue::AspectRatio`](crate::VideoSettingValue::AspectRatio).
     pub enum AspectRatio {
         Normal = "NRM", "Normal (4:3)";
         Full = "FUL", "Full (16:9)";
@@ -153,8 +155,8 @@ code_enum! {
 }
 
 code_enum! {
-    /// Front speaker output. The receiver needs "Amp assign = Front B" in its
-    /// setup.
+    /// Front speaker output, see
+    /// [`SoundSettingValue::FrontSpeakers`](crate::SoundSettingValue::FrontSpeakers).
     pub enum FrontSpeakers {
         A = "SPA", "Speaker A";
         B = "SPB", "Speaker B";
@@ -357,7 +359,7 @@ code_enum! {
 }
 
 code_enum! {
-    /// MDAX level (Marantz).
+    /// MDAX level, see [`SoundSettingValue::Mdax`](crate::SoundSettingValue::Mdax).
     pub enum Mdax {
         Off = "OFF", "Off";
         Low = "LOW", "Low";
@@ -404,7 +406,8 @@ code_enum! {
 }
 
 code_enum! {
-    /// Dynamic compression (D.COMP). Older receivers only.
+    /// Dynamic compression (D.COMP), see
+    /// [`SoundSettingValue::DynamicCompression`](crate::SoundSettingValue::DynamicCompression).
     pub enum DynamicCompression {
         Off = "OFF", "Off";
         Low = "LOW", "Low";
@@ -414,7 +417,8 @@ code_enum! {
 }
 
 code_enum! {
-    /// Mode of Dolby `PLII`, `PLIIx`, `PLIIz` and DTS Neo. Older receivers only.
+    /// Mode of Dolby `PLII`, `PLIIx`, `PLIIz` and DTS Neo, see
+    /// [`SoundSettingValue::ProLogicMode`](crate::SoundSettingValue::ProLogicMode).
     pub enum ProLogicMode {
         Cinema = "CINEMA", "Cinema";
         Music = "MUSIC", "Music";
@@ -425,7 +429,8 @@ code_enum! {
 }
 
 code_enum! {
-    /// Mode of the surround back speakers. Older receivers only.
+    /// Mode of the surround back speakers, see
+    /// [`SoundSettingValue::SurroundBackMode`](crate::SoundSettingValue::SurroundBackMode).
     pub enum SurroundBackMode {
         Off = "OFF", "Off";
         On = "ON", "On";

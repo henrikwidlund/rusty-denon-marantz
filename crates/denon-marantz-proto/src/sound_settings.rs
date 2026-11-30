@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// The name that a receiver uses for the center width: `PSCEN` in the protocol
-/// spec and on older receivers, `PSCEW` on current receivers.
+/// specs, `PSCEW` on some current receivers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CenterWidthName {
     /// `PSCEN`.
@@ -62,6 +62,9 @@ const MAX_OTHER: usize = 256;
 /// The sound settings of a receiver. A value is `None` until the receiver
 /// reports it. A setting that has a name or a value that this library does not
 /// know is kept as text in [`other`](Self::other).
+///
+/// Which receivers have a setting: see the variant of [`SoundSettingValue`]
+/// with the same name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SoundSettings {
     /// Audio restorer.
@@ -88,9 +91,9 @@ pub struct SoundSettings {
     pub auro_matic_strength: Option<u8>,
     /// Speakers used for the effect channels.
     pub effect_speakers: Option<EffectSpeakerSelection>,
-    /// MDAX level. Marantz receivers only.
+    /// MDAX level.
     pub mdax: Option<Mdax>,
-    /// DAC filter. Marantz receivers only.
+    /// DAC filter.
     pub dac_filter: Option<DacFilter>,
     /// IMAX mode.
     pub imax: Option<ImaxMode>,
@@ -140,17 +143,15 @@ pub struct SoundSettings {
     pub delay_time: Option<u16>,
     /// Audio delay in ms, from 0 to 500.
     pub audio_delay: Option<u16>,
-    /// Front speaker output. Receivers with "Amp assign = Front B" only.
+    /// Front speaker output.
     pub front_speakers: Option<FrontSpeakers>,
-    /// The effect is on. Older receivers only.
+    /// The effect is on.
     pub effect: Option<bool>,
     /// Effect level, from 1 to 15.
     pub effect_level: Option<u8>,
-    /// Center image in tenths, from 0 to 10 (0.0 to 1.0). Older receivers
-    /// only.
+    /// Center image in tenths, from 0 to 10 (0.0 to 1.0).
     pub center_image: Option<u8>,
-    /// Center gain in tenths, from 0 to 10 (0.0 to 1.0). Older
-    /// receivers only.
+    /// Center gain in tenths, from 0 to 10 (0.0 to 1.0).
     pub center_gain: Option<u8>,
     /// The tactile transducer is on.
     pub tactile_transducer: Option<bool>,
@@ -164,31 +165,27 @@ pub struct SoundSettings {
     /// Channel level of the tactile transducer (`CVTTR`). It is not the same
     /// value as [`SoundSettings::tactile_level`].
     pub tactile_channel_level: Option<ChannelLevel>,
-    /// The front height output is on. Marantz and older Denon receivers
-    /// only.
+    /// The front height output is on.
     pub front_height: Option<bool>,
-    /// Mode of Dolby `PLII`, `PLIIx`, `PLIIz` and DTS Neo. Older receivers
-    /// only.
+    /// Mode of Dolby `PLII`, `PLIIx`, `PLIIz` and DTS Neo.
     pub pro_logic_mode: Option<ProLogicMode>,
-    /// Mode of the surround back speakers. Older receivers only.
+    /// Mode of the surround back speakers.
     pub surround_back_mode: Option<SurroundBackMode>,
-    /// Dynamic compression (D.COMP). Older receivers only.
+    /// Dynamic compression (D.COMP).
     pub dynamic_compression: Option<DynamicCompression>,
-    /// Auto flag detect mode (AFDM) is on. Older receivers only.
+    /// Auto flag detect mode (AFDM) is on.
     pub auto_flag_detect: Option<bool>,
-    /// Dialog Level Adjust is on. Older receivers only.
+    /// Dialog Level Adjust is on.
     pub dialog_level_adjust: Option<bool>,
-    /// Dialog level in dB, from -12 to 12. Older receivers only.
+    /// Dialog level in dB, from -12 to 12.
     pub dialog_level: Option<i8>,
-    /// Audyssey DSX. Older receivers only.
+    /// Audyssey DSX.
     pub audyssey_dsx: Option<AudysseyDsx>,
-    /// Stage width of Audyssey DSX in dB, from -10 to 10. Older receivers
-    /// only.
+    /// Stage width of Audyssey DSX in dB, from -10 to 10.
     pub stage_width: Option<i8>,
-    /// Stage height of Audyssey DSX in dB, from -10 to 10. Older receivers
-    /// only.
+    /// Stage height of Audyssey DSX in dB, from -10 to 10.
     pub stage_height: Option<i8>,
-    /// Height gain of Dolby `PLIIz`. Older receivers only.
+    /// Height gain of Dolby `PLIIz`.
     pub height_gain: Option<PliizHeightGain>,
     /// Settings that have a name or a value that this library does not know.
     /// The key is the name without `PS`, the value is the text that follows
@@ -325,7 +322,7 @@ impl SoundSettings {
         }
     }
 
-    /// Settings of older receivers, and the front height output. `None` if
+    /// Settings of older receivers. `None` if
     /// the name or the value is not known.
     fn apply_older(&mut self, name: &str, value: &str) -> Option<bool> {
         match name {
@@ -435,15 +432,17 @@ pub enum SoundSettingValue {
     },
     /// LFE level, as dB below 0 dB, from 0 to 10.
     LfeLevel(u8),
-    /// Level of the center speaker.
+    /// Level of the center speaker. Some receivers with HEOS only.
     CenterLevel(ChannelLevel),
     /// Center spread.
     CenterSpread(bool),
-    /// Center width, from 0 to 7, with the name `PSCEN` of the protocol spec.
+    /// Center width, from 0 to 7, with the name `PSCEN` of the protocol specs.
     CenterWidth(u8),
-    /// Center width, from 0 to 7, with the name `PSCEW` of current receivers.
+    /// Center width, from 0 to 7, with the name `PSCEW` of some current
+    /// receivers.
     CenterWidthCew(u8),
-    /// Front speaker output.
+    /// Front speaker output. The receiver needs "Amp assign = Front B" in its
+    /// setup.
     FrontSpeakers(FrontSpeakers),
     /// Speaker preset.
     SpeakerPreset(SpeakerPreset),
@@ -481,8 +480,7 @@ pub enum SoundSettingValue {
     Effect(bool),
     /// Effect level, from 1 to 15.
     EffectLevel(u8),
-    /// Center image in tenths, from 0 to 10 (0.0 to 1.0). Older receivers
-    /// only.
+    /// Center image in tenths, from 0 to 10 (0.0 to 1.0).
     CenterImage(u8),
     /// Center gain in tenths, from 0 to 10 (0.0 to 1.0). Older
     /// receivers only.
@@ -511,7 +509,7 @@ pub enum SoundSettingValue {
     BassSync(u8),
     /// Dialog control in dB, from 0 to 6.
     DialogControl(u8),
-    /// Delay time in ms, from 0 to 300.
+    /// Delay time in ms, from 0 to 300. Denon receivers only.
     DelayTime(u16),
     /// Audio delay in ms, from 0 to 500.
     AudioDelay(u16),
@@ -534,8 +532,8 @@ pub enum SoundSettingValue {
     ProLogicMode(ProLogicMode),
     /// Mode of the surround back speakers. Older receivers only.
     SurroundBackMode(SurroundBackMode),
-    /// Front height output on (`true`) or off (`false`). Marantz and older
-    /// Denon receivers only.
+    /// Front height output on (`true`) or off (`false`). Older receivers
+    /// only.
     FrontHeight(bool),
     /// Dynamic compression (D.COMP). Older receivers only.
     DynamicCompression(DynamicCompression),
@@ -734,12 +732,15 @@ impl SoundSettingValue {
 
 #[allow(clippy::unnecessary_wraps)] // Same type as the number writers, so each arm is one call.
 /// A setting that the receiver raises or lowers by one step of its own.
+///
+/// Which receivers have a setting: see the variant of [`SoundSettingValue`]
+/// with the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SoundStep {
     /// Audio delay (lip sync).
     AudioDelay,
-    /// Delay time. Denon receivers only.
+    /// Delay time.
     DelayTime,
     /// Dialog control.
     DialogControl,
@@ -761,15 +762,15 @@ pub enum SoundStep {
     SubwooferLevel(u8),
     /// Effect level.
     EffectLevel,
-    /// Center image. Older receivers only.
+    /// Center image.
     CenterImage,
-    /// Center gain. Older receivers only.
+    /// Center gain.
     CenterGain,
-    /// Dialog level. Older receivers only.
+    /// Dialog level.
     DialogLevel,
-    /// Stage width of Audyssey DSX. Older receivers only.
+    /// Stage width of Audyssey DSX.
     StageWidth,
-    /// Stage height of Audyssey DSX. Older receivers only.
+    /// Stage height of Audyssey DSX.
     StageHeight,
 }
 

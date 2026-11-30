@@ -18,9 +18,11 @@ use std::time::Duration;
 use denon_marantz_proto::telnet::{
     AnswerLine, AnswerTracker, DEVICE_POWER_QUERY, DuplicateFilter, Event, EventZone, LineDecoder,
     MAIN_ZONE_POWER_QUERY, Message, Query, QueryGroup, SignalPart, answer_prefix, answered_query,
-    group_queries, queries, signal_queries,
+    group_queries, queries, query_for_text, signal_queries,
 };
-use denon_marantz_proto::{Brand, DAB_QUERIES, HD_RADIO_QUERIES, Power, TUNER_QUERIES, Zone};
+use denon_marantz_proto::{
+    Brand, DAB_QUERIES, HD_RADIO_QUERIES, Power, SoundModeUse, TUNER_QUERIES, Zone,
+};
 use denon_marantz_shared::host::UrlHost;
 use denon_marantz_shared::task::{Refuse, drop_requests, refusing_requests, until_stopped};
 use denon_marantz_shared::tcp::{self, ConnectError};
@@ -249,7 +251,8 @@ pub enum Ask<'a> {
     Query(Query),
     /// The queries of a group, as [`Avr::telnet_refresh_group`] sends them:
     /// without the queries of values that the receiver does not offer. A
-    /// group can then have no query.
+    /// group can then have no query. A wait does not wait for the queries
+    /// that the current sound mode does not answer, see [`AskWait::waited`].
     ///
     /// [`Avr::telnet_refresh_group`]: crate::Avr::telnet_refresh_group
     Group(QueryGroup),
@@ -264,9 +267,12 @@ pub enum Ask<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AskWait {
-    /// The queries that it waited for, each once, in the order that they
-    /// were asked. A query with no text before its `?` is not waited for. If
-    /// no query of this list was answered, `unanswered` has all of them.
+    /// The queries that it waited for, each once, in the order of the asked
+    /// list. A query with no text before its `?` is not waited for.
+    /// A query of the refresh or of an [`Ask::Group`] is not waited for if
+    /// the receiver does not answer it in the current sound mode, see
+    /// [`SoundModeUse::answers`]. If no query of this list was answered,
+    /// `unanswered` has all of them.
     pub waited: Vec<Cow<'static, str>>,
     /// The queries that were not answered, each once.
     /// [`query_for_text`](denon_marantz_proto::telnet::query_for_text) gives
@@ -352,17 +358,62 @@ enum Request {
     /// Ask the receiver these queries, and tell the caller when they are
     /// answered, or count as not answered, or at `deadline`.
     AskWait {
-        queries: Vec<Cow<'static, str>>,
+        texts: AskTexts,
+        mode: SoundModeUse,
         reply: AskReply,
         deadline: Instant,
     },
     /// As [`Request::Refresh`], then ask `extra`, and tell the caller as
     /// [`Request::AskWait`] does for the refresh queries and `extra`.
     RefreshWait {
-        extra: Vec<Cow<'static, str>>,
+        extra: AskTexts,
+        mode: SoundModeUse,
         reply: AskReply,
         deadline: Instant,
     },
+}
+
+/// Query texts to ask, from [`Ask`] values or a refresh.
+#[derive(Debug, Default)]
+pub(crate) struct AskTexts {
+    /// The query texts, in the order that they are asked.
+    queries: Vec<Cow<'static, str>>,
+    /// One value for each query: true if the caller named it with
+    /// [`Ask::Query`] or [`Ask::Raw`], false if it comes from an
+    /// [`Ask::Group`] or the refresh. See [`Queue::wait_for_asked`].
+    named: Vec<bool>,
+}
+
+impl AskTexts {
+    /// No queries, with room for `capacity` queries.
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            queries: Vec::with_capacity(capacity),
+            named: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// Returns true if there is no query.
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.queries.is_empty()
+    }
+
+    /// The query texts.
+    pub(crate) fn into_queries(self) -> Vec<Cow<'static, str>> {
+        self.queries
+    }
+
+    /// Adds the queries of `other` at the end.
+    fn append(&mut self, other: Self) {
+        self.queries.extend(other.queries);
+        self.named.extend(other.named);
+    }
+
+    /// Adds a query.
+    pub(crate) fn push(&mut self, query: Cow<'static, str>, named: bool) {
+        self.queries.push(query);
+        self.named.push(named);
+    }
 }
 
 /// How the task answers a caller that waits for asked queries.
@@ -688,11 +739,13 @@ impl Telnet {
     /// [`Avr::telnet_ask_wait`](crate::Avr::telnet_ask_wait).
     pub(crate) async fn ask_wait(
         &self,
-        queries: Vec<Cow<'static, str>>,
+        texts: AskTexts,
+        mode: SoundModeUse,
         limit: Duration,
     ) -> Result<AskWait, Error> {
         self.wait_request(limit, |reply, deadline| Request::AskWait {
-            queries,
+            texts,
+            mode,
             reply,
             deadline,
         })
@@ -704,11 +757,13 @@ impl Telnet {
     /// [`Avr::telnet_refresh_wait`](crate::Avr::telnet_refresh_wait).
     pub(crate) async fn refresh_wait(
         &self,
-        extra: Vec<Cow<'static, str>>,
+        extra: AskTexts,
+        mode: SoundModeUse,
         limit: Duration,
     ) -> Result<AskWait, Error> {
         self.wait_request(limit, |reply, deadline| Request::RefreshWait {
             extra,
+            mode,
             reply,
             deadline,
         })
@@ -1480,26 +1535,33 @@ impl Queue {
     fn ask_and_wait(
         &mut self,
         filter: &mut DuplicateFilter,
-        queries: Vec<Cow<'static, str>>,
+        texts: AskTexts,
+        mode: SoundModeUse,
         reply: AskReply,
         deadline: Instant,
     ) {
-        self.ask(filter, queries.iter().cloned());
-        self.wait_for_asked(queries, reply, deadline);
+        self.ask(filter, texts.queries.iter().cloned());
+        self.wait_for_asked(texts, mode, reply, deadline);
     }
 
     /// Adds a caller that waits for these queries only, and tells it which
-    /// queries these are. A query without text is not waited for.
+    /// queries these are. A query without text is not waited for. A query
+    /// that the caller did not name is not waited for if the receiver does
+    /// not answer it in the sound mode, see [`SoundModeUse::answers`].
     fn wait_for_asked(
         &mut self,
-        queries: Vec<Cow<'static, str>>,
+        texts: AskTexts,
+        mode: SoundModeUse,
         reply: AskReply,
         deadline: Instant,
     ) {
         let now = Instant::now();
+        let AskTexts { queries, named } = texts;
         let mut remaining: Vec<Cow<'static, str>> = Vec::with_capacity(queries.len());
-        for query in &queries {
-            if !answer_prefix(query).is_empty() && !remaining.contains(query) {
+        debug_assert_eq!(queries.len(), named.len());
+        for (query, &named) in queries.iter().zip(&named) {
+            let answered = named || query_for_text(query).is_none_or(|known| mode.answers(known));
+            if answered && !answer_prefix(query).is_empty() && !remaining.contains(query) {
                 remaining.push(query.clone());
             }
         }
@@ -1532,23 +1594,27 @@ impl Queue {
                 start,
             } => self.add_waiter(done, deadline, start),
             Request::AskWait {
-                queries: asked,
+                texts,
+                mode,
                 reply,
                 deadline,
-            } => self.ask_and_wait(filter, asked, reply, deadline),
+            } => self.ask_and_wait(filter, texts, mode, reply, deadline),
             Request::RefreshWait {
                 extra,
+                mode,
                 reply,
                 deadline,
             } => {
                 let all = queries.all();
                 let refresh = all.len();
-                let mut asked = Vec::with_capacity(refresh + extra.len());
-                asked.extend(all.iter().cloned());
-                asked.extend(extra);
+                let mut asked = AskTexts::with_capacity(refresh + extra.queries.len());
+                for query in &all {
+                    asked.push(query.clone(), false);
+                }
+                asked.append(extra);
                 self.refresh_all(filter, all);
-                self.add(asked[refresh..].iter().cloned());
-                self.wait_for_asked(asked, reply, deadline);
+                self.add(asked.queries[refresh..].iter().cloned());
+                self.wait_for_asked(asked, mode, reply, deadline);
             }
         }
     }
@@ -2816,10 +2882,20 @@ mod tests {
     ) -> oneshot::Receiver<Result<SyncResult, Error>> {
         let (waited, _) = oneshot::channel();
         let (done, waiting) = oneshot::channel();
-        let queries = queries.iter().copied().map(Cow::Borrowed).collect();
         let reply = AskReply { waited, done };
-        queue.ask_and_wait(&mut DuplicateFilter::new(), queries, reply, deadline);
+        let texts = named_texts(queries);
+        let mode = SoundModeUse::of(None);
+        queue.ask_and_wait(&mut DuplicateFilter::new(), texts, mode, reply, deadline);
         waiting
+    }
+
+    /// The queries as texts that the caller named.
+    fn named_texts(queries: &[&'static str]) -> AskTexts {
+        let mut texts = AskTexts::default();
+        for query in queries {
+            texts.push(Cow::Borrowed(*query), true);
+        }
+        texts
     }
 
     /// A queue where `PSDYNVOL ?` was written, then asked with a wait until
@@ -2858,9 +2934,9 @@ mod tests {
         assert!(!filter.accept(line));
         let (waited, mut waited_list) = oneshot::channel();
         let (done, _waiting) = oneshot::channel();
-        let extra = ["MU?", "XC ?"].map(Cow::Borrowed).to_vec();
         let request = Request::RefreshWait {
-            extra,
+            extra: named_texts(&["MU?", "XC ?"]),
+            mode: SoundModeUse::of(None),
             reply: AskReply { waited, done },
             deadline: Instant::now() + Duration::from_secs(9),
         };
@@ -2879,6 +2955,78 @@ mod tests {
         assert_eq!(asked.remaining, once);
         // The caller gets the same list when the wait begins.
         assert_eq!(waited_list.try_recv().unwrap(), once);
+    }
+
+    /// The queries that a refresh wait with `extra` waits for, while the
+    /// sound mode is `mode`.
+    fn refresh_waited(extra: AskTexts, mode: Option<&str>) -> Vec<Cow<'static, str>> {
+        let queries = test_queries(Brand::Denon, Some(3), "");
+        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let (waited, mut waited_list) = oneshot::channel();
+        let (done, _waiting) = oneshot::channel();
+        let request = Request::RefreshWait {
+            extra,
+            mode: SoundModeUse::of(mode),
+            reply: AskReply { waited, done },
+            deadline: Instant::now() + Duration::from_secs(9),
+        };
+        queue.handle(&mut DuplicateFilter::new(), queries, request);
+        waited_list.try_recv().unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_skips_group_queries_that_the_sound_mode_does_not_answer() {
+        let mut extra = AskTexts::default();
+        for query in ["PSRSZ ?", "PSCEW ?", "PSCES ?"] {
+            extra.push(Cow::Borrowed(query), false);
+        }
+        let has = |list: &[Cow<'static, str>], text: &str| list.iter().any(|q| q == text);
+        // Stereo does not use room size or center width.
+        let waited = refresh_waited(extra, Some("STEREO"));
+        assert!(!has(&waited, "PSRSZ ?"));
+        assert!(!has(&waited, "PSCEW ?"));
+        assert!(has(&waited, "PSCES ?"));
+        assert!(has(&waited, "MU?"));
+        // Rock Arena uses room size.
+        let mut extra = AskTexts::default();
+        extra.push(Cow::Borrowed("PSRSZ ?"), false);
+        assert!(has(&refresh_waited(extra, Some("ROCK ARENA")), "PSRSZ ?"));
+        // A sound mode that is not known waits for all.
+        let mut extra = AskTexts::default();
+        extra.push(Cow::Borrowed("PSRSZ ?"), false);
+        assert!(has(&refresh_waited(extra, None), "PSRSZ ?"));
+        // A named query is waited for in every sound mode, also when a group
+        // asked it first.
+        let mut extra = AskTexts::default();
+        extra.push(Cow::Borrowed("PSRSZ ?"), false);
+        extra.push(Cow::Borrowed("PSRSZ ?"), true);
+        let waited = refresh_waited(extra, Some("STEREO"));
+        assert_eq!(waited.iter().filter(|q| *q == "PSRSZ ?").count(), 1);
+        // Also when the group asks it after the named copy.
+        let mut extra = AskTexts::default();
+        extra.push(Cow::Borrowed("PSRSZ ?"), true);
+        extra.push(Cow::Borrowed("PSRSZ ?"), false);
+        let waited = refresh_waited(extra, Some("STEREO"));
+        assert_eq!(waited.iter().filter(|q| *q == "PSRSZ ?").count(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_asked_wait_skips_only_group_queries() {
+        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let (waited, mut waited_list) = oneshot::channel();
+        let (done, _waiting) = oneshot::channel();
+        let mut texts = named_texts(&["PSRSZ ?"]);
+        texts.push(Cow::Borrowed("PSCEW ?"), false);
+        queue.ask_and_wait(
+            &mut DuplicateFilter::new(),
+            texts,
+            SoundModeUse::of(Some("MCH STEREO")),
+            AskReply { waited, done },
+            Instant::now() + Duration::from_secs(9),
+        );
+        // Both are asked, only the named one is waited for.
+        assert_eq!(queue.background, ["PSRSZ ?", "PSCEW ?"]);
+        assert_eq!(waited_list.try_recv().unwrap(), ["PSRSZ ?"]);
     }
 
     #[tokio::test(start_paused = true)]

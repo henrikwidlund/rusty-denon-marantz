@@ -615,7 +615,10 @@ impl QueryGroup {
     ///    clients show.
     /// 5. [`Device`](Self::Device): dimmer, eco, sleep, standby, remote lock,
     ///    video select, video and picture settings, Bluetooth level.
-    /// 6. [`Sound`](Self::Sound): the sound settings and levels.
+    /// 6. [`Sound`](Self::Sound): the sound settings and levels. Some are
+    ///    only for some receiver generations, see
+    ///    [`SpecFeature`](crate::SpecFeature). Some are only answered in some
+    ///    sound modes, see [`SoundModeUse`](crate::SoundModeUse).
     /// 7. [`Zones`](Self::Zones): the volume settings, levels, tone, high
     ///    pass filter and channel mode of the zones, and the HDMI audio of
     ///    zone 2.
@@ -980,7 +983,7 @@ static QUERIES: [Entry; 153] = [
     both(Sound, Query::SurroundLevel, "PSSURLEV ?"), // Surround level compensation
     both(Sound, Query::Dimension, "PSDIM ?"), // Dimension
     both(Sound, Query::CenterWidth, "PSCEN ?"), // Center width
-    both(Sound, Query::CenterWidthCew, "PSCEW ?"), // Center width, current receivers
+    both(Sound, Query::CenterWidthCew, "PSCEW ?"), // Center width, some current receivers
     both(Sound, Query::Effect, "PSEFF ?"), // Effect
     both(Sound, Query::AudioInputMode, "SD?"), // Audio input mode
     both(Sound, Query::CenterImage, "PSCEI ?"), // Center image

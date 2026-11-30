@@ -43,8 +43,8 @@ reads the state again.
   speaker preset, channel levels, dialog enhancer and other sound settings.
   - Older receivers: Dialog Level Adjust, Audyssey DSX with its stage width
     and height, the Dolby Pro Logic IIz height gain, the Pro Logic mode, the
-    surround back mode, dynamic compression and auto flag detect.
-  - Marantz and older Denon receivers: front height output.
+    surround back mode, dynamic compression, auto flag detect, center gain
+    and front height output.
 - Speakers: crossovers, distances, channel level dials, subwoofer output and
   bass settings, read from the web interface.
 - Sources: names (user, default and automatic), hidden sources and the
@@ -592,10 +592,17 @@ have not run on a receiver:
 - The settings of older receivers: Pro Logic mode (`PSMODE`), surround back
   mode (`PSSB`), dynamic compression (`PSDCO`), auto flag detect (`PSAFD`),
   Dialog Level Adjust (`PSDIL`), Audyssey DSX (`PSDSX`, `PSSTW`, `PSSTH`), the
-  Pro Logic IIz height gain (`PSPHG`), front height output (`PSFH`) and
-  InstaPrevue (`MNPRV`). They follow the Denon protocol specifications of 2011
-  to 2015 and the Marantz one of 2013, and are tested with unit tests only.
+  Pro Logic IIz height gain (`PSPHG`), front height output (`PSFH`),
+  InstaPrevue (`MNPRV`) and center gain (`PSCEG`). They follow the Denon
+  protocol specifications of 2011 to 2015 and the Marantz one of 2013, and are
+  tested with unit tests only.
   The AVC-A10H does not answer `PSFH: ?`.
+- Which sound settings are answered in Super Stadium, Classic Concert, Wide
+  Screen and the `PLII` Music, Neo:6 Music and Neo:X Music modes
+  (`SoundModeUse`). These are based on the settings that each mode uses, not
+  on a test. The AVC-A10H has none of these modes. The specs do not say in
+  which modes center level (`PSCLV`) is answered, so a refresh or group wait
+  does not wait for it while the sound mode is known.
 - Tuner presets in the form A1 to G8, and the 36 network presets of 2014 and
   2015 Denon receivers. They follow the protocol specifications.
 - The network audio controls of older receivers: next, previous, repeat,
@@ -748,7 +755,12 @@ does not know. `telnet_refresh_group` and `Ask::Group` ask a whole group.
 answered, up to a time limit. It gives the queries that it waited for and the
 ones without an answer, and tells if the time limit came first. Read the answer
 lines with `telnet_events`. `telnet_refresh_wait` does the same for all queries
-of `telnet_refresh`, plus the queries that it is given.
+of `telnet_refresh`, plus the queries that it is given. Some sound settings are
+only answered while the sound mode uses them, for example room size (`PSRSZ`)
+in Rock Arena. Queries of the refresh and of `Ask::Group` that the current sound
+mode does not answer are asked, but not waited for
+(`denon_marantz_proto::SoundModeUse`). Queries given by `Ask::Query` or
+`Ask::Raw` are always waited for.
 `answered_query`, `is_list_end` and `answer_shape` in
 `denon_marantz_proto::telnet` tell which query a line answers and how an answer
 ends.

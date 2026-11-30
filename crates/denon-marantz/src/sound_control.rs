@@ -15,8 +15,9 @@ use crate::error::Error;
 
 /// Controls the sound settings of a receiver. Get it from [`Avr::sound`].
 ///
-/// A receiver can ignore a setting that does not apply, for example one that
-/// a sound mode or a Dirac Live filter turns off. It sends no error then, so
+/// A receiver only has the settings that fit its model, see
+/// [`SoundSettingValue`]. A receiver can ignore a setting that does not apply,
+/// for example one that a sound mode or a Dirac Live filter turns off. It sends no error then, so
 /// the state keeps the old value.
 ///
 /// Each method returns when the command is sent, as [`Avr::send`] does.
@@ -34,12 +35,18 @@ pub struct SoundControl<'a> {
 macro_rules! steps {
     ($( $up:ident, $down:ident => $step:ident, $what:literal; )+) => {
         $(
-            #[doc = concat!("Raises ", $what, " by one step.\n\n# Errors\n\nSee [`SoundControl`].")]
+            #[doc = concat!(
+                "Raises ", $what, " by one step. Which receivers have it: see [`SoundSettingValue::",
+                stringify!($step), "`].\n\n# Errors\n\nSee [`SoundControl`]."
+            )]
             pub async fn $up(&self) -> Result<(), Error> {
                 self.send(SoundSettingValue::StepUp(SoundStep::$step)).await
             }
 
-            #[doc = concat!("Lowers ", $what, " by one step.\n\n# Errors\n\nSee [`SoundControl`].")]
+            #[doc = concat!(
+                "Lowers ", $what, " by one step. Which receivers have it: see [`SoundSettingValue::",
+                stringify!($step), "`].\n\n# Errors\n\nSee [`SoundControl`]."
+            )]
             pub async fn $down(&self) -> Result<(), Error> {
                 self.send(SoundSettingValue::StepDown(SoundStep::$step)).await
             }
@@ -51,7 +58,10 @@ macro_rules! steps {
 macro_rules! setters {
     ($( $name:ident($ty:ty) => $variant:ident, $what:literal; )+) => {
         $(
-            #[doc = concat!("Sets ", $what, ".\n\n# Errors\n\nSee [`SoundControl`].")]
+            #[doc = concat!(
+                "Sets ", $what, ". Which receivers have it: see [`SoundSettingValue::",
+                stringify!($variant), "`].\n\n# Errors\n\nSee [`SoundControl`]."
+            )]
             pub async fn $name(&self, value: $ty) -> Result<(), Error> {
                 self.send(SoundSettingValue::$variant(value)).await
             }
@@ -74,8 +84,8 @@ impl<'a> SoundControl<'a> {
         set_auro_matic_preset(AuroMatic3dPreset) => AuroMaticPreset, "the Auro-Matic preset";
         set_auro_matic_strength(u8) => AuroMaticStrength, "the Auro-Matic strength, from 0 to 16. Some receivers take 0 to 15, others 1 to 16";
         set_effect_speakers(EffectSpeakerSelection) => EffectSpeakers, "the speakers for the effect channels";
-        set_mdax(Mdax) => Mdax, "MDAX. Marantz receivers only";
-        set_dac_filter(DacFilter) => DacFilter, "the DAC filter. Marantz receivers only";
+        set_mdax(Mdax) => Mdax, "MDAX";
+        set_dac_filter(DacFilter) => DacFilter, "the DAC filter";
         set_imax(ImaxMode) => Imax, "the IMAX mode";
         set_imax_audio(ImaxAudio) => ImaxAudio, "the IMAX audio settings";
         set_imax_subwoofer_output(ImaxSubwooferOutput) => ImaxSubwooferOutput, "the IMAX subwoofer output";
@@ -88,12 +98,12 @@ impl<'a> SoundControl<'a> {
         set_center_spread(bool) => CenterSpread, "center spread on (`true`) or off (`false`)";
         set_loudness_management(bool) => LoudnessManagement, "loudness management on (`true`) or off (`false`)";
         set_speaker_virtualizer(bool) => SpeakerVirtualizer, "the speaker virtualizer on (`true`) or off (`false`)";
-        set_front_speakers(FrontSpeakers) => FrontSpeakers, "the front speaker output. The receiver needs \"Amp assign = Front B\" in its setup";
+        set_front_speakers(FrontSpeakers) => FrontSpeakers, "the front speaker output";
         set_speaker_preset(SpeakerPreset) => SpeakerPreset, "the speaker preset";
-        set_effect(bool) => Effect, "the effect on (`true`) or off (`false`). Older receivers only";
+        set_effect(bool) => Effect, "the effect on (`true`) or off (`false`)";
         set_effect_level(u8) => EffectLevel, "the effect level, from 1 to 15";
-        set_center_image(u8) => CenterImage, "the center image in tenths, from 0 to 10 (0.0 to 1.0). Older receivers only";
-        set_center_gain(u8) => CenterGain, "the center gain in tenths, from 0 to 10 (0.0 to 1.0). Older receivers only";
+        set_center_image(u8) => CenterImage, "the center image in tenths, from 0 to 10 (0.0 to 1.0)";
+        set_center_gain(u8) => CenterGain, "the center gain in tenths, from 0 to 10 (0.0 to 1.0)";
         set_tactile_transducer(bool) => TactileTransducer, "the tactile transducer on (`true`) or off (`false`)";
         set_tactile_low_pass(u16) => TactileLowPass, "the low pass filter of the tactile transducer in Hz: 40, 60, 80, 90, 100, 110, 120, 150, 180, 200 or 250";
         set_graphic_eq(bool) => GraphicEq, "the graphic EQ on (`true`) or off (`false`)";
@@ -107,18 +117,18 @@ impl<'a> SoundControl<'a> {
         set_delay_time(u16) => DelayTime, "the delay time in ms, from 0 to 300";
         set_audio_delay(u16) => AudioDelay, "the audio delay in ms, from 0 to 500";
         set_lfe_external_input(u8) => LfeExternalInput, "the LFE level of a 7.1 channel input in dB: 0, 5, 10 or 15";
-        set_balance(i8) => Balance, "the balance, from -12 (left) to +12 (right). Few receivers have a balance";
-        set_dialog_level_adjust(bool) => DialogLevelAdjust, "Dialog Level Adjust on (`true`) or off (`false`). Older receivers only";
-        set_dialog_level(i8) => DialogLevel, "the dialog level in dB, from -12 to +12. Older receivers only";
-        set_audyssey_dsx(AudysseyDsx) => AudysseyDsx, "Audyssey DSX. Older receivers only";
-        set_stage_width(i8) => StageWidth, "the stage width of Audyssey DSX in dB, from -10 to +10. Older receivers only";
-        set_stage_height(i8) => StageHeight, "the stage height of Audyssey DSX in dB, from -10 to +10. Older receivers only";
-        set_height_gain(PliizHeightGain) => HeightGain, "the height gain of Dolby `PLIIz`. Older receivers only";
-        set_pro_logic_mode(ProLogicMode) => ProLogicMode, "the mode of Dolby `PLII`, `PLIIx`, `PLIIz` and DTS Neo. Older receivers only";
-        set_surround_back_mode(SurroundBackMode) => SurroundBackMode, "the mode of the surround back speakers. Older receivers only";
-        set_front_height(bool) => FrontHeight, "the front height output on (`true`) or off (`false`). Marantz and older Denon receivers only";
-        set_dynamic_compression(DynamicCompression) => DynamicCompression, "the dynamic compression (D.COMP). Older receivers only";
-        set_auto_flag_detect(bool) => AutoFlagDetect, "the auto flag detect mode (AFDM) on (`true`) or off (`false`). Older receivers only";
+        set_balance(i8) => Balance, "the balance, from -12 (left) to +12 (right)";
+        set_dialog_level_adjust(bool) => DialogLevelAdjust, "Dialog Level Adjust on (`true`) or off (`false`)";
+        set_dialog_level(i8) => DialogLevel, "the dialog level in dB, from -12 to +12";
+        set_audyssey_dsx(AudysseyDsx) => AudysseyDsx, "Audyssey DSX";
+        set_stage_width(i8) => StageWidth, "the stage width of Audyssey DSX in dB, from -10 to +10";
+        set_stage_height(i8) => StageHeight, "the stage height of Audyssey DSX in dB, from -10 to +10";
+        set_height_gain(PliizHeightGain) => HeightGain, "the height gain of Dolby `PLIIz`";
+        set_pro_logic_mode(ProLogicMode) => ProLogicMode, "the mode of Dolby `PLII`, `PLIIx`, `PLIIz` and DTS Neo";
+        set_surround_back_mode(SurroundBackMode) => SurroundBackMode, "the mode of the surround back speakers";
+        set_front_height(bool) => FrontHeight, "the front height output on (`true`) or off (`false`)";
+        set_dynamic_compression(DynamicCompression) => DynamicCompression, "the dynamic compression (D.COMP)";
+        set_auto_flag_detect(bool) => AutoFlagDetect, "the auto flag detect mode (AFDM) on (`true`) or off (`false`)";
     }
 
     /// Sets the center width, from 0 to 7. Receivers use the name `PSCEN` or
@@ -178,7 +188,7 @@ impl<'a> SoundControl<'a> {
 
     steps! {
         audio_delay_up, audio_delay_down => AudioDelay, "the audio delay";
-        delay_time_up, delay_time_down => DelayTime, "the delay time (Denon receivers)";
+        delay_time_up, delay_time_down => DelayTime, "the delay time";
         dialog_control_up, dialog_control_down => DialogControl, "the dialog control";
         dimension_up, dimension_down => Dimension, "the dimension";
         lfe_level_up, lfe_level_down => LfeLevel, "the LFE level";
@@ -186,11 +196,11 @@ impl<'a> SoundControl<'a> {
         auro_matic_strength_up, auro_matic_strength_down => AuroMaticStrength, "the Auro-Matic strength";
         center_level_up, center_level_down => CenterLevel, "the level of the center speaker";
         effect_level_up, effect_level_down => EffectLevel, "the effect level";
-        center_image_up, center_image_down => CenterImage, "the center image (older receivers)";
-        center_gain_up, center_gain_down => CenterGain, "the center gain (older receivers)";
-        dialog_level_up, dialog_level_down => DialogLevel, "the dialog level (older receivers)";
-        stage_width_up, stage_width_down => StageWidth, "the stage width of Audyssey DSX (older receivers)";
-        stage_height_up, stage_height_down => StageHeight, "the stage height of Audyssey DSX (older receivers)";
+        center_image_up, center_image_down => CenterImage, "the center image";
+        center_gain_up, center_gain_down => CenterGain, "the center gain";
+        dialog_level_up, dialog_level_down => DialogLevel, "the dialog level";
+        stage_width_up, stage_width_down => StageWidth, "the stage width of Audyssey DSX";
+        stage_height_up, stage_height_down => StageHeight, "the stage height of Audyssey DSX";
     }
 
     /// Raises the level of subwoofer 1 to 4 by one step.

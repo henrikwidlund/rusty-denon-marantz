@@ -97,7 +97,7 @@ pub use signal_pages::{
     AUDIO_CHANNELS_PATH, AudioChannelsPage, VIDEO_SIGNAL_PATH, VideoSignalPage,
 };
 pub use sleep::Sleep;
-pub use sound_mode::SoundModeGroup;
+pub use sound_mode::{SoundModeGroup, SoundModeUse};
 pub use sound_mode_list::{SoundModeCategory, SoundModeEntry, SoundModeList};
 pub use sound_settings::{
     BALANCE_QUERY, CenterWidthName, LFE_EXTERNAL_INPUT_QUERY, SoundSettingValue, SoundSettings,

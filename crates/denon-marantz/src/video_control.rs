@@ -11,9 +11,9 @@ use crate::error::Error;
 
 /// Controls the video settings of a receiver. Get it from [`Avr::video`].
 ///
-/// A receiver only has the settings that fit its model, for example the
-/// aspect ratio and the resolution are for older receivers. It sends no error
-/// for a setting that it does not have, so the state keeps the old value.
+/// A receiver only has the settings that fit its model, see
+/// [`VideoSettingValue`]. It sends no error for a setting that it does not
+/// have, so the state keeps the old value.
 ///
 /// Each method returns when the command is sent, as [`Avr::send`] does.
 /// The new value comes as an event and changes the state. Each method returns
@@ -27,7 +27,10 @@ pub struct VideoControl<'a> {
 macro_rules! setters {
     ($( $name:ident($ty:ty) => $variant:ident, $what:literal; )+) => {
         $(
-            #[doc = concat!("Sets ", $what, ".\n\n# Errors\n\nSee [`VideoControl`].")]
+            #[doc = concat!(
+                "Sets ", $what, ". Which receivers have it: see [`VideoSettingValue::",
+                stringify!($variant), "`].\n\n# Errors\n\nSee [`VideoControl`]."
+            )]
             pub async fn $name(&self, value: $ty) -> Result<(), Error> {
                 self.send(VideoSettingValue::$variant(value)).await
             }
@@ -71,9 +74,9 @@ impl<'a> VideoControl<'a> {
         set_processing_mode(VideoProcessingMode) => ProcessingMode, "the video processing mode";
         set_hdmi_output(HdmiOutput) => HdmiOutput, "the HDMI monitor output";
         set_hdmi_audio(HdmiAudioDecode) => HdmiAudio, "where the HDMI audio is decoded";
-        set_aspect_ratio(AspectRatio) => AspectRatio, "the aspect ratio. Older receivers only";
-        set_vertical_stretch(bool) => VerticalStretch, "the vertical stretch on (`true`) or off (`false`). Older receivers only";
-        set_resolution(VideoResolution) => Resolution, "the resolution of the analog to HDMI conversion. Older receivers only";
+        set_aspect_ratio(AspectRatio) => AspectRatio, "the aspect ratio";
+        set_vertical_stretch(bool) => VerticalStretch, "the vertical stretch on (`true`) or off (`false`)";
+        set_resolution(VideoResolution) => Resolution, "the resolution of the analog to HDMI conversion";
         set_hdmi_upscaler(HdmiUpscaler) => HdmiUpscaler, "the HDMI upscaler";
     }
 

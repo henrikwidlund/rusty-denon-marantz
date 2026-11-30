@@ -48,7 +48,7 @@ use crate::pacer::Pacing;
 use crate::priority::Priority;
 use crate::sound_control::SoundControl;
 #[cfg(feature = "telnet")]
-use crate::telnet::{Ask, AskWait, Telnet, TelnetConfig, TelnetEvent, TelnetStatus};
+use crate::telnet::{Ask, AskTexts, AskWait, Telnet, TelnetConfig, TelnetEvent, TelnetStatus};
 use crate::tone_control::ToneControl;
 use crate::tuner_control::TunerControl;
 use crate::video_control::VideoControl;
@@ -2147,7 +2147,10 @@ impl Avr {
     /// Queries that are added while this waits are covered too. Queries that
     /// the connection asks by itself, for example after a signal hint or for
     /// a signal check, are not given; their answers still change the state
-    /// and send events. See also [`Started::all_synced`].
+    /// and send events. The list can have queries of sound settings that the
+    /// current sound mode does not answer, see
+    /// [`SoundModeUse`](denon_marantz_proto::SoundModeUse). See also
+    /// [`Started::all_synced`].
     ///
     /// The receiver sends each answer to every telnet connection, so an
     /// answer to a query of another client also counts. Its value is just as
@@ -2219,11 +2222,11 @@ impl Avr {
     /// asks nothing and returns `Ok`, also without a connection.
     #[cfg(feature = "telnet")]
     pub async fn telnet_ask(&self, what: &[Ask<'_>]) -> Result<(), Error> {
-        let queries = self.ask_texts(what)?;
-        if queries.is_empty() {
+        let texts = self.ask_texts(what)?;
+        if texts.is_empty() {
             return Ok(());
         }
-        self.telnet.ask(queries).await
+        self.telnet.ask(texts.into_queries()).await
     }
 
     /// As [`Avr::telnet_ask`], and then waits until each of these queries is
@@ -2238,7 +2241,14 @@ impl Avr {
     /// list is answered by its `END` line, see [`is_list_end`]. After the last
     /// answer it waits a short time for more lines of these queries, for
     /// example the second line of `TR?`. A query with no text before its `?`
-    /// is asked, but not given.
+    /// is asked, but not given. A query of an [`Ask::Group`] that the receiver
+    /// does not answer in the current sound mode of the main zone is asked,
+    /// but not waited for, see
+    /// [`SoundModeUse::answers`](denon_marantz_proto::SoundModeUse::answers).
+    /// For example, `PSRSZ ?` is only answered in modes such as Rock Arena. A
+    /// query given by [`Ask::Query`] or [`Ask::Raw`] is always waited for.
+    /// The sound mode is the one in the state when this is called. After a
+    /// change of the sound mode, wait for its `MS` event first.
     ///
     /// The answers are not collected: read the lines with
     /// [`Avr::telnet_events`], subscribed before this call. Queries that are
@@ -2261,11 +2271,13 @@ impl Avr {
         what: &[Ask<'_>],
         limit: Duration,
     ) -> Result<AskWait, Error> {
-        let queries = self.ask_texts(what)?;
-        if queries.is_empty() {
+        let texts = self.ask_texts(what)?;
+        if texts.is_empty() {
             return Ok(AskWait::default());
         }
-        self.telnet.ask_wait(queries, limit).await
+        self.telnet
+            .ask_wait(texts, self.sound_mode_use(), limit)
+            .await
     }
 
     /// As [`Avr::telnet_refresh`], then asks `extra` after the refresh
@@ -2275,9 +2287,12 @@ impl Avr {
     ///
     /// The refresh queries are the power query and the queries of
     /// [`TelnetConfig::query_groups`] that the receiver offers. A query in
-    /// `extra` that the refresh also asks is asked and given once. Queries
-    /// that wait for their write can be dropped, see [`Avr::telnet_refresh`]:
-    /// pass them in `extra`.
+    /// `extra` that the refresh also asks is asked and given once. As for an
+    /// [`Ask::Group`], a refresh query that the current sound mode does not
+    /// answer is asked, but not waited for. The sound mode is the one in the
+    /// state when this is called. After a change of the sound mode, wait for
+    /// its `MS` event first. Queries that wait for their write can be
+    /// dropped, see [`Avr::telnet_refresh`]: pass them in `extra`.
     ///
     /// # Errors
     ///
@@ -2292,28 +2307,38 @@ impl Avr {
         limit: Duration,
     ) -> Result<AskWait, Error> {
         let extra = self.ask_texts(extra)?;
-        self.telnet.refresh_wait(extra, limit).await
+        self.telnet
+            .refresh_wait(extra, self.sound_mode_use(), limit)
+            .await
+    }
+
+    /// The use of the current sound mode of the main zone, see
+    /// [`SoundModeUse::answers`](denon_marantz_proto::SoundModeUse::answers).
+    #[cfg(feature = "telnet")]
+    fn sound_mode_use(&self) -> denon_marantz_proto::SoundModeUse {
+        self.channels.read(|state| {
+            denon_marantz_proto::SoundModeUse::of(state.zone(Zone::Main).sound_mode.as_deref())
+        })
     }
 
     /// The query texts of `what` for the brand of the receiver, see
-    /// [`Avr::telnet_ask`].
+    /// [`Avr::telnet_ask`]. Queries of an [`Ask::Group`] are not named, see
+    /// [`AskTexts`].
     #[cfg(feature = "telnet")]
-    fn ask_texts(&self, what: &[Ask<'_>]) -> Result<Vec<std::borrow::Cow<'static, str>>, Error> {
+    fn ask_texts(&self, what: &[Ask<'_>]) -> Result<AskTexts, Error> {
         let brand = self.info.brand;
-        let mut queries: Vec<std::borrow::Cow<'static, str>> = Vec::with_capacity(what.len());
+        let mut texts = AskTexts::with_capacity(what.len());
         for ask in what {
-            queries.push(match *ask {
+            let query = match *ask {
                 Ask::Query(query) => {
                     std::borrow::Cow::Borrowed(query.text(brand).ok_or_else(|| {
                         Error::InvalidRequest(format!("{query:?} has no query for {brand:?}"))
                     })?)
                 }
                 Ask::Group(group) => {
-                    queries.extend(
-                        self.telnet
-                            .offered_group(group)
-                            .map(std::borrow::Cow::Borrowed),
-                    );
+                    for query in self.telnet.offered_group(group) {
+                        texts.push(std::borrow::Cow::Borrowed(query), false);
+                    }
                     continue;
                 }
                 Ask::Raw(text) => {
@@ -2329,9 +2354,10 @@ impl Avr {
                     line.pop();
                     std::borrow::Cow::Owned(line)
                 }
-            });
+            };
+            texts.push(query, true);
         }
-        Ok(queries)
+        Ok(texts)
     }
 
     /// Asks the receiver on telnet for one group of values, for example the
