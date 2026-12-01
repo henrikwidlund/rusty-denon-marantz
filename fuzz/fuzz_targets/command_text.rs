@@ -10,7 +10,9 @@ use denon_marantz_proto::{Brand, SoundModeUse, Source, Zone, spec_feature_of_lin
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|text: &str| {
-    let _ = settings_parts_of_command(text);
+    for brand in [Brand::Denon, Brand::Marantz] {
+        let _ = settings_parts_of_command(text, brand);
+    }
     let _ = query_for_command(text);
     let _ = spec_feature_of_line(text);
     let used = SoundModeUse::of(Some(text));
@@ -39,7 +41,7 @@ fuzz_target!(|text: &str| {
                 if command.write_line(brand, zone, &mut out).is_ok() {
                     assert!(out.ends_with('\r'));
                     assert_eq!(out.matches(['\r', '\n']).count(), 1, "{out:?}");
-                    let _ = settings_parts_of_command(&out);
+                    let _ = settings_parts_of_command(&out, brand);
                     let _ = query_for_command(&out);
                     let _ = spec_feature_of_line(&out);
                 } else {

@@ -4,7 +4,7 @@
 #![no_main]
 
 use denon_marantz_proto::appcommand::{SettingsPart, write_settings_request};
-use denon_marantz_proto::{DeviceDescription, DeviceInfo, is_old_model_page};
+use denon_marantz_proto::{Brand, DeviceDescription, DeviceInfo, is_old_model_page};
 use libfuzzer_sys::fuzz_target;
 
 /// The id is trimmed and not empty.
@@ -30,13 +30,21 @@ fuzz_target!(|data: &[u8]| {
             }
         }
         if let Some(listed) = &info.queries {
-            for zones in 1..=3 {
-                for part in [SettingsPart::Fast, SettingsPart::Slow] {
-                    let mut out = Vec::new();
-                    let count =
-                        write_settings_request(listed, zones, info.features, part, &mut out)
-                            .expect("built-in names are valid");
-                    assert_eq!(count == 0, out.is_empty());
+            for brand in [Brand::Denon, Brand::Marantz] {
+                for zones in 1..=3 {
+                    for part in [SettingsPart::Fast, SettingsPart::Slow] {
+                        let mut out = Vec::new();
+                        let count = write_settings_request(
+                            listed,
+                            brand,
+                            zones,
+                            info.features,
+                            part,
+                            &mut out,
+                        )
+                        .expect("built-in names are valid");
+                        assert_eq!(count == 0, out.is_empty());
+                    }
                 }
             }
         }

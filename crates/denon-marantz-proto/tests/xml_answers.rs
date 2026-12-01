@@ -620,7 +620,7 @@ fn own_settings_requests_fit_the_receiver_answers() {
     ] {
         let mut request = Vec::new();
         assert_eq!(
-            ac::write_settings_request(&listed, 3, None, part, &mut request).unwrap(),
+            ac::write_settings_request(&listed, Brand::Denon, 3, None, part, &mut request).unwrap(),
             count
         );
         let request = String::from_utf8(request).unwrap();
@@ -636,7 +636,9 @@ fn own_settings_requests_fit_the_receiver_answers() {
                 });
             }
             let mut lines = Vec::new();
-            ac::settings_lines(&response, |line, _| lines.push(line.to_owned()));
+            ac::settings_lines(&response, Brand::Denon, |line, _| {
+                lines.push(line.to_owned());
+            });
             let mut state = State::new(false);
             for line in &lines {
                 let message = Message::parse(line).unwrap_or_else(|| panic!("{name}: {line}"));
@@ -645,4 +647,51 @@ fn own_settings_requests_fit_the_receiver_answers() {
             assert!(lines.iter().any(|line| line == line_of_each), "{name}");
         }
     }
+}
+
+/// The Marantz receivers call the restorer M-DAX. Their settings requests
+/// ask for it once, and its answer gives an MDAX event. Parameters without
+/// a Marantz query are not asked.
+#[test]
+fn marantz_settings_requests_ask_for_mdax() {
+    let answer = br#"<?xml version="1.0" encoding="utf-8" ?>
+<rx>
+<cmd><name>GetRestorerMode</name><list>
+<param name="mode" control="1">3</param>
+</list></cmd>
+</rx>"#;
+    for name in [
+        "SR6011-Deviceinfo.xml",
+        "SR6012-Deviceinfo-8080.xml",
+        "AV7703-Deviceinfo-8080.xml",
+        "NR1609-Deviceinfo-8080.xml",
+    ] {
+        let body = read_bytes(&format!("xml/{name}"));
+        let info = DeviceInfo::parse(&body).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(info.brand, Some(Brand::Marantz), "{name}");
+        let listed = info.queries.unwrap();
+        let request = |part| {
+            let mut out = Vec::new();
+            ac::write_settings_request(&listed, Brand::Marantz, 3, info.features, part, &mut out)
+                .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let slow = request(ac::SettingsPart::Slow);
+        assert_eq!(
+            slow.matches("<name>GetRestorerMode</name>").count(),
+            1,
+            "{name}: {slow}"
+        );
+        let fast = request(ac::SettingsPart::Fast);
+        assert!(fast.contains("\"cinemaeq\""), "{name}: {fast}");
+        for param in ["delaytime", "effectlev", "roomsize"] {
+            assert!(!fast.contains(&format!("\"{param}\"")), "{name}: {param}");
+        }
+    }
+    let response = Response::parse_at_most(answer, 1).unwrap();
+    let mut lines = Vec::new();
+    ac::settings_lines(&response, Brand::Marantz, |line, _| {
+        lines.push(line.to_owned());
+    });
+    assert_eq!(lines, ["PSMDAX HI"]);
 }

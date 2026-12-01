@@ -11,7 +11,7 @@ use denon_marantz_proto::appcommand::{
     GET_TONE_CONTROL, GET_VIDEO_INFO, GET_ZONE_NAME, Response, settings_lines,
 };
 use denon_marantz_proto::telnet::Message;
-use denon_marantz_proto::{ChannelLayout, State, Zone};
+use denon_marantz_proto::{Brand, ChannelLayout, State, Zone};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -44,14 +44,17 @@ fuzz_target!(|data: &[u8]| {
             assert!(index < expected);
             let _ = item.name();
         }
-        // Each settings line must parse as a telnet event. Applying it must
-        // not panic.
-        let mut state = State::new(false);
-        settings_lines(&response, |line, _| {
-            let message = Message::parse(line).expect("settings line is an event");
-            let _ = state.apply_message(&message);
-        });
-        checks::check_sources(&state);
+        // Each settings line must parse as a telnet event. Its query must
+        // exist for the brand. Applying it must not panic.
+        for brand in [Brand::Denon, Brand::Marantz] {
+            let mut state = State::new(false);
+            settings_lines(&response, brand, |line, query| {
+                assert!(query.text(brand).is_some(), "{line}");
+                let message = Message::parse(line).expect("settings line is an event");
+                let _ = state.apply_message(&message);
+            });
+            checks::check_sources(&state);
+        }
     }
     let Ok(response) = Response::parse(body, expected) else {
         return;

@@ -8,6 +8,7 @@
 
 use super::request::{Cmd, Endpoint, Param, write_body};
 use super::response::Response;
+use crate::Brand;
 use crate::capabilities::DeviceFeatures;
 use crate::device_info::{ListedQueries, ListedQuery};
 use crate::error::Error;
@@ -76,7 +77,8 @@ struct ParamRule {
     /// Starts of the commands that set the value, if they differ from
     /// `telnet`.
     commands: &'static [&'static str],
-    /// The telnet query that asks for the same value.
+    /// The telnet query that asks for the same value. The parameter is
+    /// only used for brands that have this query.
     query: TelnetQuery,
     form: Form,
     /// Zones that the receiver must have for this parameter.
@@ -128,10 +130,15 @@ impl ParamRule {
         Self { commands, ..self }
     }
 
-    /// Returns true if a receiver with this many zones and these features is
-    /// asked for the parameter.
-    const fn is_asked(&self, zones: u8, features: Option<DeviceFeatures>) -> bool {
-        self.zones <= zones && self.query.listed_in(features)
+    /// Returns true if the parameter applies to the brand.
+    fn is_for(&self, brand: Brand) -> bool {
+        self.query.text(brand).is_some()
+    }
+
+    /// Returns true if a receiver of this brand with this many zones and
+    /// these features is asked for the parameter.
+    fn is_asked(&self, brand: Brand, zones: u8, features: Option<DeviceFeatures>) -> bool {
+        self.zones <= zones && self.query.listed_in(features) && self.is_for(brand)
     }
 }
 
@@ -170,6 +177,23 @@ struct Query {
 const PARAMS_PER_CMD: usize = 16;
 
 const OFF_ON: &[Code] = &[code("0", "OFF", "Off"), code("1", "ON", "On")];
+
+/// The levels of `GetRestorerMode` on Denon. Medium is `MED`.
+const RESTORER_DENON: &[Code] = &[
+    code("0", "OFF", "Off"),
+    code("1", "LOW", "Low"),
+    code("2", "MED", "Medium"),
+    code("3", "HI", "High"),
+];
+
+/// The levels of `GetRestorerMode` on Marantz, where the setting is M-DAX.
+/// Medium is `MID`.
+const RESTORER_MARANTZ: &[Code] = &[
+    code("0", "OFF", "Off"),
+    code("1", "LOW", "Low"),
+    code("2", "MID", "Medium"),
+    code("3", "HI", "High"),
+];
 
 /// The input modes of `GetInputSelect`.
 const INPUT_MODES: &[Code] = &[
@@ -543,26 +567,30 @@ const QUERIES: &[Query] = &[
     Query {
         listed: ListedQuery::Restorer,
         part: SettingsPart::Slow,
-        settings: &[listed(
-            "mode",
-            "PSRSTR ",
-            TelnetQuery::AudioRestorer,
-            &[
-                code("0", "OFF", "Off"),
-                code("1", "LOW", "Low"),
-                code("2", "MED", "Medium"),
-                code("3", "HI", "High"),
-            ],
-            &["Restorer"],
-        )],
+        settings: &[
+            listed(
+                "mode",
+                "PSRSTR ",
+                TelnetQuery::AudioRestorer,
+                RESTORER_DENON,
+                &["Restorer"],
+            ),
+            listed(
+                "mode",
+                "PSMDAX ",
+                TelnetQuery::Mdax,
+                RESTORER_MARANTZ,
+                &["Restorer"],
+            ),
+        ],
     },
 ];
 
 /// Appends the body of the settings request for `part` to `out`.
 ///
-/// It has the queries that `listed` has. `zones` is the number of zones of
-/// the receiver, the main zone included: parameters of other zones are left
-/// out. If `features` is known, parameters of a feature that it does not
+/// It has the queries that `listed` has. Parameters without a telnet query
+/// for `brand` are left out. `zones` is the number of zones of the receiver,
+/// the main zone included: parameters of other zones are left out. If `features` is known, parameters of a feature that it does not
 /// list are left out, as the telnet queries of that feature are. Returns the
 /// number of commands, `0` if there is nothing to ask. Then `out` is not
 /// changed. Parse the answer with [`Response::parse_at_most`] and this
@@ -578,6 +606,7 @@ const QUERIES: &[Query] = &[
 /// Fails only if a built-in name is not valid, which tests rule out.
 pub fn write_settings_request(
     listed: &ListedQueries,
+    brand: Brand,
     zones: u8,
     features: Option<DeviceFeatures>,
     part: SettingsPart,
@@ -589,7 +618,7 @@ pub fn write_settings_request(
             query
                 .settings
                 .iter()
-                .filter(|setting| setting.is_asked(zones, features))
+                .filter(|setting| setting.is_asked(brand, zones, features))
                 .map(|setting| Param {
                     name: setting.name,
                     text: "",
@@ -631,12 +660,13 @@ fn asked_queries(listed: &ListedQueries) -> impl Iterator<Item = &'static Query>
 pub fn settings_request_asks(
     query: TelnetQuery,
     listed: &ListedQueries,
+    brand: Brand,
     zones: u8,
     features: Option<DeviceFeatures>,
 ) -> bool {
     asked_queries(listed)
         .flat_map(|entry| entry.settings)
-        .any(|setting| setting.query == query && setting.is_asked(zones, features))
+        .any(|setting| setting.query == query && setting.is_asked(brand, zones, features))
 }
 
 /// The parts of the settings with the values that a telnet command changes.
@@ -645,10 +675,11 @@ pub fn settings_request_asks(
 /// fast part. A source command of the main zone (`SI`) and a quick select
 /// (`MSQUICK`, `MSSMART`) give both parts: the receiver keeps a sound mode and
 /// settings such as the audio delay for each source. Saving a quick select
-/// (`MEMORY`) changes nothing. Empty if the command changes none of these
-/// settings.
+/// (`MEMORY`) changes nothing. Settings without a telnet query for `brand`
+/// are not read, so their commands give no part. Empty if the command
+/// changes none of these settings.
 #[must_use]
-pub fn settings_parts_of_command(line: &str) -> &'static [SettingsPart] {
+pub fn settings_parts_of_command(line: &str, brand: Brand) -> &'static [SettingsPart] {
     if line.starts_with("MSQUICK") || line.starts_with("MSSMART") {
         if line.contains("MEMORY") {
             return &[];
@@ -665,11 +696,12 @@ pub fn settings_parts_of_command(line: &str) -> &'static [SettingsPart] {
         .iter()
         .find(|query| {
             query.settings.iter().any(|setting| {
-                line.starts_with(setting.telnet)
-                    || setting
-                        .commands
-                        .iter()
-                        .any(|command| line.starts_with(command))
+                setting.is_for(brand)
+                    && (line.starts_with(setting.telnet)
+                        || setting
+                            .commands
+                            .iter()
+                            .any(|command| line.starts_with(command)))
             })
         })
         .map_or(&[], |query| match query.part {
@@ -682,16 +714,21 @@ pub fn settings_parts_of_command(line: &str) -> &'static [SettingsPart] {
 /// and with the telnet query that asks for the same value.
 ///
 /// A value is skipped if it is blank, if its `control` is 0, if it is not
-/// known, or if it is out of range. The items are matched by their `name`
-/// element, so a short answer works too. Each line is a telnet event: parse
-/// it with [`Message::parse`](crate::telnet::Message::parse), which never
-/// fails for these lines, and apply it with
+/// known, if `brand` has no telnet query for it, or if it is out of range.
+/// The items are matched by their `name` element, so a short answer works
+/// too. Each line is a telnet event: parse it with
+/// [`Message::parse`](crate::telnet::Message::parse), which never fails for
+/// these lines, and apply it with
 /// [`State::apply_message`](crate::State::apply_message).
 ///
 /// The LFE level is read only when the same answer gives an input mode other
 /// than 7.1CH IN: that input has its own LFE level, and it is not known which
 /// one the receiver gives. A busy receiver can leave the input mode out.
-pub fn settings_lines(response: &Response<'_>, mut on_line: impl FnMut(&str, TelnetQuery)) {
+pub fn settings_lines(
+    response: &Response<'_>,
+    brand: Brand,
+    mut on_line: impl FnMut(&str, TelnetQuery),
+) {
     let mut external_input = None;
     for item in response.items() {
         if item
@@ -726,7 +763,7 @@ pub fn settings_lines(response: &Response<'_>, mut on_line: impl FnMut(&str, Tel
             let Some(setting) = query
                 .settings
                 .iter()
-                .find(|setting| setting.name == param.trim())
+                .find(|setting| setting.name == param.trim() && setting.is_for(brand))
             else {
                 return;
             };
@@ -794,17 +831,30 @@ fn write_value(form: Form, text: &str, out: &mut String) -> bool {
 mod tests {
     use super::*;
 
-    fn lines(body: &[u8]) -> Vec<String> {
+    fn brand_lines(brand: Brand, body: &[u8]) -> Vec<String> {
         let response = Response::parse_at_most(body, 32).unwrap();
         let mut lines = Vec::new();
-        settings_lines(&response, |line, _| lines.push(line.to_owned()));
+        settings_lines(&response, brand, |line, _| lines.push(line.to_owned()));
         lines
     }
 
-    fn request(listed: &ListedQueries, zones: u8, part: SettingsPart) -> (usize, String) {
+    fn lines(body: &[u8]) -> Vec<String> {
+        brand_lines(Brand::Denon, body)
+    }
+
+    fn brand_request(
+        brand: Brand,
+        listed: &ListedQueries,
+        zones: u8,
+        part: SettingsPart,
+    ) -> (usize, String) {
         let mut out = Vec::new();
-        let count = write_settings_request(listed, zones, None, part, &mut out).unwrap();
+        let count = write_settings_request(listed, brand, zones, None, part, &mut out).unwrap();
         (count, String::from_utf8(out).unwrap())
+    }
+
+    fn request(listed: &ListedQueries, zones: u8, part: SettingsPart) -> (usize, String) {
+        brand_request(Brand::Denon, listed, zones, part)
     }
 
     fn all_listed() -> ListedQueries {
@@ -837,7 +887,9 @@ mod tests {
         assert_eq!(count, 3);
         assert!(body.contains("z2treble") && !body.contains("z3"));
         let mut out = b"x".to_vec();
-        let count = write_settings_request(&listed, 1, None, SettingsPart::Slow, &mut out).unwrap();
+        let count =
+            write_settings_request(&listed, Brand::Denon, 1, None, SettingsPart::Slow, &mut out)
+                .unwrap();
         assert_eq!((count, out.as_slice()), (0, b"x".as_slice()));
     }
 
@@ -848,6 +900,7 @@ mod tests {
         let mut out = Vec::new();
         let count = write_settings_request(
             &all_listed(),
+            Brand::Denon,
             1,
             Some(features),
             SettingsPart::Fast,
@@ -881,7 +934,9 @@ mod tests {
             surround_parameter: true,
             ..ListedQueries::default()
         };
-        let asked = |query, zones, features| settings_request_asks(query, &listed, zones, features);
+        let asked = |query, zones, features| {
+            settings_request_asks(query, &listed, Brand::Denon, zones, features)
+        };
         assert!(asked(TelnetQuery::CinemaEq, 1, None));
         assert!(asked(TelnetQuery::Zone2Bass, 2, None));
         assert!(!asked(TelnetQuery::Zone2Bass, 1, None));
@@ -896,7 +951,54 @@ mod tests {
             surround_parameter: false,
             ..all_listed()
         };
-        assert!(!settings_request_asks(TelnetQuery::CinemaEq, &old, 3, None));
+        assert!(!settings_request_asks(
+            TelnetQuery::CinemaEq,
+            &old,
+            Brand::Denon,
+            3,
+            None
+        ));
+        let all = all_listed();
+        for (query, denon, marantz) in [
+            (TelnetQuery::AudioRestorer, true, false),
+            (TelnetQuery::Mdax, false, true),
+            (TelnetQuery::DelayTime, true, false),
+            (TelnetQuery::CinemaEq, true, true),
+        ] {
+            for (brand, asked) in [(Brand::Denon, denon), (Brand::Marantz, marantz)] {
+                assert_eq!(
+                    settings_request_asks(query, &all, brand, 3, None),
+                    asked,
+                    "{query:?} {brand:?}"
+                );
+            }
+        }
+    }
+
+    /// Marantz is not asked for parameters without a Marantz query. Each
+    /// brand is asked for the restorer mode once.
+    #[test]
+    fn request_follows_the_brand() {
+        let (_, denon) = request(&all_listed(), 3, SettingsPart::Fast);
+        let (_, marantz) = brand_request(Brand::Marantz, &all_listed(), 3, SettingsPart::Fast);
+        for name in ["delaytime", "effectlev", "roomsize"] {
+            let param = format!("\"{name}\"");
+            assert!(
+                denon.contains(&param) && !marantz.contains(&param),
+                "{name}"
+            );
+        }
+        assert!(marantz.contains("\"cinemaeq\""), "{marantz}");
+        for brand in [Brand::Denon, Brand::Marantz] {
+            let (count, body) = brand_request(brand, &all_listed(), 3, SettingsPart::Slow);
+            assert_eq!(count, body.matches("<cmd ").count());
+            let restorer = body
+                .split("<name>GetRestorerMode</name>")
+                .nth(1)
+                .and_then(|after| after.split("</cmd>").next())
+                .unwrap();
+            assert_eq!(restorer.matches("<param ").count(), 1, "{body}");
+        }
     }
 
     #[test]
@@ -907,7 +1009,8 @@ mod tests {
         };
         for part in [SettingsPart::Fast, SettingsPart::Slow] {
             let mut out = Vec::new();
-            let count = write_settings_request(&listed, 3, None, part, &mut out).unwrap();
+            let count =
+                write_settings_request(&listed, Brand::Denon, 3, None, part, &mut out).unwrap();
             assert_eq!((count, out.len()), (0, 0));
         }
     }
@@ -958,6 +1061,46 @@ mod tests {
                 "SDNO",
             ]
         );
+    }
+
+    /// Marantz reads the restorer mode as M-DAX and skips parameters
+    /// without a Marantz query. Medium gives `MID`.
+    #[test]
+    fn marantz_answer_gives_its_own_events() {
+        let body = br#"<?xml version="1.0" encoding="utf-8" ?>
+<rx>
+<cmd><name>GetSurroundParameter</name><list>
+<param name="cinemaeq" control="2">1</param>
+<param name="delaytime" control="2">30</param>
+<param name="effectlev" control="2">5</param>
+<param name="roomsize" control="2">4</param>
+</list></cmd>
+<cmd><name>GetRestorerMode</name><list>
+<param name="mode" control="1">2</param>
+</list></cmd>
+</rx>"#;
+        assert_eq!(
+            brand_lines(Brand::Marantz, body),
+            ["PSCINEMA EQ.ON", "PSMDAX MID"]
+        );
+        assert_eq!(
+            lines(body),
+            [
+                "PSCINEMA EQ.ON",
+                "PSDEL 030",
+                "PSEFF 05",
+                "PSRSZ ML",
+                "PSRSTR MED"
+            ]
+        );
+        let mut state = crate::State::new(false);
+        for line in brand_lines(Brand::Marantz, body) {
+            state.apply_message(&crate::telnet::Message::parse(&line).unwrap());
+        }
+        let settings = &state.device().sound_settings;
+        assert_eq!(settings.mdax, Some(crate::Mdax::Medium));
+        assert!(!settings.mdax_medium_med);
+        assert_eq!(settings.audio_restorer, None);
     }
 
     /// Answers of a receiver in Matrix and in Multi Ch Stereo mode. Telnet
@@ -1140,7 +1283,11 @@ mod tests {
             ("PSBAS 52\r", &[][..]),
             ("MV50\r", &[][..]),
         ] {
-            assert_eq!(settings_parts_of_command(line), part, "{line}");
+            assert_eq!(
+                settings_parts_of_command(line, Brand::Denon),
+                part,
+                "{line}"
+            );
         }
         // The commands as the library writes them, for both brands.
         for (command, part) in [
@@ -1158,8 +1305,32 @@ mod tests {
             for brand in [Brand::Denon, Brand::Marantz] {
                 let mut line = String::new();
                 command.write_line(brand, Zone::Main, &mut line).unwrap();
-                assert_eq!(settings_parts_of_command(&line), [part], "{line}");
+                assert_eq!(settings_parts_of_command(&line, brand), [part], "{line}");
             }
+        }
+        // Settings without a query for the brand give no part.
+        for (line, denon, marantz) in [
+            ("PSMDAX MID\r", &[][..], &[SettingsPart::Slow][..]),
+            ("PSRSTR HI\r", &[SettingsPart::Slow][..], &[][..]),
+            ("PSDEL 030\r", &[SettingsPart::Fast][..], &[][..]),
+            ("PSEFF 05\r", &[SettingsPart::Fast][..], &[][..]),
+            ("PSRSZ M\r", &[SettingsPart::Fast][..], &[][..]),
+            (
+                "CVSW ON\r",
+                &[SettingsPart::Fast][..],
+                &[SettingsPart::Fast][..],
+            ),
+        ] {
+            assert_eq!(
+                settings_parts_of_command(line, Brand::Denon),
+                denon,
+                "{line}"
+            );
+            assert_eq!(
+                settings_parts_of_command(line, Brand::Marantz),
+                marantz,
+                "{line}"
+            );
         }
     }
 
@@ -1210,17 +1381,27 @@ mod tests {
         assert_eq!(lines(body), [] as [&str; 0]);
     }
 
+    /// Each name is used once in each query for each brand, and each
+    /// parameter is used by at least one brand.
     #[test]
     fn names_are_unique_in_each_query() {
         for query in QUERIES {
             for (index, setting) in query.settings.iter().enumerate() {
                 assert!(
-                    !query.settings[index + 1..]
-                        .iter()
-                        .any(|other| other.name == setting.name),
+                    setting.is_for(Brand::Denon) || setting.is_for(Brand::Marantz),
                     "{}",
                     setting.name
                 );
+                for brand in [Brand::Denon, Brand::Marantz] {
+                    assert!(
+                        !setting.is_for(brand)
+                            || !query.settings[index + 1..]
+                                .iter()
+                                .any(|other| other.name == setting.name && other.is_for(brand)),
+                        "{} {brand:?}",
+                        setting.name
+                    );
+                }
             }
         }
     }

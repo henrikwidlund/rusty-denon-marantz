@@ -597,6 +597,9 @@ have not run on a receiver:
   `PSEFF ?`, because no Marantz specification lists them. It is not known if
   some Marantz receivers answer them. See
   [What the receiver offers](#what-the-receiver-offers).
+- The restorer mode of `AppCommand0300.xml` on Marantz receivers is read as
+  MDAX, because their `Deviceinfo.xml` calls it M-DAX. No Marantz answer was
+  captured.
 - The speaker queries `SSSPC ?`, `SSCFR ?`, `SSAEQLRS ?` and `SSLEV ?` on
   Marantz receivers. No specification lists them; they come from the
   AVC-A10H.
@@ -685,12 +688,13 @@ When telnet is not connected, the start reads some settings over
 DRC, the Bluetooth output and the zone 2 and 3 tone.
 
 - Only the queries that `Deviceinfo.xml` lists are sent, and only for the
-  features that it lists.
+  features that it lists. Values without a telnet query for the brand are
+  left out.
 - The queries are sent only if `Deviceinfo.xml` lists version 2 of
   `GetSurroundParameter` (the 2016 and newer models).
 - The fast ones are read before `basic_synced()` returns. The slow ones (audio
-  delay, auto lip sync, speaker preset, dialog enhancer, restorer) are read
-  after it, and `all_synced()` waits for them.
+  delay, auto lip sync, speaker preset, dialog enhancer, restorer or MDAX) are
+  read after it, and `all_synced()` waits for them.
 - Nothing is read if the signal request of the start
   (`update_signal_and_settings`) got no answer. The slow ones are not read if
   the fast ones failed.

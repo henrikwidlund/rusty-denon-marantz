@@ -153,6 +153,7 @@ fn settings_request(info: &Info, part: SettingsPart) -> Option<(Bytes, usize)> {
     let mut body = Vec::new();
     match appcommand::write_settings_request(
         &listed,
+        info.brand,
         info.read_zone_count(),
         info.features,
         part,
@@ -182,7 +183,7 @@ async fn read_settings_request(
         // A busy receiver can leave items out.
         let response = Response::parse_at_most(body, count)?;
         channels.modify(|state, notify| {
-            appcommand::settings_lines(&response, |line, query| {
+            appcommand::settings_lines(&response, brand, |line, query| {
                 if opened
                     && query
                         .group(brand)
@@ -673,7 +674,13 @@ impl Info {
         };
         let settings = appcommand
             && queries.is_some_and(|queries| {
-                settings_request_asks(query, queries, self.read_zone_count(), self.features)
+                settings_request_asks(
+                    query,
+                    queries,
+                    self.brand,
+                    self.read_zone_count(),
+                    self.features,
+                )
             });
         let mut reads = HttpReads::EMPTY;
         if update {
@@ -2055,7 +2062,7 @@ impl Avr {
             if let Some(reads) = Reads::after(zone, &command) {
                 follow_up.note(reads);
             }
-            for part in appcommand::settings_parts_of_command(&line) {
+            for part in appcommand::settings_parts_of_command(&line, self.info.brand) {
                 follow_up.note(if *part == SettingsPart::Fast {
                     Reads::Settings
                 } else {
@@ -3727,6 +3734,19 @@ mod tests {
             marantz.http_reads(Query::AutoLipSyncAls),
             marantz.http_reads(Query::AutoLipSync)
         );
+        // Settings rows follow the telnet queries of the brand.
+        let mut denon = info.clone();
+        for (target, brand) in [(&mut marantz, Brand::Marantz), (&mut denon, Brand::Denon)] {
+            if let Some(listed) = target.queries.as_mut() {
+                listed.restorer = true;
+            }
+            let has = |query| target.http_reads(query) == HttpReads::REFRESH;
+            let is_marantz = brand == Brand::Marantz;
+            assert_eq!(has(Query::Mdax), is_marantz, "{brand:?}");
+            assert_eq!(has(Query::AudioRestorer), !is_marantz, "{brand:?}");
+            assert_eq!(has(Query::DelayTime), !is_marantz, "{brand:?}");
+            assert!(has(Query::CinemaEq), "{brand:?}");
+        }
         if let Some(listed) = info.queries.as_mut() {
             listed.audio_info = true;
             listed.zone_tone = true;
