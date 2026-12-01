@@ -11,8 +11,8 @@
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use denon_marantz_proto::telnet::{
@@ -388,6 +388,8 @@ pub(crate) struct AskTexts {
     /// [`Ask::Query`] or [`Ask::Raw`], false if it comes from an
     /// [`Ask::Group`] or the refresh. See [`Queue::wait_for_asked`].
     named: Vec<bool>,
+    /// Gets what the queue found out about the order, see [`OrderProof`].
+    order_proof: Option<Arc<std::sync::Mutex<OrderOutcome>>>,
 }
 
 impl AskTexts {
@@ -396,6 +398,7 @@ impl AskTexts {
         Self {
             queries: Vec::with_capacity(capacity),
             named: Vec::with_capacity(capacity),
+            order_proof: None,
         }
     }
 
@@ -409,8 +412,10 @@ impl AskTexts {
         self.queries
     }
 
-    /// Adds the queries of `other` at the end.
+    /// Adds the queries of `other` at the end. `other` must have no order
+    /// proof.
     fn append(&mut self, other: Self) {
+        debug_assert!(other.order_proof.is_none());
         self.queries.extend(other.queries);
         self.named.extend(other.named);
     }
@@ -524,12 +529,7 @@ impl Queries {
     }
 
     fn all(self) -> VecDeque<Cow<'static, str>> {
-        let power = if self.single_zone {
-            DEVICE_POWER_QUERY
-        } else {
-            MAIN_ZONE_POWER_QUERY
-        };
-        std::iter::once(power)
+        std::iter::once(power_query(self.single_zone))
             .chain(queries(self.brand(), self.groups).filter(|query| self.wanted(query)))
             .map(Cow::Borrowed)
             .collect()
@@ -761,6 +761,20 @@ impl Telnet {
         .await
     }
 
+    /// As [`Telnet::ask_wait`] for named queries. Also tells if the last
+    /// query proves the order, see [`OrderProof`].
+    pub(crate) async fn ask_wait_in_order(
+        &self,
+        mut texts: AskTexts,
+        limit: Duration,
+    ) -> Result<(AskWait, OrderOutcome), Error> {
+        let outcome = Arc::new(std::sync::Mutex::new(OrderOutcome::default()));
+        texts.order_proof = Some(outcome.clone());
+        let wait = self.ask_wait(texts, SoundModeUse::of(None), limit).await?;
+        let outcome = std::mem::take(&mut *outcome.lock().unwrap_or_else(PoisonError::into_inner));
+        Ok((wait, outcome))
+    }
+
     /// Asks the task to query the state of the receiver again, then `extra`,
     /// and waits for these queries as [`Telnet::ask_wait`] does. See
     /// [`Avr::telnet_refresh_wait`](crate::Avr::telnet_refresh_wait).
@@ -978,6 +992,50 @@ struct Waiter {
     asked: Option<Asked>,
 }
 
+/// The power query of the main zone: `PW?` on a receiver with one zone,
+/// else `ZM?`.
+pub(crate) const fn power_query(single_zone: bool) -> &'static str {
+    if single_zone {
+        DEVICE_POWER_QUERY
+    } else {
+        MAIN_ZONE_POWER_QUERY
+    }
+}
+
+/// What the queue found out about the order of the asked queries, see
+/// [`OrderProof`].
+#[derive(Debug, Default)]
+pub(crate) struct OrderOutcome {
+    /// True if the last asked query was written after all the others, no
+    /// other write of its text waited for an answer then, and it was
+    /// answered. Answers are matched by text, see
+    /// [`Probe::complete`](crate::Probe::complete).
+    pub(crate) proven: bool,
+    /// Asked queries that were written again after the last asked query, for
+    /// example by a refresh or a signal check. Their last write is not
+    /// proven to be handled.
+    pub(crate) late: Vec<Cow<'static, str>>,
+}
+
+/// Whether the receiver handled each asked query: the last asked query was
+/// written after all the others and was answered. The receiver handles the
+/// queries in the order of their writes.
+struct OrderProof {
+    /// Gets the result.
+    outcome: Arc<std::sync::Mutex<OrderOutcome>>,
+    /// The other asked queries that were not written yet.
+    unwritten: Vec<Cow<'static, str>>,
+    /// True if the last asked query was written after all the others and no
+    /// other write of its text waited for an answer then.
+    last_written: bool,
+}
+
+impl OrderProof {
+    fn outcome(&self) -> std::sync::MutexGuard<'_, OrderOutcome> {
+        self.outcome.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// The queries of a caller that waits for these queries only, see
 /// [`Request::AskWait`] and [`Request::RefreshWait`].
 struct Asked {
@@ -992,6 +1050,9 @@ struct Asked {
     /// As `last_answer`, or when a line of an asked query came within
     /// [`ANSWER_SETTLE`] after it.
     last_line: Instant,
+    /// See [`OrderProof`]. The last query of `queries` is the one that
+    /// proves the order.
+    order_proof: Option<OrderProof>,
 }
 
 /// When to ask the signal after a hint, see
@@ -1258,8 +1319,40 @@ impl Queue {
         }
     }
 
-    /// Notes that `query` was written at `now`. It waits for its answer.
+    /// Notes that `query` was written at `now`. It waits for its answer. It
+    /// also updates the order proofs of the waits, see [`OrderProof`].
     fn written(&mut self, query: Cow<'static, str>, now: Instant) {
+        let answers = &self.answers;
+        for asked in self
+            .waiters
+            .iter_mut()
+            .filter_map(|waiter| waiter.asked.as_mut())
+        {
+            let Some(proof) = asked.order_proof.as_mut() else {
+                continue;
+            };
+            if asked.queries.last() == Some(&query) {
+                // An answer to an older write of the same text could prove the
+                // order too early.
+                let armed =
+                    proof.unwritten.is_empty() && !answers.open().any(|open| *open == query);
+                let mut outcome = proof.outcome();
+                if !outcome.proven {
+                    outcome.late.clear();
+                    drop(outcome);
+                    proof.last_written = armed;
+                }
+            } else if asked.queries.contains(&query) {
+                if proof.last_written {
+                    let mut outcome = proof.outcome();
+                    if !outcome.late.contains(&query) {
+                        outcome.late.push(query.clone());
+                    }
+                } else {
+                    proof.unwritten.retain(|open| *open != query);
+                }
+            }
+        }
         self.answers.written(query, now.into_std());
     }
 
@@ -1381,11 +1474,26 @@ impl Queue {
             .filter_map(|waiter| waiter.asked.as_mut())
         {
             let counts = answered || now < asked.last_answer + ANSWER_SETTLE;
-            if counts && answered_query(line, &asked.queries, Some(brand)).is_some() {
+            let query = if counts {
+                answered_query(line, &asked.queries, Some(brand))
+            } else {
+                None
+            };
+            if query.is_some() {
                 if answered {
                     asked.last_answer = now;
                 }
                 asked.last_line = now;
+            }
+            // A late answer to a missed write can come before the receiver
+            // handled the other queries.
+            if let Some(proof) = asked.order_proof.as_ref()
+                && answered
+                && !late
+                && proof.last_written
+                && query.is_some_and(|query| asked.queries.last().is_some_and(|last| last == query))
+            {
+                proof.outcome().proven = true;
             }
         }
         if answered {
@@ -1597,7 +1705,11 @@ impl Queue {
         deadline: Instant,
     ) {
         let now = Instant::now();
-        let AskTexts { queries, named } = texts;
+        let AskTexts {
+            queries,
+            named,
+            order_proof,
+        } = texts;
         let mut remaining: Vec<Cow<'static, str>> = Vec::with_capacity(queries.len());
         debug_assert_eq!(queries.len(), named.len());
         for (query, &named) in queries.iter().zip(&named) {
@@ -1607,6 +1719,19 @@ impl Queue {
             }
         }
         let _ = reply.waited.send(remaining.clone());
+        let order_proof = order_proof.and_then(|outcome| {
+            let (last, others) = queries.split_last()?;
+            let unwritten = others
+                .iter()
+                .filter(|query| *query != last)
+                .cloned()
+                .collect();
+            Some(OrderProof {
+                outcome,
+                unwritten,
+                last_written: false,
+            })
+        });
         self.waiters.push(Waiter {
             done: reply.done,
             missed: Vec::new(),
@@ -1617,6 +1742,7 @@ impl Queue {
                 remaining,
                 last_answer: now,
                 last_line: now,
+                order_proof,
             }),
         });
     }
@@ -3073,6 +3199,146 @@ mod tests {
         };
         queue.handle(&mut DuplicateFilter::new(), queries, request);
         waited_list.try_recv().unwrap()
+    }
+
+    /// The result of a probe wait, see [`OrderOutcome`].
+    type Outcome = Arc<std::sync::Mutex<OrderOutcome>>;
+
+    /// A queue with a probe wait for `MU?`, `PSDEL ?` and `ZM?`, and the
+    /// result of its order proof.
+    fn probe_queue() -> (Queue, Outcome, oneshot::Receiver<Result<SyncResult, Error>>) {
+        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let (outcome, waiting) = probe_wait(&mut queue);
+        (queue, outcome, waiting)
+    }
+
+    /// Adds the probe wait of [`probe_queue`] to `queue`.
+    fn probe_wait(queue: &mut Queue) -> (Outcome, oneshot::Receiver<Result<SyncResult, Error>>) {
+        let queries = test_queries(Brand::Denon, Some(3), "");
+        let mut texts = AskTexts::default();
+        for query in ["MU?", "PSDEL ?", "ZM?"] {
+            texts.push(Cow::Borrowed(query), true);
+        }
+        let outcome = Outcome::default();
+        texts.order_proof = Some(outcome.clone());
+        let (waited, _waited_list) = oneshot::channel();
+        let (done, waiting) = oneshot::channel();
+        let request = Request::AskWait {
+            texts,
+            mode: SoundModeUse::of(None),
+            reply: AskReply { waited, done },
+            deadline: Instant::now() + Duration::from_secs(9),
+        };
+        queue.handle(&mut DuplicateFilter::new(), queries, request);
+        (outcome, waiting)
+    }
+
+    /// Notes a write of each query at `now`.
+    fn write_all(queue: &mut Queue, queries: &[&'static str], now: Instant) {
+        for query in queries {
+            queue.written(Cow::Borrowed(query), now);
+        }
+    }
+
+    /// True if the order proof holds.
+    fn proven(outcome: &Outcome) -> bool {
+        outcome.lock().unwrap().proven
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_order_is_proven_when_the_last_query_is_written_last_and_answered() {
+        let (mut queue, outcome, _waiting) = probe_queue();
+        let now = Instant::now();
+        write_all(&mut queue, &["MU?", "PSDEL ?", "ZM?"], now);
+        queue.answer_line("MUOFF", now);
+        assert!(!proven(&outcome));
+        queue.answer_line("ZMON", now);
+        assert!(proven(&outcome));
+        assert_eq!(outcome.lock().unwrap().late, [""; 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_order_is_not_proven_when_the_last_query_is_written_early() {
+        // A refresh puts `ZM?` first.
+        let (mut queue, outcome, _waiting) = probe_queue();
+        let now = Instant::now();
+        queue.written(Cow::Borrowed("ZM?"), now);
+        queue.answer_line("ZMON", now);
+        queue.written(Cow::Borrowed("MU?"), now);
+        queue.written(Cow::Borrowed("PSDEL ?"), now);
+        assert!(!proven(&outcome));
+        // An answer of another client before the write does not count.
+        let (mut queue, outcome, _waiting) = probe_queue();
+        queue.answer_line("ZMON", now);
+        queue.written(Cow::Borrowed("MU?"), now);
+        queue.written(Cow::Borrowed("PSDEL ?"), now);
+        queue.written(Cow::Borrowed("ZM?"), now);
+        assert!(!proven(&outcome));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_order_is_not_proven_while_an_older_write_of_the_last_query_is_open() {
+        let (mut queue, outcome, _waiting) = probe_queue();
+        let now = Instant::now();
+        // A refresh wrote `ZM?` before; its answer is late.
+        write_all(&mut queue, &["ZM?", "MU?", "PSDEL ?", "ZM?"], now);
+        queue.answer_line("ZMON", now);
+        assert!(!proven(&outcome));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queries_written_again_after_the_last_are_late() {
+        let (mut queue, outcome, _waiting) = probe_queue();
+        let now = Instant::now();
+        write_all(&mut queue, &["MU?", "PSDEL ?", "ZM?", "MU?"], now);
+        queue.answer_line("ZMON", now);
+        queue.written(Cow::Borrowed("MU?"), now);
+        queue.written(Cow::Borrowed("PSDEL ?"), now);
+        let outcome = outcome.lock().unwrap();
+        assert!(outcome.proven);
+        assert_eq!(outcome.late, ["MU?", "PSDEL ?"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_write_of_the_last_query_after_the_proof_changes_nothing() {
+        let (mut queue, outcome, _waiting) = probe_queue();
+        let now = Instant::now();
+        write_all(&mut queue, &["MU?", "PSDEL ?", "ZM?"], now);
+        queue.answer_line("ZMON", now);
+        queue.written(Cow::Borrowed("MU?"), now);
+        queue.written(Cow::Borrowed("ZM?"), now);
+        assert!(proven(&outcome));
+        assert_eq!(outcome.lock().unwrap().late, ["MU?"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_answer_to_a_missed_write_does_not_prove_the_order() {
+        // The start wrote `ZM?` and got no answer.
+        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("ZM?"), start);
+        let later = start + Duration::from_secs(10);
+        queue.check_answers(later, Duration::from_secs(1));
+        assert_eq!(queue.start_missed, ["ZM?"]);
+        let (outcome, _waiting) = probe_wait(&mut queue);
+        write_all(&mut queue, &["MU?", "PSDEL ?", "ZM?"], later);
+        queue.answer_line("ZMON", later);
+        assert!(!proven(&outcome));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_write_of_the_last_query_while_it_waits_ends_the_proof() {
+        let (mut queue, outcome, _waiting) = probe_queue();
+        let now = Instant::now();
+        write_all(&mut queue, &["MU?", "PSDEL ?", "ZM?", "MU?"], now);
+        assert_eq!(outcome.lock().unwrap().late, ["MU?"]);
+        // The first `ZM?` still waits for its answer, so the answer can be
+        // for either write.
+        queue.written(Cow::Borrowed("ZM?"), now);
+        queue.answer_line("ZMON", now);
+        let outcome = outcome.lock().unwrap();
+        assert!(!outcome.proven);
+        assert_eq!(outcome.late, [""; 0]);
     }
 
     #[tokio::test(start_paused = true)]

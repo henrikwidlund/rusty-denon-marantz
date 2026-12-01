@@ -56,6 +56,7 @@ fuzz_target!(|data: &[u8]| {
     }
     if let Ok(description) = DeviceDescription::parse(data) {
         check_id(description.serial_number.as_deref());
+        check_id(description.firmware.as_deref());
         let _ = description.brand();
         let _ = description.into_owned();
     }

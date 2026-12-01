@@ -8,12 +8,15 @@ mod answers;
 mod command;
 mod decoder;
 mod event;
+mod probe;
 mod query;
+mod query_set;
 
 pub use answers::{AnswerLine, AnswerTracker, Oldest, answer_prefix, answered_query};
 pub use command::Command;
 pub use decoder::LineDecoder;
 pub use event::{DuplicateFilter, Event, EventZone, Message};
+pub use probe::ProbeConditions;
 pub(crate) use query::is_end;
 pub use query::{
     AnswerShape, DEVICE_POWER_QUERY, MAIN_ZONE_POWER_QUERY, PresetStore, Query, QueryGroup,
@@ -21,3 +24,4 @@ pub use query::{
     is_list_end, is_list_query, is_query_line, preset_store, queries, query_for_command,
     query_for_text, signal_queries, state_queries,
 };
+pub use query_set::QuerySet;

@@ -200,6 +200,10 @@ pub enum Error {
     /// Select an Auro sound mode first.
     #[error("Auro settings are ignored outside the Auro sound modes")]
     AuroBlockedBySoundMode,
+    /// The main zone is not on, as far as the state knows. Nothing was sent.
+    /// See [`Avr::telnet_probe`](crate::Avr::telnet_probe).
+    #[error("the main zone is not on")]
+    MainZoneOff,
     /// The Dirac Live slot is not 1, 2 or 3.
     #[error("Dirac slot {0} is not 1, 2 or 3")]
     DiracSlotOutOfRange(u8),
@@ -300,6 +304,7 @@ impl Error {
             | Self::DynamicEqOff
             | Self::AudysseyBlockedByDirac
             | Self::AuroBlockedBySoundMode
+            | Self::MainZoneOff
             | Self::DiracSlotOutOfRange(_)
             | Self::UnknownDiracSlot(_)
             | Self::UnknownSoundMode(_)
@@ -370,9 +375,10 @@ impl Error {
     }
 
     /// Returns true if the receiver is in a state that does not allow the
-    /// setting: tone control, Audyssey, the reference level offset or the
-    /// Auro settings. Nothing was sent. The error names the reason. Change
-    /// the other setting first.
+    /// call: tone control, Audyssey, the reference level offset or the Auro
+    /// settings, or the telnet probe while the main zone is off. Nothing was
+    /// sent. The error names the reason. Change the other setting, or turn
+    /// on the main zone, first.
     #[must_use]
     pub const fn is_blocked(&self) -> bool {
         matches!(
@@ -381,6 +387,7 @@ impl Error {
                 | Self::AudysseyBlockedByDirac
                 | Self::DynamicEqOff
                 | Self::AuroBlockedBySoundMode
+                | Self::MainZoneOff
         )
     }
 
@@ -668,6 +675,7 @@ mod tests {
         assert!(Error::AudysseyBlockedByDirac.is_blocked());
         assert!(Error::DynamicEqOff.is_blocked());
         assert!(Error::AuroBlockedBySoundMode.is_blocked());
+        assert!(Error::MainZoneOff.is_blocked());
         assert!(Error::PresetFormUnknown.is_state_unknown());
         assert!(Error::ToggleStateUnknown(Toggle::GraphicEq).is_state_unknown());
         assert!(

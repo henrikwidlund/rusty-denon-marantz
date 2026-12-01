@@ -32,6 +32,11 @@ pub struct DeviceDescription<'a> {
     pub friendly_name: Option<Cow<'a, str>>,
     /// URL of the web interface.
     pub presentation_url: Option<Cow<'a, str>>,
+    /// Firmware of the receiver: the first non-blank `firmware_version` of
+    /// the device or of a device in its list, else the first non-blank
+    /// `firmwareRevision`. Receivers with HEOS give it; others may not.
+    /// Trimmed.
+    pub firmware: Option<Cow<'a, str>>,
 }
 
 impl<'a> DeviceDescription<'a> {
@@ -62,6 +67,8 @@ impl<'a> DeviceDescription<'a> {
         {
             return Err(Error::UnsupportedDevice);
         }
+        let firmware = find_firmware(device.node(), "firmware_version")
+            .or_else(|| find_firmware(device.node(), "firmwareRevision"));
         let part = find_part(device).ok_or(Error::UnsupportedDevice)?;
         Ok(Self {
             manufacturer,
@@ -69,6 +76,7 @@ impl<'a> DeviceDescription<'a> {
             serial_number: text(&part, "serialNumber").and_then(non_blank),
             friendly_name: text(&part, "friendlyName"),
             presentation_url: text(&part, "presentationURL"),
+            firmware,
         })
     }
 
@@ -88,6 +96,7 @@ impl<'a> DeviceDescription<'a> {
             serial_number: own(self.serial_number),
             friendly_name: own(self.friendly_name),
             presentation_url: own(self.presentation_url),
+            firmware: own(self.firmware),
         }
     }
 }
@@ -105,6 +114,18 @@ fn find_part(device: Child<'_>) -> Option<Child<'_>> {
         .node()
         .children()
         .find(|part| is_supported_type(part) && part.node().child("serialNumber").is_some())
+}
+
+/// The first non-blank value of the element `name` in the device or in a
+/// device of its list.
+fn find_firmware<'a>(device: Node<'a>, name: &str) -> Option<Cow<'a, str>> {
+    let listed = device
+        .child("deviceList")
+        .into_iter()
+        .flat_map(|list| list.node().children().map(|part| part.node()));
+    std::iter::once(device)
+        .chain(listed)
+        .find_map(|part| part.child(name)?.node().text().and_then(non_blank))
 }
 
 fn is_supported_type(device: &Child<'_>) -> bool {
@@ -173,6 +194,27 @@ mod tests {
         assert_eq!(description.model_name.as_deref(), Some("Server"));
         assert_eq!(description.serial_number.as_deref(), Some("S2"));
         assert_eq!(description.brand(), Brand::Denon);
+        assert_eq!(description.firmware, None);
+    }
+
+    #[test]
+    fn firmware_comes_from_any_part() {
+        let body = |parts: &str| {
+            wrap(&format!(
+                "<deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>\
+                 <manufacturer>Denon</manufacturer><deviceList>{parts}</deviceList>"
+            ))
+        };
+        let both = body(
+            "<device><firmwareRevision>153951</firmwareRevision></device>\
+             <device><firmware_version> </firmware_version></device>\
+             <device><firmware_version> 3.139.175 </firmware_version></device>",
+        );
+        let description = DeviceDescription::parse(&both).unwrap();
+        assert_eq!(description.firmware.as_deref(), Some("3.139.175"));
+        let revision = body("<device><firmwareRevision>153951</firmwareRevision></device>");
+        let description = DeviceDescription::parse(&revision).unwrap().into_owned();
+        assert_eq!(description.firmware.as_deref(), Some("153951"));
     }
 
     #[test]

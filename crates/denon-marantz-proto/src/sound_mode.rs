@@ -391,21 +391,31 @@ impl SoundModeUse {
     /// not known.
     #[must_use]
     pub const fn answers(self, query: Query) -> bool {
-        let kind = self.0;
-        if matches!(kind, ModeKind::Unknown) {
-            return true;
-        }
-        match query {
-            Query::RoomSize => matches!(kind, ModeKind::RoomSize),
-            Query::Panorama | Query::Dimension | Query::CenterWidth => {
-                matches!(kind, ModeKind::ProLogicMusic)
-            }
-            Query::CenterImage => matches!(kind, ModeKind::Neo6Music),
-            Query::CenterGain => matches!(kind, ModeKind::NeoXMusic),
-            Query::CenterLevel | Query::CenterWidthCew => false,
-            _ => true,
-        }
+        matches!(self.0, ModeKind::Unknown) || self.surely_answers(query)
     }
+
+    /// As [`SoundModeUse::answers`], but false for the queries that depend on
+    /// the sound mode if the sound mode is not known.
+    #[must_use]
+    pub const fn surely_answers(self, query: Query) -> bool {
+        !matches!(mode_answers(self.0, query), Some(false))
+    }
+}
+
+/// Whether the receiver answers the query in this kind of sound mode. `None`
+/// if the query does not depend on the sound mode. `Some(false)` for each
+/// query that depends on it if the sound mode is not known.
+const fn mode_answers(kind: ModeKind, query: Query) -> Option<bool> {
+    Some(match query {
+        Query::RoomSize => matches!(kind, ModeKind::RoomSize),
+        Query::Panorama | Query::Dimension | Query::CenterWidth => {
+            matches!(kind, ModeKind::ProLogicMusic)
+        }
+        Query::CenterImage => matches!(kind, ModeKind::Neo6Music),
+        Query::CenterGain => matches!(kind, ModeKind::NeoXMusic),
+        Query::CenterLevel | Query::CenterWidthCew => false,
+        _ => return None,
+    })
 }
 
 /// Returns true if `text` has `word`, ignoring ASCII case.
@@ -525,6 +535,25 @@ mod tests {
     fn an_unknown_sound_mode_answers_all() {
         for mode in [None, Some(""), Some("NEW MODE"), Some("ROCK ARENA X")] {
             assert_eq!(answered(mode), MODE_QUERIES, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_sound_mode_surely_answers_only_the_others() {
+        let used = SoundModeUse::of(Some("NEW MODE"));
+        for query in MODE_QUERIES {
+            let surely = query == Query::CenterSpread;
+            assert_eq!(used.surely_answers(query), surely, "{query:?}");
+        }
+        assert!(used.surely_answers(Query::Mute));
+        // A known mode surely answers what it answers.
+        let stereo = SoundModeUse::of(Some("STEREO"));
+        for query in MODE_QUERIES {
+            assert_eq!(
+                stereo.surely_answers(query),
+                stereo.answers(query),
+                "{query:?}"
+            );
         }
     }
 

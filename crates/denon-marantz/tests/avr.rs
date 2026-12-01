@@ -1466,6 +1466,39 @@ async fn known_values_connect_without_a_request() {
 }
 
 #[tokio::test]
+async fn known_values_keep_the_firmware_and_the_absent_values() {
+    use denon_marantz::{Query, QuerySet};
+    let fake = avr_x_receiver().await;
+    let mut info = connect(&fake, ReceiverType::AvrX)
+        .await
+        .unwrap()
+        .info()
+        .clone();
+    info.absent = QuerySet::EMPTY.with(Query::AudioDelay);
+    let avr = Avr::builder("127.0.0.1")
+        .http_config(config())
+        .known(info.clone())
+        .connect()
+        .await
+        .unwrap();
+    assert!(!avr.info().offers(Query::AudioDelay));
+    let firmware = avr.firmware();
+    assert_eq!(firmware.description.as_deref(), Some("1.544.240"));
+    assert_eq!(firmware.heos, None);
+    // The description is not read again: the stored values stay.
+    assert_eq!(avr.verify().await.unwrap(), None);
+    // The builder value replaces the known one.
+    let avr = Avr::builder("127.0.0.1")
+        .http_config(config())
+        .known(info)
+        .absent(QuerySet::EMPTY)
+        .connect()
+        .await
+        .unwrap();
+    assert!(avr.info().offers(Query::AudioDelay));
+}
+
+#[tokio::test]
 async fn verify_logs_in_the_avr_span() {
     let (logs, _guard) = LogBuffer::capture("denon_marantz=debug");
     let fake = avr_x_receiver().await;
@@ -1592,6 +1625,20 @@ async fn info_survives_serde() {
     let back: denon_marantz::Info = serde_json::from_str(&old).unwrap();
     assert_eq!(back, info);
     assert!(back.hdmi_output_over_http());
+    // A stored value from a version without `firmware` and `absent`.
+    let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let fields = value.as_object_mut().unwrap();
+    assert!(fields.remove("firmware").is_some());
+    assert!(fields.remove("absent").is_some());
+    let back: denon_marantz::Info = serde_json::from_value(value).unwrap();
+    assert_eq!(info.firmware.as_deref(), Some("1.544.240"));
+    assert_eq!(
+        back,
+        denon_marantz::Info {
+            firmware: None,
+            ..info
+        }
+    );
 }
 
 #[cfg(feature = "serde")]

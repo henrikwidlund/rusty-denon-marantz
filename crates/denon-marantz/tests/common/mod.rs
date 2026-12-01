@@ -811,7 +811,9 @@ enum Control {
 }
 
 /// A fake telnet port. It sends and closes on command and records what the
-/// client sends. The commands go to the newest connection.
+/// client sends. The commands go to the newest connection. A clone controls
+/// the same port.
+#[derive(Clone)]
 pub(crate) struct FakeTelnet {
     pub(crate) port: u16,
     connections: Arc<AtomicUsize>,

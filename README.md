@@ -21,6 +21,7 @@ Contents:
 - [Details](#details): more options and how the library works inside
   - [Settings without telnet](#settings-without-telnet)
   - [Connect from stored values](#connect-from-stored-values)
+  - [Telnet probe](#telnet-probe)
   - [Short network loss](#short-network-loss)
   - [Telnet queries](#telnet-queries)
   - [Signal changes](#signal-changes)
@@ -227,8 +228,9 @@ To decide what to show, ask `Info`:
 
 - `offers(query)`, `offers_command(zone, &command)` and `offers_line(line)`:
   the receiver may have the value or accept the command. A value that the
-  brand has no query for counts as missing. What the receiver does not tell
-  counts as present.
+  brand has no query for counts as missing, and so does a value of
+  `Info::absent` (see [Telnet probe](#telnet-probe)). What the receiver does
+  not tell counts as present.
 - `supports(feature)`: a spec of the receiver generation has the feature.
 - `readable_over_http(query)`: the receiver offers the value and an HTTP read
   gives it, so it is known without telnet.
@@ -462,7 +464,7 @@ Notes about HEOS:
 | `mdns` | no | Receiver search with mDNS too (`discover_mdns`, `discover_all`, `discover_all_until`). Starts a thread for each search. Needs `discovery`. |
 | `heos` | no | The HEOS player of the receiver for playback (`Avr::heos`). Needs `http`. |
 | `sensitive-logs` | no | Full messages in trace logs. They can have personal data. |
-| `serde` | no | `Serialize` and `Deserialize` for `Info` and `MissingSources`, to store them for `AvrBuilder::known` and `AvrBuilder::missing`, for `StableId` and `PresetForm`, and for `MacAddress`, `Source`, `ListedQuery` and `SamplingRate`. |
+| `serde` | no | `Serialize` and `Deserialize` for `Info` and `MissingSources`, to store them for `AvrBuilder::known` and `AvrBuilder::missing`, for `Probe`, `FirmwareIds` and `QuerySet`, for `StableId` and `PresetForm`, and for `MacAddress`, `Source`, `ListedQuery` and `SamplingRate`. |
 
 The `denon-marantz-heos` crate has one feature, `sensitive-logs` (off by
 default): full lines in trace logs. They can have personal data.
@@ -739,6 +741,50 @@ for example a page that answered 404. Store it with `Info` and pass it to
 - The library never removes a missing source. To find the sources again,
   connect without the stored `MissingSources`.
 
+### Telnet probe
+
+The specs list many values for some models only, and not every model tells
+which ones it has. `avr.telnet_probe(limit)` asks each value that `Info::offers`
+gives on telnet, also those of `Info::absent`, with read-only queries, and
+gives a `Probe`:
+
+- `answered`: the receiver answered.
+- `absent`: no answer, and the conditions show that the receiver does not
+  have the value (`Query::silence_proves_absent`): the main zone was on, the
+  zone of the value was on, the sound mode answers the value, the value is
+  one that a receiver answers when it has it, and the probe is complete (see
+  `Probe::complete`).
+- `unknown`: no answer, but the value may still be there, for example a
+  signal value, or a value of a zone that was off.
+
+The main zone must be on (`Error::MainZoneOff`). It sends one query for each
+value, so it takes many seconds, and longer while the receiver sends many
+lines. `probe.complete` is false if the time limit came first or the order of
+the answers is not proven (see `Probe::complete`): probe again then, with a
+larger limit after a time limit. The answer to the last query is matched by
+its text, so in rare cases a power line of another source counts too.
+
+Store `probe.absent_after(stored)`, where `stored` is the set of the earlier
+probes (empty at first): a value in `unknown` keeps what an earlier probe
+found. Pass it to `AvrBuilder::absent`, or store it in `Info::absent` for
+`AvrBuilder::known`. From the next connect, `Info::offers`,
+`Info::offers_line` and `Info::offers_command` are false for these values, so
+a caller can hide their controls, and telnet does not ask them. `Avr::send`
+does not check this. An absent `Z2?` or `Z3?` does this for all values of
+that zone. HTTP reads still fill them, but `Info::http_reads` gives nothing for
+them. Some signal queries are sent anyway, but a probe never puts signal
+values in `absent`.
+
+`avr.firmware()` gives the firmware from each source: the HEOS player
+version and the firmware in the device description. A connect with
+`AvrBuilder::known` does not read the description again, so its value can be
+old. Probe a receiver with HEOS after HEOS is ready, so that the `Probe` has
+the HEOS version. `probe.firmware_changed(&avr.firmware())` gives `Some(true)`
+if a source changed: probe again then. It gives `None` if no source is known
+on both sides: check again later, for example when HEOS is ready. A receiver
+without HEOS may give no firmware: probe again when `Started::info_check`
+reports a change.
+
 ### Short network loss
 
 If the network of the caller can be down for a moment, for example after the
@@ -795,6 +841,10 @@ are not sent:
   (`Info::spec_generation`) do not have are not sent.
 - Queries of zone 2 or zone 3 are not sent to a receiver whose device
   information says that it does not have that zone (`Info::zone_count`).
+- Queries of `Info::absent` are not sent, except by `telnet_probe`, `Ask::Query`
+  and `Ask::Raw`, and lines sent with `Avr::send`. An absent `Z2?` or `Z3?`
+  stops all queries of that zone. Some `Signal` queries are sent anyway; a
+  probe never puts signal values in `Info::absent`.
 
 | Group | Default | Values | Denon | Marantz |
 |---|---|---|---|---|

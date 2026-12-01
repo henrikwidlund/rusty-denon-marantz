@@ -815,3 +815,33 @@ async fn heos_is_in_use_while_network_audio_has_a_player_item() {
     unknown.now_playing = None;
     assert!(!heos_in_use(&net, &unknown));
 }
+
+/// Answers from the recorded data, with the player here and this version.
+fn lines_with_version(line: &str, version: &str) -> Vec<String> {
+    let version = format!(r#""version": "{version}""#);
+    player_here_lines(line)
+        .into_iter()
+        .map(|line| line.replace(r#""version": "3.139.173""#, &version))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_firmware_has_the_trimmed_heos_version() {
+    let heos = Fake::start(|line| Reply::Lines(lines_with_version(line, " 4.0.1 "))).await;
+    let (avr, _http) = avr_with(&heos).await;
+    assert_eq!(avr.firmware().heos, None);
+    let mut status = avr.watch_heos_status();
+    avr.heos_connect().await.unwrap();
+    status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
+    assert_eq!(avr.firmware().heos.as_deref(), Some("4.0.1"));
+}
+
+#[tokio::test]
+async fn a_blank_heos_version_gives_no_firmware() {
+    let heos = Fake::start(|line| Reply::Lines(lines_with_version(line, " "))).await;
+    let (avr, _http) = avr_with(&heos).await;
+    let mut status = avr.watch_heos_status();
+    avr.heos_connect().await.unwrap();
+    status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
+    assert_eq!(avr.firmware().heos, None);
+}

@@ -11,7 +11,7 @@ use denon_marantz_proto::appcommand::{
 };
 use denon_marantz_proto::status_page::{self, Page};
 use denon_marantz_proto::telnet::{
-    Command, Message, Query, QueryGroup, SignalPart, is_query_line, query_for_command,
+    Command, Message, Query, QueryGroup, QuerySet, SignalPart, is_query_line, query_for_command,
 };
 use denon_marantz_proto::{
     BASS_PATH, BassSettings, Brand, CHANNEL_LEVELS_PATH, CROSSOVERS_PATH, Change, DISTANCES_PATH,
@@ -55,7 +55,10 @@ use crate::video_control::VideoControl;
 use crate::zone_control::ZoneControl;
 
 mod follow_up;
+mod probe;
 mod start;
+
+pub use probe::{FirmwareIds, Probe};
 
 use follow_up::FollowUp;
 
@@ -372,6 +375,26 @@ pub struct Info {
     /// value outside a listed range or between its steps. A volume is checked
     /// against the highest volume of the zone only.
     pub ranges: DeviceRanges,
+    /// Firmware from the device description, see
+    /// [`DeviceDescription::firmware`](denon_marantz_proto::DeviceDescription::firmware).
+    /// Read only by a connect without [`AvrBuilder::known`], so it can be old
+    /// then. It is `None` in values stored without it: connect once without
+    /// [`AvrBuilder::known`] to read it. See [`Avr::firmware`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub firmware: Option<String>,
+    /// Values that [`Avr::telnet_probe`] found missing on the receiver, see
+    /// [`Probe::absent_after`]. [`Info::offers`], [`Info::offers_line`] and
+    /// [`Info::offers_command`] are false for them, so a caller can hide
+    /// their controls, and they are not asked on telnet at the start or with
+    /// a refresh. If it has `Z2?` or `Z3?`, this holds for all values of
+    /// that zone. [`Avr::send`] does not check this. Some queries of
+    /// [`QueryGroup::Signal`] are sent anyway, but a probe never puts signal
+    /// values here. [`Ask::Query`] and [`Ask::Raw`] still send them. The
+    /// HTTP reads still fill such a value, but [`Info::http_reads`] gives
+    /// nothing for it. Empty unless [`AvrBuilder::absent`] or
+    /// [`AvrBuilder::known`] gave them.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub absent: QuerySet,
 }
 
 impl Info {
@@ -474,9 +497,10 @@ impl Info {
 
     /// Returns true if the receiver may have the value: the brand has a query
     /// for it ([`Query::text`]), the spec generation has it, the device
-    /// information lists its feature and the receiver has its zone. What the
-    /// device information does not say counts as present. The brand is
-    /// [`Info::brand`].
+    /// information lists its feature, the receiver has its zone (a zone whose
+    /// power query is in [`Info::absent`] counts as missing) and
+    /// [`Info::absent`] does not have it. What the device information does
+    /// not say counts as present. The brand is [`Info::brand`].
     #[must_use]
     pub fn offers(&self, query: Query) -> bool {
         self.offered().offers(query)
@@ -489,11 +513,13 @@ impl Info {
             generation: self.spec_generation(),
             features: self.features,
             other_zones: [Zone::Zone2, Zone::Zone3].map(|zone| self.has_zone(zone)),
+            absent: self.absent,
         }
     }
 
     /// Returns true if the receiver may accept the command: as
-    /// [`Info::offers_line`] for its line, the receiver has the zone, and the
+    /// [`Info::offers_line`] for its line, the receiver has the zone (a zone
+    /// counts as missing if [`Info::absent`] has its power query), and the
     /// value is inside [`Info::ranges`]. A network audio command also needs
     /// [`SpecFeature::NetworkAudio`], and a preset number at most
     /// [`SpecGeneration::network_presets`]. A quick select needs
@@ -514,7 +540,7 @@ impl Info {
             }
             _ => true,
         };
-        if !allowed || !self.has_zone(zone) {
+        if !allowed || !self.offered().has_zone(zone) {
             return false;
         }
         let mut line = String::with_capacity(32);
@@ -919,6 +945,7 @@ pub struct AvrBuilder {
     brand: Option<Brand>,
     known: Option<Info>,
     missing: MissingSources,
+    absent: Option<QuerySet>,
     follow_up_read: Option<FollowUpRead>,
     background_pause: Duration,
     #[cfg(feature = "telnet")]
@@ -1055,6 +1082,7 @@ impl Avr {
             brand: None,
             known: None,
             missing: MissingSources::default(),
+            absent: None,
             follow_up_read: Some(FollowUpRead::default()),
             background_pause: Duration::from_millis(250),
             #[cfg(feature = "telnet")]
@@ -1112,9 +1140,10 @@ impl Avr {
     /// Reads the device information and the update method again, and
     /// compares them with [`Avr::info`]. Returns the new values if they
     /// differ. Then connect again with them, see [`AvrBuilder::known`]. The
-    /// brand, the manufacturer, the model and the serial number are kept,
-    /// because the device description is not read again. A friendly name
-    /// that the receiver does not give is kept too.
+    /// brand, the manufacturer, the model, the serial number and the
+    /// firmware are kept, because the device description is not read again.
+    /// [`Info::absent`] is kept too, and a friendly name that the receiver
+    /// does not give.
     ///
     /// It asks only the type and the port of [`Avr::info`]. A receiver that
     /// moved to another port gives an error then: connect again without
@@ -1159,6 +1188,8 @@ impl Avr {
         info.manufacturer.clone_from(&stored.manufacturer);
         info.model_name.clone_from(&stored.model_name);
         info.serial_number.clone_from(&stored.serial_number);
+        info.firmware.clone_from(&stored.firmware);
+        info.absent = stored.absent;
         Ok((info != *stored).then_some(info))
     }
 
@@ -2371,10 +2402,11 @@ impl Avr {
     /// last value are shown again. A group that the connection does not fetch
     /// at connect (see [`TelnetConfig::query_groups`]) stays empty until this
     /// is called. Queries of features that [`Info::features`] does not list,
-    /// that [`Info::spec_generation`] does not have, or of a zone that the
-    /// receiver does not have (see [`Info::zone_count`]), are not sent. A
-    /// group can then be empty, and then nothing changes. [`Ask::Group`] with
-    /// [`Avr::telnet_ask`] asks the same queries.
+    /// that [`Info::spec_generation`] does not have, of a zone that the
+    /// receiver does not have (see [`Info::zone_count`]), or that
+    /// [`Info::absent`] has, are not sent. A group can then be empty, and
+    /// then nothing changes. [`Ask::Group`] with [`Avr::telnet_ask`] asks the
+    /// same queries.
     ///
     /// The receiver does not send the values that depend on a changed value,
     /// for example the Dirac Live filters of another speaker preset. A caller
@@ -2934,6 +2966,15 @@ impl AvrBuilder {
         self
     }
 
+    /// Uses the set of [`Probe::absent_after`] of earlier
+    /// [`Avr::telnet_probe`] calls, see [`Info::absent`]. It replaces the set
+    /// of [`AvrBuilder::known`]. An empty set clears it.
+    #[must_use]
+    pub const fn absent(mut self, absent: QuerySet) -> Self {
+        self.absent = Some(absent);
+        self
+    }
+
     /// Sets the telnet connection: port, timeouts and how soon to connect
     /// again.
     #[cfg(feature = "telnet")]
@@ -2985,6 +3026,9 @@ impl AvrBuilder {
         }
         if let Some(mut info) = self.known.take() {
             info.host.clone_from(&self.host);
+            if let Some(absent) = self.absent {
+                info.absent = absent;
+            }
             let http = HttpClient::new(&self.host, info.port, self.http)?
                 .with_priority(priority.clone())
                 .with_span(span);
@@ -3005,7 +3049,7 @@ impl AvrBuilder {
             detect_update_method(&http, identified.receiver_type).await?;
         let (brand, friendly_name) =
             brand_and_name(&self.host, description.as_ref(), brand, friendly_name);
-        let info = info_from(
+        let mut info = info_from(
             self.host.clone(),
             identified,
             update_method,
@@ -3013,6 +3057,7 @@ impl AvrBuilder {
             friendly_name,
             description.as_ref(),
         );
+        info.absent = self.absent.unwrap_or_default();
         tracing::info!(host = %info.host, name = %info.friendly_name, method = ?info.update_method, "connected");
         self.assemble(info, http, priority, false)
     }
@@ -3237,6 +3282,8 @@ fn info_from(
         zone_count: device_info.device_zones,
         features: device_info.features,
         ranges: device_info.ranges,
+        firmware: description.and_then(|d| owned(d.firmware.as_ref())),
+        absent: QuerySet::EMPTY,
     }
 }
 
@@ -3324,6 +3371,8 @@ pub(crate) struct Offered {
     features: Option<DeviceFeatures>,
     /// For zone 2 and zone 3: see [`Info::has_zone`].
     other_zones: [bool; 2],
+    /// See [`Info::absent`].
+    absent: QuerySet,
 }
 
 impl Offered {
@@ -3335,9 +3384,10 @@ impl Offered {
 
     /// See [`Info::offers`].
     pub(crate) fn offers(self, query: Query) -> bool {
-        query
-            .spec_feature()
-            .is_none_or(|feature| self.generation.supports(feature))
+        !self.absent.contains(query)
+            && query
+                .spec_feature()
+                .is_none_or(|feature| self.generation.supports(feature))
             && self.lists(query)
             && self.has_query(query)
     }
@@ -3360,10 +3410,13 @@ impl Offered {
         self.has_zone(query.zone()) && query.listed_in(self.features)
     }
 
+    /// Returns true if the receiver may have the zone: the device
+    /// information lists it or does not say, and [`Offered::absent`] does
+    /// not have the power query of the zone.
     const fn has_zone(self, zone: Zone) -> bool {
         match zone {
-            Zone::Zone2 => self.other_zones[0],
-            Zone::Zone3 => self.other_zones[1],
+            Zone::Zone2 => self.other_zones[0] && !self.absent.contains(Query::Zone2Power),
+            Zone::Zone3 => self.other_zones[1] && !self.absent.contains(Query::Zone3Power),
             _ => true,
         }
     }
@@ -3400,6 +3453,8 @@ pub(crate) fn test_info(version: &str, brand: Brand, zones: Option<u8>) -> Info 
         zone_count: zones,
         features: None,
         ranges: DeviceRanges::default(),
+        firmware: None,
+        absent: QuerySet::EMPTY,
     }
 }
 
@@ -3540,6 +3595,25 @@ mod tests {
         assert!(!one.offers(Query::Zone2Bass));
         assert!(!one.offers_command(Zone::Zone2, &Command::Mute(true)));
         assert!(two.offers_command(Zone::Zone2, &Command::Mute(true)));
+    }
+
+    #[test]
+    fn an_absent_zone_power_query_hides_the_zone() {
+        let mut info = test_info("0301", Brand::Denon, None);
+        info.absent = QuerySet::EMPTY.with(Query::Zone2Power);
+        assert!(!info.offers(Query::Zone2Power));
+        assert!(!info.offers(Query::Zone2Bass));
+        assert!(!info.offers_line("Z2PSBAS 50"));
+        let key = Command::RemoteKey(RemoteKey::PageUp);
+        assert!(!info.offers_command(Zone::Zone2, &key));
+        assert!(info.offers(Query::Zone3Bass));
+        assert!(info.offers_command(Zone::Zone3, &key));
+        // The probe asks the zone again.
+        let offered = Offered {
+            absent: QuerySet::EMPTY,
+            ..info.offered()
+        };
+        assert!(offered.offers(Query::Zone2Bass));
     }
 
     #[test]

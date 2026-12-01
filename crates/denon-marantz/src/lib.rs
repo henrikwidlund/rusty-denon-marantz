@@ -150,9 +150,9 @@ pub use pacer::{Adaptive, Pacer, Pacing};
 pub use audyssey::Audyssey;
 #[cfg(feature = "http")]
 pub use avr::{
-    Avr, AvrBuilder, FollowUpRead, HeosStart, HttpReads, Info, InfoCheck, MissingId,
-    MissingSources, StartOptions, StartPages, StartReport, StartStopper, Started, TelnetStart,
-    TelnetSync, UpdateMethod,
+    Avr, AvrBuilder, FirmwareIds, FollowUpRead, HeosStart, HttpReads, Info, InfoCheck, MissingId,
+    MissingSources, Probe, StartOptions, StartPages, StartReport, StartStopper, Started,
+    TelnetStart, TelnetSync, UpdateMethod,
 };
 #[cfg(feature = "http")]
 pub use denon_marantz_proto::RemoteKey;
@@ -162,6 +162,8 @@ pub use denon_marantz_proto::telnet::Command;
 pub use denon_marantz_proto::telnet::Query;
 #[cfg(feature = "telnet")]
 pub use denon_marantz_proto::telnet::QueryGroup;
+#[cfg(feature = "http")]
+pub use denon_marantz_proto::telnet::QuerySet;
 #[cfg(feature = "http")]
 pub use details::{
     GeneralDetails, PageResults, PageStatus, SettingsAvailabilityDetails, SkipReason,

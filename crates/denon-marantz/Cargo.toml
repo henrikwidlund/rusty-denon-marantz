@@ -26,9 +26,9 @@ mdns = ["discovery", "dep:mdns-sd"]
 heos = ["http", "dep:denon-marantz-heos"]
 # Full message dumps in trace logs. Can contain personal data.
 sensitive-logs = ["denon-marantz-heos?/sensitive-logs"]
-# Serialize and Deserialize for `Info`, `MissingSources`, `StableId` and
-# `PresetForm`, to store them, and for `MacAddress`, `Source`, `ListedQuery`
-# and `SamplingRate`.
+# Serialize and Deserialize for `Info`, `MissingSources`, `Probe`,
+# `FirmwareIds`, `QuerySet`, `StableId` and `PresetForm`, to store them, and
+# for `MacAddress`, `Source`, `ListedQuery` and `SamplingRate`.
 serde = ["dep:serde", "denon-marantz-proto/serde"]
 
 [dependencies]

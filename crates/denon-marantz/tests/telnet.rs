@@ -14,9 +14,9 @@ use common::{
     receiver_with_info_and_signal_answers, src, wait_until,
 };
 use denon_marantz::{
-    Ask, AskWait, Avr, Blocker, Command, Error, Feature, PageStatus, Query, QueryGroup,
-    SettingStatus, SkipReason, Source, TelnetConfig, TelnetEvent, TelnetStatus, Toggle,
-    ToneBlocker,
+    Ask, AskWait, Avr, AvrBuilder, Blocker, Command, Error, Feature, PageStatus, Probe, Query,
+    QueryGroup, QuerySet, SettingStatus, SkipReason, Source, TelnetConfig, TelnetEvent,
+    TelnetStatus, Toggle, ToneBlocker,
 };
 use denon_marantz_proto::telnet::{Event, EventZone, group_queries, is_query_line, state_queries};
 use denon_marantz_proto::{
@@ -703,12 +703,23 @@ async fn connected_with_quiet(telnet: &FakeTelnet, answer_quiet: Duration) -> Av
 
 /// As [`connected_without_queries`], with `config` for the other settings.
 async fn connected_without_queries_with(telnet: &FakeTelnet, config: TelnetConfig) -> Avr {
+    let http = avr_x_receiver().await;
+    without_queries(telnet, builder(&http, ReceiverType::AvrX), config).await
+}
+
+/// Connects `builder` to `telnet` with `config` and no query groups, and
+/// waits for the first start query.
+async fn without_queries(telnet: &FakeTelnet, builder: AvrBuilder, config: TelnetConfig) -> Avr {
     static NONE: [QueryGroup; 0] = [];
-    let config = TelnetConfig {
-        query_groups: &NONE,
-        ..config
-    };
-    let (avr, _http) = connected(config).await;
+    let avr = builder
+        .background_pause(Duration::ZERO)
+        .telnet_config(TelnetConfig {
+            query_groups: &NONE,
+            ..config
+        })
+        .connect()
+        .await
+        .unwrap();
     avr.telnet_connect().await.unwrap();
     wait_until("the first query", || !sent(telnet).is_empty()).await;
     avr
@@ -4487,4 +4498,279 @@ async fn telnet_task_and_http_requests_log_in_the_avr_span() {
     avr.update().await.unwrap();
     assert_eq!(logs.span_of("request", before, "avr"), telnet_span);
     logs.assert_all_in(0, &[&telnet_span]);
+}
+
+/// Answers each query that the client sends after `from`, except `silent`,
+/// until it is aborted. Power and sound mode queries get fixed answers, list
+/// queries get their end line, and other queries a line with their answer
+/// prefix.
+fn answer_queries(
+    telnet: &FakeTelnet,
+    from: usize,
+    silent: &'static [&'static str],
+) -> tokio::task::JoinHandle<()> {
+    use denon_marantz_proto::telnet::{answer_prefix, is_list_query};
+    let telnet = telnet.clone();
+    tokio::spawn(async move {
+        let mut done = from;
+        loop {
+            let lines = sent(&telnet);
+            for query in &lines[done.min(lines.len())..] {
+                if silent.contains(&query.as_str()) {
+                    continue;
+                }
+                let answer = match query.as_str() {
+                    "ZM?" => "ZMON".to_owned(),
+                    "PW?" => "PWON".to_owned(),
+                    "Z2?" => "Z2ON".to_owned(),
+                    "Z3?" => "Z3OFF".to_owned(),
+                    "MS?" => "MSSTEREO".to_owned(),
+                    text if is_list_query(text) => format!("{} END", answer_prefix(text)),
+                    text => format!("{}X", answer_prefix(text)),
+                };
+                telnet.send(format!("{answer}\r").as_bytes());
+            }
+            done = lines.len();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+}
+
+/// Sends the power of the main zone and zone 2 (on) and zone 3 (off) and the
+/// sound mode, and waits until the state has all but zone 3.
+async fn main_zone_on_in_stereo(telnet: &FakeTelnet, avr: &Avr) {
+    telnet.send(b"ZMON\rZ2ON\rZ3OFF\rMSSTEREO\r");
+    wait_until("the power and the sound mode", || {
+        let state = avr.snapshot();
+        state.zone(Zone::Main).power == Some(Power::On)
+            && state.zone(Zone::Zone2).power == Some(Power::On)
+            && state.zone(Zone::Main).sound_mode.as_deref() == Some("STEREO")
+    })
+    .await;
+}
+
+/// The answer quiet time of the probe tests.
+const PROBE_QUIET: Duration = Duration::from_millis(300);
+
+/// Connects `builder` to `telnet` for a probe test, see [`without_queries`].
+async fn probe_avr(telnet: &FakeTelnet, builder: AvrBuilder) -> Avr {
+    let config = TelnetConfig {
+        answer_quiet: PROBE_QUIET,
+        ..telnet_config(telnet.port)
+    };
+    without_queries(telnet, builder, config).await
+}
+
+/// A receiver for a probe test with the main zone and zone 2 on in stereo.
+async fn stereo_probe_avr(telnet: &FakeTelnet) -> Avr {
+    let avr = connected_with_quiet(telnet, PROBE_QUIET).await;
+    main_zone_on_in_stereo(telnet, &avr).await;
+    avr
+}
+
+/// Checks that `power` comes after the first write of each value that
+/// [`Info::offers`] gives. The connection can send its own signal queries
+/// after it.
+fn assert_power_last(lines: &[String], avr: &Avr, power: &str) {
+    let info = avr.info();
+    let power = lines.iter().position(|line| line == power).unwrap();
+    for query in Query::ALL.iter().filter(|&&query| info.offers(query)) {
+        let text = query.text(info.brand).unwrap();
+        let first = lines.iter().position(|line| line == text);
+        assert!(first.is_some_and(|first| first < power), "{text}");
+    }
+}
+
+/// Waits until the state has this power of the main zone.
+async fn wait_for_main_power(avr: &Avr, power: Power) {
+    wait_until("the power", || {
+        avr.snapshot().zone(Zone::Main).power == Some(power)
+    })
+    .await;
+}
+
+/// Runs a probe while `telnet` answers each query but the `silent` ones.
+/// Gives the probe and the number of lines sent before it.
+async fn run_probe(
+    telnet: &FakeTelnet,
+    avr: &Avr,
+    silent: &'static [&'static str],
+) -> (Probe, usize) {
+    let before = sent(telnet).len();
+    let answers = answer_queries(telnet, before, silent);
+    let probe = avr.telnet_probe(Duration::from_secs(30)).await.unwrap();
+    answers.abort();
+    (probe, before)
+}
+
+#[tokio::test]
+async fn probe_needs_the_main_zone_on() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let before = sent(&telnet).len();
+    // The power is not known.
+    let error = avr.telnet_probe(Duration::from_secs(5)).await.unwrap_err();
+    assert!(matches!(error, Error::MainZoneOff), "{error}");
+    assert!(error.is_blocked());
+    // The main zone is off.
+    telnet.send(b"ZMOFF\r");
+    wait_for_main_power(&avr, Power::Off).await;
+    let error = avr.telnet_probe(Duration::from_secs(5)).await.unwrap_err();
+    assert!(matches!(error, Error::MainZoneOff), "{error}");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(sent(&telnet).len(), before);
+}
+
+#[tokio::test]
+async fn probe_needs_an_open_connection() {
+    let http = avr_x_receiver().await;
+    let avr = builder(&http, ReceiverType::AvrX).connect().await.unwrap();
+    let error = avr.telnet_probe(Duration::from_secs(5)).await.unwrap_err();
+    assert!(matches!(error, Error::NotConnected), "{error}");
+}
+
+#[tokio::test]
+async fn probe_sorts_the_silent_queries_by_their_conditions() {
+    static SILENT: [&str; 5] = ["PSDELAY ?", "Z2PSBAS ?", "SSINFSIGRES ?", "PSRSZ ?", "CV?"];
+    let telnet = FakeTelnet::start().await;
+    let avr = stereo_probe_avr(&telnet).await;
+    let (probe, before) = run_probe(&telnet, &avr, &SILENT).await;
+    assert_eq!(probe.firmware, avr.firmware());
+    assert!(probe.complete);
+    let asked: Vec<Query> = Query::ALL
+        .iter()
+        .copied()
+        .filter(|&query| avr.info().offers(query))
+        .collect();
+    for query in [
+        Query::AudioDelay,
+        Query::Zone2Bass,
+        Query::VideoResolution,
+        Query::RoomSize,
+        Query::ChannelVolume,
+        Query::Mute,
+    ] {
+        assert!(asked.contains(&query), "{query:?}");
+    }
+    assert_eq!(
+        probe.absent,
+        [Query::AudioDelay, Query::Zone2Bass].into_iter().collect()
+    );
+    assert_eq!(
+        probe.unknown,
+        [
+            Query::VideoResolution,
+            Query::RoomSize,
+            Query::ChannelVolume
+        ]
+        .into_iter()
+        .collect()
+    );
+    // Each asked value is in exactly one set.
+    for &query in &asked {
+        let sets = [probe.answered, probe.absent, probe.unknown];
+        assert_eq!(
+            sets.iter().filter(|set| set.contains(query)).count(),
+            1,
+            "{query:?}"
+        );
+    }
+    assert_eq!(
+        probe.answered.len() + probe.absent.len() + probe.unknown.len(),
+        asked.len()
+    );
+    assert_power_last(&sent(&telnet)[before..], &avr, "ZM?");
+}
+
+#[tokio::test]
+async fn probe_without_an_answer_to_the_power_query_finds_nothing_absent() {
+    static SILENT: [&str; 2] = ["PSDELAY ?", "ZM?"];
+    let telnet = FakeTelnet::start().await;
+    let avr = stereo_probe_avr(&telnet).await;
+    let (probe, _) = run_probe(&telnet, &avr, &SILENT).await;
+    assert!(!probe.complete);
+    assert!(probe.absent.is_empty());
+    assert_eq!(probe.unknown, QuerySet::EMPTY.with(Query::AudioDelay));
+}
+
+#[tokio::test]
+async fn absent_values_are_not_offered_and_not_asked_but_probed() {
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver().await;
+    let absent: QuerySet = QuerySet::EMPTY.with(Query::AudioDelay);
+    let avr = probe_avr(&telnet, builder(&http, ReceiverType::AvrX).absent(absent)).await;
+    assert_eq!(avr.info().absent, absent);
+    assert!(!avr.info().offers(Query::AudioDelay));
+    assert!(!avr.info().offers_line("PSDELAY 100"));
+    let delay = Command::SetSoundSetting(SoundSettingValue::AudioDelay(100));
+    assert!(!avr.info().offers_command(Zone::Main, &delay));
+    assert_eq!(
+        avr.info().http_reads(Query::AudioDelay),
+        denon_marantz::HttpReads::EMPTY
+    );
+    // A group does not ask it.
+    let before = sent(&telnet).len();
+    avr.telnet_ask(&[QueryGroup::Sound.into()]).await.unwrap();
+    wait_until("the sound queries", || sent(&telnet).len() > before + 5).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(count_sent(&telnet, "PSDELAY ?"), 0);
+    // The probe asks it again.
+    main_zone_on_in_stereo(&telnet, &avr).await;
+    let (probe, _) = run_probe(&telnet, &avr, &[]).await;
+    assert!(probe.answered.contains(Query::AudioDelay));
+    assert!(probe.absent.is_empty());
+}
+
+#[tokio::test]
+async fn probe_with_a_zero_limit_is_not_complete() {
+    let telnet = FakeTelnet::start().await;
+    let avr = stereo_probe_avr(&telnet).await;
+    let probe = avr.telnet_probe(Duration::ZERO).await.unwrap();
+    assert!(!probe.complete);
+    assert!(probe.absent.is_empty());
+    assert!(probe.answered.is_empty());
+    assert!(probe.unknown.contains(Query::AudioDelay));
+}
+
+#[tokio::test]
+async fn probe_of_a_single_zone_receiver_ends_with_the_device_power_query() {
+    static SINGLE_ZONE: &[u8] =
+        b"<Device_Info><CommApiVers>0301</CommApiVers><ModelName>AVR-S760H</ModelName>\
+        <DeviceZones>1</DeviceZones></Device_Info>";
+    static SILENT: [&str; 1] = ["PSDELAY ?"];
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver_with_info(SINGLE_ZONE).await;
+    let avr = probe_avr(&telnet, builder(&http, ReceiverType::AvrX)).await;
+    telnet.send(b"PWON\rMSSTEREO\r");
+    wait_for_main_power(&avr, Power::On).await;
+    let (probe, before) = run_probe(&telnet, &avr, &SILENT).await;
+    assert!(probe.complete);
+    assert_eq!(probe.absent, QuerySet::EMPTY.with(Query::AudioDelay));
+    assert!(!probe.answered.contains(Query::Zone2Power));
+    let lines = &sent(&telnet)[before..];
+    assert_power_last(lines, &avr, "PW?");
+    assert!(!lines.iter().any(|line| line == "ZM?"));
+}
+
+#[tokio::test]
+async fn probe_of_a_marantz_receiver_uses_its_texts() {
+    static SILENT: [&str; 1] = ["PSMDAX ?"];
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver().await;
+    let mut info = builder(&http, ReceiverType::AvrX)
+        .connect()
+        .await
+        .unwrap()
+        .info()
+        .clone();
+    info.brand = Brand::Marantz;
+    let avr = probe_avr(&telnet, Avr::builder("127.0.0.1").known(info)).await;
+    main_zone_on_in_stereo(&telnet, &avr).await;
+    let (probe, before) = run_probe(&telnet, &avr, &SILENT).await;
+    assert!(probe.complete);
+    assert_eq!(probe.absent, QuerySet::EMPTY.with(Query::Mdax));
+    assert!(probe.answered.contains(Query::QuickSelect));
+    let lines = &sent(&telnet)[before..];
+    assert!(lines.iter().any(|line| line == "MSSMART ?"));
+    assert!(!lines.iter().any(|line| line == "MSQUICK ?"));
 }
