@@ -604,7 +604,7 @@ impl Avr {
             // `AppCommand0300.xml` gives the audio values, or the fallback
             // asks for them.
             let mut queries: Vec<&'static str> = after_appcommand_queries(brand)
-                .filter(|query| self.telnet.wanted(query))
+                .filter_map(|query| self.telnet.group_text(query))
                 .collect();
             queries.extend(signal_queries(brand, SignalPart::TelnetOnly));
             // The groups that were asked for, after the ones that are needed first.

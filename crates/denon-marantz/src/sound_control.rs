@@ -154,6 +154,9 @@ impl<'a> SoundControl<'a> {
     /// it: see [`SoundSettingValue::Subwoofer`]. It sends `CVSW` when the
     /// receiver reported that form, see [`SoundSettingValue::SubwooferCv`].
     /// Such receivers report the subwoofer in the `CV?` answer (Sound group).
+    /// When the receiver does not answer `PSSWR ?`, the connection asks `CV?`
+    /// to learn the form, see
+    /// [`TelnetConfig::query_groups`](crate::TelnetConfig::query_groups).
     ///
     /// # Errors
     ///

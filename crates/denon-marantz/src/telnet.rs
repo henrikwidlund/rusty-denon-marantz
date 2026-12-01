@@ -146,6 +146,14 @@ pub struct TelnetConfig {
     /// has all groups. A start of a receiver that was read with `AppCommand`
     /// asks its own list first, and then the groups here that are not in
     /// [`QueryGroup::START_ORDER`].
+    ///
+    /// Each time `PSSWR ?` gets no answer, the connection asks `CV?`, if the
+    /// receiver offers it and the groups do not have it: some receivers
+    /// report the subwoofer there as `CVSW ON` or `CVSW OFF`. If
+    /// [`Info::absent`] has [`Query::Subwoofer`], `CV?` takes the place of
+    /// `PSSWR ?` in each list of group queries, with the same conditions. If
+    /// the groups have `CV?`, refresh [`QueryGroup::Sound`] to read the
+    /// subwoofer of such receivers again.
     pub query_groups: &'static [QueryGroup],
     /// Time after a power-on command in which no other line is written. A
     /// receiver that wakes up from standby ignores lines that come too soon.
@@ -493,23 +501,28 @@ struct Queries {
     /// The groups that the connection fetches, in this order.
     groups: &'static [QueryGroup],
     /// Queries of values that the receiver does not offer are left out of
-    /// the lists, see [`Info::offers`].
+    /// the lists, see [`Info::offers`] and [`Queries::group_text`].
     offered: Offered,
     /// The tuner has DAB: the DAB queries go with the tuner queries.
     dab: bool,
     /// The receiver gets signal checks, see [`Info::has_signal_check`].
     signal_check: bool,
+    /// See [`Queries::subwoofer_follow_up`].
+    follow_up: Option<MissFollowUp>,
 }
 
 impl Queries {
     fn new(groups: &'static [QueryGroup], info: &Info) -> Self {
-        Self {
+        let mut queries = Self {
             single_zone: info.single_zone(),
             groups,
             offered: info.offered(),
             dab: info.has_dab(),
             signal_check: info.has_signal_check(),
-        }
+            follow_up: None,
+        };
+        queries.follow_up = queries.find_subwoofer_follow_up();
+        queries
     }
 
     /// The brand of the receiver.
@@ -525,12 +538,44 @@ impl Queries {
 
     /// The queries of `group` that the receiver offers.
     fn group(self, group: QueryGroup) -> impl Iterator<Item = &'static str> {
-        group_queries(self.brand(), group).filter(move |query| self.wanted(query))
+        group_queries(self.brand(), group).filter_map(move |query| self.group_text(query))
+    }
+
+    /// `CV?` after a miss of `PSSWR ?`: a receiver that does not answer
+    /// `PSSWR ?` can switch the subwoofer with `CVSW` and report it in the
+    /// `CV?` list. `None` if the receiver does not offer the channel levels,
+    /// or if the fetched groups ask `CV?` anyway.
+    const fn subwoofer_follow_up(self) -> Option<MissFollowUp> {
+        self.follow_up
+    }
+
+    /// Finds the value of [`Queries::subwoofer_follow_up`].
+    fn find_subwoofer_follow_up(self) -> Option<MissFollowUp> {
+        let brand = self.brand();
+        let missed = Query::Subwoofer.text(brand)?;
+        let ask = Query::ChannelVolume.text(brand)?;
+        let fetched = queries(brand, self.groups).any(|query| query == ask);
+        (self.wanted(ask) && !fetched).then_some(MissFollowUp { missed, ask })
+    }
+
+    /// The text to send for `query` of a group, or `None` if the receiver
+    /// does not offer it. If [`Info::absent`] has [`Query::Subwoofer`], the
+    /// query of [`Queries::subwoofer_follow_up`] takes the place of
+    /// `PSSWR ?`, as no miss can ask it.
+    fn group_text(self, query: &'static str) -> Option<&'static str> {
+        if self.wanted(query) {
+            return Some(query);
+        }
+        self.subwoofer_follow_up()
+            .filter(|follow_up| {
+                follow_up.missed == query && self.offered.is_absent(Query::Subwoofer)
+            })
+            .map(|follow_up| follow_up.ask)
     }
 
     fn all(self) -> VecDeque<Cow<'static, str>> {
         std::iter::once(power_query(self.single_zone))
-            .chain(queries(self.brand(), self.groups).filter(|query| self.wanted(query)))
+            .chain(queries(self.brand(), self.groups).filter_map(|query| self.group_text(query)))
             .map(Cow::Borrowed)
             .collect()
     }
@@ -694,10 +739,10 @@ impl Telnet {
             .collect()
     }
 
-    /// Returns false for a query of a value that the receiver does not
-    /// offer, see [`Info::offers`].
-    pub(crate) fn wanted(&self, query: &str) -> bool {
-        self.queries.wanted(query)
+    /// The text to send for `query` of a group, or `None` if the receiver
+    /// does not offer it, see [`TelnetConfig::query_groups`].
+    pub(crate) fn group_text(&self, query: &'static str) -> Option<&'static str> {
+        self.queries.group_text(query)
     }
 
     /// The queries of `group` that the receiver offers, as
@@ -976,6 +1021,8 @@ struct Queue {
     /// caller: hint reads, checks and other follow-up reads. A miss of such a
     /// query is not reported to the waits.
     own: Vec<&'static str>,
+    /// Asked as an own query after each miss of its query.
+    follow_up: Option<MissFollowUp>,
 }
 
 /// A caller that waits until the queries are answered.
@@ -1034,6 +1081,16 @@ impl OrderProof {
     fn outcome(&self) -> std::sync::MutexGuard<'_, OrderOutcome> {
         self.outcome.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// A query that the connection asks by itself when another query counts as
+/// not answered.
+#[derive(Debug, Clone, Copy)]
+struct MissFollowUp {
+    /// The query without an answer.
+    missed: &'static str,
+    /// The query to ask then.
+    ask: &'static str,
 }
 
 /// The queries of a caller that waits for these queries only, see
@@ -1304,6 +1361,7 @@ impl Queue {
             start_missed: Vec::new(),
             check_misses: [0; SIGNAL_CHECK.len()],
             own: Vec::new(),
+            follow_up: None,
         }
     }
 
@@ -1587,6 +1645,13 @@ impl Queue {
                 self.answers.take_passed_until(until).collect()
             };
             tracing::debug!(queries = ?missed, "telnet queries not answered");
+            if let Some(follow_up) = self.follow_up
+                && missed.iter().any(|query| query == follow_up.missed)
+                && !missed.iter().any(|query| query == follow_up.ask)
+                && !self.is_waiting(follow_up.ask)
+            {
+                self.add_own([follow_up.ask]);
+            }
             for query in &missed {
                 if let Some(index) = SIGNAL_CHECK.iter().position(|(text, _)| text == query) {
                     let count = &mut self.check_misses[index];
@@ -1967,6 +2032,7 @@ impl Worker {
         // A new connection has no last values to forget.
         self.forget.store(false, Ordering::Relaxed);
         let mut queue = Queue::new(background, self.queries.brand());
+        queue.follow_up = self.queries.subwoofer_follow_up();
         let mut buffer = [0_u8; READ_BUFFER];
         let mut line = String::new();
         let keep_alive = format!("{DEVICE_POWER_QUERY}\r");
@@ -2251,8 +2317,8 @@ async fn open(host: &str, config: &TelnetConfig) -> Result<TcpStream, Error> {
 mod tests {
     use super::*;
     use crate::avr::test_info;
-    use denon_marantz_proto::Zone;
-    use denon_marantz_proto::telnet::query_for_text;
+    use denon_marantz_proto::telnet::{QuerySet, query_for_text};
+    use denon_marantz_proto::{DeviceFeature, DeviceFeatures, Zone};
 
     #[test]
     fn default_settings_are_valid() {
@@ -3029,6 +3095,157 @@ mod tests {
         assert!(queue.answers.is_idle());
     }
 
+    #[test]
+    fn the_subwoofer_follow_up_asks_for_channel_levels_the_groups_do_not_ask() {
+        let info = test_info("0301", Brand::Denon, Some(3));
+        let follow_up = Queries::new(QueryGroup::START_ORDER, &info)
+            .subwoofer_follow_up()
+            .unwrap();
+        assert_eq!((follow_up.missed, follow_up.ask), ("PSSWR ?", "CV?"));
+        let fetched = Queries::new(QueryGroup::DEFAULT_ORDER, &info);
+        assert!(fetched.subwoofer_follow_up().is_none());
+        let absent = Info {
+            absent: QuerySet::EMPTY.with(Query::ChannelVolume),
+            ..info
+        };
+        let queries = Queries::new(QueryGroup::START_ORDER, &absent);
+        assert!(queries.subwoofer_follow_up().is_none());
+    }
+
+    #[test]
+    fn channel_levels_take_the_place_of_an_absent_subwoofer_query() {
+        let info = test_info("0301", Brand::Denon, Some(3));
+        let count = |list: &[&str], text: &str| list.iter().filter(|q| **q == text).count();
+        let toggles = |queries: Queries| queries.group(QueryGroup::Toggles).collect::<Vec<_>>();
+        let switch_counts = |queries: Queries| {
+            let all = queries.all();
+            let all: Vec<&str> = all.iter().map(AsRef::as_ref).collect();
+            (count(&all, "PSSWR ?"), count(&all, "CV?"))
+        };
+        let start = Queries::new(QueryGroup::START_ORDER, &info);
+        assert_eq!(start.group_text("PSSWR ?"), Some("PSSWR ?"));
+        assert_eq!(count(&toggles(start), "CV?"), 0);
+        let absent = Info {
+            absent: QuerySet::EMPTY.with(Query::Subwoofer),
+            ..info.clone()
+        };
+        let start = Queries::new(QueryGroup::START_ORDER, &absent);
+        assert_eq!(start.group_text("PSSWR ?"), Some("CV?"));
+        assert_eq!(switch_counts(start), (0, 1));
+        assert_eq!(count(&toggles(start), "CV?"), 1);
+        // The groups ask `CV?` anyway.
+        let fetched = Queries::new(QueryGroup::DEFAULT_ORDER, &absent);
+        assert_eq!(switch_counts(fetched), (0, 1));
+        assert_eq!(fetched.group_text("PSSWR ?"), None);
+        // A value that the feature list lacks is not replaced.
+        let unlisted = Info {
+            features: Some(DeviceFeatures::default().with(DeviceFeature::Lfe)),
+            ..info
+        };
+        let start = Queries::new(QueryGroup::START_ORDER, &unlisted);
+        assert_eq!(start.group_text("PSSWR ?"), None);
+    }
+
+    #[test]
+    fn a_refresh_wait_waits_for_channel_levels_in_place_of_an_absent_subwoofer_query() {
+        let info = Info {
+            absent: QuerySet::EMPTY.with(Query::Subwoofer),
+            ..test_info("0301", Brand::Denon, Some(3))
+        };
+        let queries = Queries::new(QueryGroup::START_ORDER, &info);
+        let waited = refresh_waited_with(queries, AskTexts::with_capacity(0), None);
+        assert!(waited.contains(&Cow::Borrowed("CV?")));
+        assert!(!waited.contains(&Cow::Borrowed("PSSWR ?")));
+    }
+
+    fn subwoofer_queue() -> Queue {
+        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        queue.follow_up = Some(MissFollowUp {
+            missed: "PSSWR ?",
+            ask: "CV?",
+        });
+        queue
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_subwoofer_miss_asks_for_the_channel_levels_once() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = subwoofer_queue();
+        let mut waiting = waiter(&mut queue);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("PSSWR ?"), start);
+        queue.check_answers(start + quiet, quiet);
+        assert_eq!(queue.background, ["CV?"]);
+        assert_eq!(queue.own, ["CV?"]);
+        // The wait also waits for the follow-up query.
+        assert!(waiting.try_recv().is_err());
+        write_next(&mut queue);
+        let later = Instant::now() + quiet;
+        queue.check_answers(later, quiet);
+        queue.check_answers(later + quiet, quiet);
+        // Its miss is not reported, and it asks nothing more.
+        assert!(queue.background.is_empty());
+        let missed = waiting.try_recv().unwrap().unwrap();
+        assert_eq!(missed, done(&["PSSWR ?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_subwoofer_miss_does_not_ask_again_for_open_channel_levels() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = subwoofer_queue();
+        let mut waiting = waiter(&mut queue);
+        let start = Instant::now();
+        queue.add(["PSSWR ?", "CV?"]);
+        write_next(&mut queue);
+        write_next(&mut queue);
+        // A line of a later query passes `PSSWR ?`, while `CV?` stays open.
+        let line = start + quiet - Duration::from_millis(1);
+        queue.answer_line("CVFL 50", line);
+        queue.check_answers(start + quiet, quiet);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["CV?"]);
+        assert!(queue.background.is_empty() && queue.own.is_empty());
+        queue.check_answers(line + quiet * 2, quiet);
+        // `CV?` was the caller's, so its miss is reported.
+        let missed = waiting.try_recv().unwrap().unwrap();
+        assert_eq!(missed, done(&["PSSWR ?", "CV?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_subwoofer_miss_with_a_channel_level_miss_asks_nothing_more() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = subwoofer_queue();
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("PSSWR ?"), start);
+        queue.written(Cow::Borrowed("CV?"), start);
+        queue.check_answers(start + quiet, quiet);
+        assert!(queue.background.is_empty() && queue.own.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_asked_wait_does_not_wait_for_the_channel_levels_after_a_subwoofer_miss() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = subwoofer_queue();
+        let deadline = Instant::now() + Duration::from_secs(3600);
+        let mut waiting = asked_waiter(&mut queue, &["PSSWR ?"], deadline);
+        write_next(&mut queue);
+        queue.check_answers(Instant::now() + quiet, quiet);
+        assert_eq!(queue.background, ["CV?"]);
+        queue.check_answers(Instant::now() + quiet + ANSWER_SETTLE, quiet);
+        let missed = waiting.try_recv().unwrap().unwrap();
+        assert_eq!(missed, done(&["PSSWR ?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answered_subwoofer_query_asks_nothing_more() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = subwoofer_queue();
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("PSSWR ?"), start);
+        queue.answer_line("PSSWR ON", start);
+        queue.check_answers(start + quiet, quiet);
+        assert!(queue.background.is_empty() && queue.own.is_empty());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_query_that_is_not_passed_waits_while_answers_come() {
         let ms = Duration::from_millis;
@@ -3187,7 +3404,15 @@ mod tests {
     /// The queries that a refresh wait with `extra` waits for, while the
     /// sound mode is `mode`.
     fn refresh_waited(extra: AskTexts, mode: Option<&str>) -> Vec<Cow<'static, str>> {
-        let queries = test_queries(Brand::Denon, Some(3), "");
+        refresh_waited_with(test_queries(Brand::Denon, Some(3), ""), extra, mode)
+    }
+
+    /// As [`refresh_waited`], with `queries`.
+    fn refresh_waited_with(
+        queries: Queries,
+        extra: AskTexts,
+        mode: Option<&str>,
+    ) -> Vec<Cow<'static, str>> {
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let (waited, mut waited_list) = oneshot::channel();
         let (done, _waiting) = oneshot::channel();

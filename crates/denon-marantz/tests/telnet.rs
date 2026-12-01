@@ -64,9 +64,17 @@ async fn connected(config: TelnetConfig) -> (Avr, common::Fake) {
 
 /// An `Avr` with a telnet connection to `telnet` and the pause after a command.
 async fn connected_with_pause(config: TelnetConfig, pause: Duration) -> (Avr, common::Fake) {
+    connected_with(config, |builder| builder.background_pause(pause)).await
+}
+
+/// An `Avr` with a telnet connection to `telnet`, with `build` applied to
+/// its builder.
+async fn connected_with(
+    config: TelnetConfig,
+    build: impl FnOnce(AvrBuilder) -> AvrBuilder,
+) -> (Avr, common::Fake) {
     let http = avr_x_receiver().await;
-    let avr = builder(&http, ReceiverType::AvrX)
-        .background_pause(pause)
+    let avr = build(builder(&http, ReceiverType::AvrX))
         .telnet_config(config)
         .connect()
         .await
@@ -2676,6 +2684,64 @@ async fn subwoofer_uses_the_reported_form() {
         commands_sent(&telnet),
         ["PSSWR ON", "PSSWL OFF", "CVSW OFF"]
     );
+}
+
+#[tokio::test]
+async fn a_silent_subwoofer_query_asks_for_the_channel_levels() {
+    let telnet = FakeTelnet::start().await;
+    let config = TelnetConfig {
+        query_groups: QueryGroup::START_ORDER,
+        ..telnet_config(telnet.port)
+    };
+    let (avr, _http) = connected(config).await;
+    // The fake answers nothing, so `PSSWR ?` counts as not answered.
+    wait_sent(&telnet, &["CV?"]).await;
+    telnet.send(b"CVSW ON\rCVFL 50\rCVSW 50\rCVEND\r");
+    wait_until("the state", || {
+        avr.snapshot().device().sound_settings.subwoofer_cv
+    })
+    .await;
+    avr.sound().set_subwoofer(false).await.unwrap();
+    wait_until("the command", || !commands_sent(&telnet).is_empty()).await;
+    assert_eq!(commands_sent(&telnet), ["CVSW OFF"]);
+    assert_eq!(count_sent(&telnet, "CV?"), 1);
+}
+
+#[tokio::test]
+async fn an_absent_subwoofer_query_asks_for_the_channel_levels_at_each_refresh() {
+    let telnet = FakeTelnet::start().await;
+    let config = TelnetConfig {
+        query_groups: QueryGroup::START_ORDER,
+        ..telnet_config(telnet.port)
+    };
+    let absent = QuerySet::EMPTY.with(Query::Subwoofer);
+    let (avr, _http) = connected_with(config, |builder| builder.absent(absent)).await;
+    let asked = |text: &str| count_sent(&telnet, text);
+    wait_until("the channel levels query", || asked("CV?") == 1).await;
+    avr.telnet_refresh().await.unwrap();
+    wait_until("the second query", || asked("CV?") == 2).await;
+    avr.telnet_refresh_group(QueryGroup::Toggles).await.unwrap();
+    wait_until("the third query", || asked("CV?") == 3).await;
+    avr.telnet_ask(&[Ask::Group(QueryGroup::Toggles)])
+        .await
+        .unwrap();
+    wait_until("the fourth query", || asked("CV?") == 4).await;
+    avr.telnet_refresh_group(QueryGroup::Core).await.unwrap();
+    avr.telnet_sync().await.unwrap();
+    assert_eq!(asked("CV?"), 4);
+    assert_eq!(asked("PSSWR ?"), 0);
+}
+
+#[tokio::test]
+async fn fetched_channel_levels_are_not_asked_again_after_a_subwoofer_miss() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    wait_sent(&telnet, &["CV?"]).await;
+    // `CV?` is answered before `PSSWR ?` counts as not answered.
+    telnet.send(b"CVFL 50\rCVEND\r");
+    avr.telnet_sync().await.unwrap();
+    assert_eq!(count_sent(&telnet, "PSSWR ?"), 1);
+    assert_eq!(count_sent(&telnet, "CV?"), 1);
 }
 
 #[tokio::test]

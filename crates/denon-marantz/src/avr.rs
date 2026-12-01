@@ -387,12 +387,14 @@ pub struct Info {
     /// [`Info::offers_command`] are false for them, so a caller can hide
     /// their controls, and they are not asked on telnet at the start or with
     /// a refresh. If it has `Z2?` or `Z3?`, this holds for all values of
-    /// that zone. [`Avr::send`] does not check this. Some queries of
-    /// [`QueryGroup::Signal`] are sent anyway, but a probe never puts signal
-    /// values here. [`Ask::Query`] and [`Ask::Raw`] still send them. The
-    /// HTTP reads still fill such a value, but [`Info::http_reads`] gives
-    /// nothing for it. Empty unless [`AvrBuilder::absent`] or
-    /// [`AvrBuilder::known`] gave them.
+    /// that zone. [`Avr::send`] does not check this. For an absent
+    /// `PSSWR ?`, `CV?` can be asked in its place, see
+    /// [`TelnetConfig::query_groups`]. Some queries of [`QueryGroup::Signal`]
+    /// are sent anyway, but a probe never puts signal values here.
+    /// [`Ask::Query`] and [`Ask::Raw`] still send them. The HTTP reads still
+    /// fill such a value, but [`Info::http_reads`] gives nothing for it.
+    /// Empty unless [`AvrBuilder::absent`] or [`AvrBuilder::known`] gave
+    /// them.
     #[cfg_attr(feature = "serde", serde(default))]
     pub absent: QuerySet,
 }
@@ -2323,13 +2325,14 @@ impl Avr {
     /// [`Avr::telnet_ask_wait`] does, for the refresh queries and `extra`.
     ///
     /// The refresh queries are the power query and the queries of
-    /// [`TelnetConfig::query_groups`] that the receiver offers. A query in
-    /// `extra` that the refresh also asks is asked and given once. As for an
-    /// [`Ask::Group`], a refresh query that the current sound mode does not
-    /// answer is asked, but not waited for. The sound mode is the one in the
-    /// state when this is called. After a change of the sound mode, wait for
-    /// its `MS` event first. Queries that wait for their write can be
-    /// dropped, see [`Avr::telnet_refresh`]: pass them in `extra`.
+    /// [`TelnetConfig::query_groups`] that the receiver offers (see there
+    /// for `CV?` in place of `PSSWR ?`). A query in `extra` that the refresh
+    /// also asks is asked and given once. As for an [`Ask::Group`], a
+    /// refresh query that the current sound mode does not answer is asked,
+    /// but not waited for. The sound mode is the one in the state when this
+    /// is called. After a change of the sound mode, wait for its `MS` event
+    /// first. Queries that wait for their write can be dropped, see
+    /// [`Avr::telnet_refresh`]: pass them in `extra`.
     ///
     /// # Errors
     ///
@@ -2405,8 +2408,9 @@ impl Avr {
     /// that [`Info::spec_generation`] does not have, of a zone that the
     /// receiver does not have (see [`Info::zone_count`]), or that
     /// [`Info::absent`] has, are not sent. A group can then be empty, and
-    /// then nothing changes. [`Ask::Group`] with [`Avr::telnet_ask`] asks the
-    /// same queries.
+    /// then nothing changes. For an absent `PSSWR ?`, `CV?` can be sent in
+    /// its place, see [`TelnetConfig::query_groups`]. [`Ask::Group`] with
+    /// [`Avr::telnet_ask`] asks the same queries.
     ///
     /// The receiver does not send the values that depend on a changed value,
     /// for example the Dirac Live filters of another speaker preset. A caller
@@ -3376,6 +3380,12 @@ pub(crate) struct Offered {
 }
 
 impl Offered {
+    /// Returns true if [`Info::absent`] has the value.
+    #[cfg(feature = "telnet")]
+    pub(crate) const fn is_absent(self, query: Query) -> bool {
+        self.absent.contains(query)
+    }
+
     /// The brand of the receiver.
     #[cfg(feature = "telnet")]
     pub(crate) const fn brand(self) -> Brand {

@@ -24,8 +24,8 @@ use common::{
 use denon_marantz::TelnetStatus;
 use denon_marantz::{
     Ask, Avr, Error, HttpConfig, HttpReads, Info, InfoCheck, MissingSources, PageStatus, Query,
-    QueryGroup, ReceiverType, SkipReason, StartOptions, Started, TelnetConfig, TelnetStart,
-    TelnetSync, UpdateMethod, Zone,
+    QueryGroup, QuerySet, ReceiverType, SkipReason, StartOptions, Started, TelnetConfig,
+    TelnetStart, TelnetSync, UpdateMethod, Zone,
 };
 use denon_marantz_proto::telnet::{
     SignalPart, answer_prefix, group_queries, is_query_line, signal_queries,
@@ -202,6 +202,32 @@ async fn answer_until_done<T>(telnet: &FakeTelnet, waiting: &JoinHandle<T>, hold
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("the wait did not end");
+}
+
+#[tokio::test]
+async fn the_start_asks_for_the_channel_levels_in_place_of_an_absent_subwoofer_query() {
+    let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
+    let http = avr_x_receiver().await;
+    let avr = Arc::new(
+        builder(&http, ReceiverType::AvrX)
+            .web_interface_port(web.port)
+            .web_interface_config(config())
+            .absent(QuerySet::EMPTY.with(Query::Subwoofer))
+            .telnet_config(telnet_config(telnet.port))
+            .connect()
+            .await
+            .unwrap(),
+    );
+    assert_eq!(avr.info().update_method, UpdateMethod::AppCommand);
+    let _started = avr.start().await.unwrap();
+    wait_until("the queries of the start", || {
+        lines(&telnet.received()).contains(&"SSINFSIGECI ?")
+    })
+    .await;
+    let received = telnet.received();
+    let sent = lines(&received);
+    assert_eq!(sent.iter().filter(|line| **line == "CV?").count(), 1);
+    assert!(!sent.contains(&"PSSWR ?"));
 }
 
 #[tokio::test]

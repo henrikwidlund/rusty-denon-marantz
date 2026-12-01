@@ -52,7 +52,8 @@ pub enum Toggle {
     /// Speaker virtualizer: on or off.
     SpeakerVirtualizer,
     /// Subwoofer: on or off. Receivers that use `CVSW` report it in the `CV?`
-    /// answer (Sound group).
+    /// answer (Sound group). The docs of `TelnetConfig::query_groups` in
+    /// `denon-marantz` tell when it asks `CV?`.
     Subwoofer,
     /// Front height: on or off.
     FrontHeight,

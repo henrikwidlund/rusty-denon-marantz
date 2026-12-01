@@ -595,6 +595,9 @@ have not run on a receiver:
   MDAX medium as `PSMDAX MID` and `PSMDAX MED`, subwoofer level adjust
   (`PSSWL ON` and `PSSWL OFF`), the delay time steps of `PSDEL`, and the
   station name query `TFANNAME?` on Marantz receivers.
+- `CV?` after a `PSSWR ?` without an answer, and in place of an absent
+  `PSSWR ?`. It is tested with fake receivers only: the AVC-A10H answers
+  `PSSWR ?`.
 - Marantz receivers do not get `PSRSZ ?`, `PSDEL ?`, `PSRSTR ?` and
   `PSEFF ?`, because no Marantz specification lists them. It is not known if
   some Marantz receivers answer them. See
@@ -803,6 +806,14 @@ opens telnet. The connection then fetches the groups in
 `QueryGroup::START_ORDER` (core, names, toggles and signal). The other groups
 are fetched with `telnet_refresh_group`, or all of them by setting
 `TelnetConfig::query_groups` to `QueryGroup::DEFAULT_ORDER`.
+
+Some receivers report the subwoofer as `CVSW ON` or `CVSW OFF` in the answer
+to `CV?`, and may not answer `PSSWR ?`. So if the groups do not have `CV?` and
+the receiver offers it, the connection asks `CV?` each time `PSSWR ?` gets no
+answer. If `Info::absent` has `Query::Subwoofer`, `CV?` takes the place of
+`PSSWR ?` in each list of group queries, with the same conditions. If the
+groups have `CV?`, refresh `QueryGroup::Sound` to read the subwoofer of such
+receivers again.
 
 The receiver does not send the values that depend on a changed value, for
 example the Dirac Live filters when the speaker preset changes. The library
