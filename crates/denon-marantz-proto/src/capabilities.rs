@@ -758,7 +758,7 @@ impl Query {
             Self::AutoLipSync | Self::AutoLipSyncAls => F::AutoLipSync,
             Self::AudioInputMode => F::InputMode,
             Self::FrontSpeaker => F::SpeakerAb,
-            Self::AudioRestorer => F::Restorer,
+            Self::AudioRestorer | Self::Mdax => F::Restorer,
             Self::DialogLevel => F::DialogLevel,
             Self::Dimmer => F::Dimmer,
             _ => return None,
@@ -908,6 +908,16 @@ mod tests {
         let none = DeviceFeatures::default();
         let listed = none.with(DeviceFeature::AutoLipSync);
         for query in ["OPALS ?", "SSHOS ?", "SSALS ?"] {
+            assert!(!none.allows(query), "{query}");
+            assert!(listed.allows(query), "{query}");
+        }
+    }
+
+    #[test]
+    fn both_restorer_queries_need_the_feature() {
+        let none = DeviceFeatures::default();
+        let listed = none.with(DeviceFeature::Restorer);
+        for query in ["PSRSTR ?", "PSMDAX ?"] {
             assert!(!none.allows(query), "{query}");
             assert!(listed.allows(query), "{query}");
         }

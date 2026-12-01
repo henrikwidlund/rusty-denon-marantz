@@ -590,11 +590,11 @@ const QUERIES: &[Query] = &[
 ///
 /// It has the queries that `listed` has. Parameters without a telnet query
 /// for `brand` are left out. `zones` is the number of zones of the receiver,
-/// the main zone included: parameters of other zones are left out. If `features` is known, parameters of a feature that it does not
-/// list are left out, as the telnet queries of that feature are. Returns the
-/// number of commands, `0` if there is nothing to ask. Then `out` is not
-/// changed. Parse the answer with [`Response::parse_at_most`] and this
-/// number.
+/// the main zone included: parameters of other zones are left out. If
+/// `features` is known, parameters of a feature that it does not list are
+/// left out, as the telnet queries of that feature are. Returns the number of
+/// commands, `0` if there is nothing to ask. Then `out` is not changed. Parse
+/// the answer with [`Response::parse_at_most`] and this number.
 ///
 /// Nothing is asked if `listed` does not have version 2 of
 /// `GetSurroundParameter`. Older receivers list version 1 of
