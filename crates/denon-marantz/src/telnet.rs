@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use denon_marantz_proto::telnet::{
     AnswerLine, AnswerTracker, DEVICE_POWER_QUERY, DuplicateFilter, Event, EventZone, LineDecoder,
-    MAIN_ZONE_POWER_QUERY, Message, Query, QueryGroup, SignalPart, answer_prefix, answered_query,
-    group_queries, queries, query_for_text, signal_queries,
+    MAIN_ZONE_POWER_QUERY, Message, Oldest, Query, QueryGroup, SignalPart, answer_prefix,
+    answered_query, group_queries, queries, query_for_text, signal_queries,
 };
 use denon_marantz_proto::{
     Brand, DAB_QUERIES, HD_RADIO_QUERIES, Power, SoundModeUse, TUNER_QUERIES, Zone,
@@ -84,16 +84,22 @@ pub struct TelnetConfig {
     /// slower than commands. Then a command does not wait in the receiver
     /// behind many queries.
     pub query_interval: Duration,
-    /// Time without data from the receiver that a query waits for. The receiver
+    /// Time without a line of an answer that a query waits for. The receiver
     /// answers in order, so a command that is sent while it still answers
-    /// queries is answered late. A query does not wait longer than one second
-    /// after the last write or, if that is later, after it was added.
+    /// queries is answered late. Only lines that answer a written query count,
+    /// and lines that belong to such an answer and come within 0.3 s after
+    /// it. Lines that answer no query of this connection do not count. A
+    /// query does not wait longer than one second after the last write or, if
+    /// that is later, after it was added.
     pub query_quiet: Duration,
-    /// Time without an answer after which the queries that are still open
-    /// count as not answered, see [`Avr::telnet_sync`](crate::Avr::telnet_sync)
-    /// and [`Avr::telnet_ask_wait`](crate::Avr::telnet_ask_wait).
-    /// Some receivers never answer some queries. The time counts from the
-    /// last answer or the last query, whichever is later. It must be below
+    /// Time without an answer after which a written query counts as not
+    /// answered, see [`Avr::telnet_sync`](crate::Avr::telnet_sync) and
+    /// [`Avr::telnet_ask_wait`](crate::Avr::telnet_ask_wait). Some receivers
+    /// never answer some queries. The time counts from the write of the query.
+    /// The receiver answers in order, so when a query that was written later
+    /// is answered, the time does not wait for more answers. Otherwise it
+    /// counts from the last answer if that is later than the write, because
+    /// the receiver can be slow. It must be below
     /// [`TelnetConfig::signal_check`] when that is set.
     pub answer_quiet: Duration,
     /// Shortest wait before the video signal is asked after a hint. Some
@@ -908,7 +914,7 @@ fn is_waiting(
     background.iter().any(|waiting| waiting == query) || answers.open().any(|open| open == query)
 }
 
-/// Longest time a query waits after the last write for the receiver to be quiet.
+/// Longest time a query waits after the last write for the answers to end.
 const MAX_QUERY_WAIT: Duration = Duration::from_secs(1);
 
 /// Work that waits for a write.
@@ -923,18 +929,21 @@ struct Queue {
     last_user_write: Option<Instant>,
     /// No line is written before this, see [`TelnetConfig::power_on_hold`].
     held_until: Option<Instant>,
-    /// When data came from the receiver.
-    last_read: Option<Instant>,
+    /// When a line came that answers a written query, or that belongs to an
+    /// answer and came within [`ANSWER_SETTLE`] after an answer. Lines that
+    /// answer no query of this connection do not count.
+    last_busy: Option<Instant>,
     /// When a query started to wait while nothing else waited.
     waiting_since: Option<Instant>,
     /// The written queries that are not answered yet.
     answers: AnswerTracker,
     /// The brand of the receiver.
     brand: Brand,
-    /// When a query was written or a line answered one.
+    /// When a line answered a query, or when the connection opened.
     last_answer: Instant,
-    /// As `last_answer`, or when a line came that belongs to a query that
-    /// was answered.
+    /// As `last_answer`, or when a query was written, or when a line came
+    /// that belongs to a query that was answered, within [`ANSWER_SETTLE`]
+    /// after the last answer.
     last_activity: Instant,
     /// Callers that wait until the queries are answered.
     waiters: Vec<Waiter>,
@@ -1222,7 +1231,7 @@ impl Queue {
             last_write: None,
             last_user_write: None,
             held_until: None,
-            last_read: None,
+            last_busy: None,
             answers: AnswerTracker::new(brand),
             brand,
             last_answer: now,
@@ -1244,6 +1253,11 @@ impl Queue {
                 self.own.push(query);
             }
         }
+    }
+
+    /// Notes that `query` was written at `now`. It waits for its answer.
+    fn written(&mut self, query: Cow<'static, str>, now: Instant) {
+        self.answers.written(query, now.into_std());
     }
 
     /// True if `query` waits for its write or for its answer.
@@ -1284,8 +1298,9 @@ impl Queue {
     ///
     /// A line from the caller waits for the command interval after the last
     /// write. A query waits for the query interval, and for the pause after
-    /// the last line from the caller. It also waits until the receiver is quiet,
-    /// but not longer than [`MAX_QUERY_WAIT`] after the last write or, if that
+    /// the last line from the caller. It also waits until no line of an answer
+    /// came for [`TelnetConfig::query_quiet`], see [`Queue::last_busy`], but
+    /// not longer than [`MAX_QUERY_WAIT`] after the last write or, if that
     /// is later, after the query started to wait. No line is written before
     /// the hold after a power-on command ends.
     fn write_time(&self, config: &TelnetConfig, background_pause: Duration) -> Option<Instant> {
@@ -1307,12 +1322,12 @@ impl Queue {
             Some(after_last(config.command_interval))
         } else if self.has_query_work() {
             let mut spaced = after_last(config.query_interval);
-            if let Some(read) = self.last_read {
+            if let Some(busy) = self.last_busy {
                 let limit = self
                     .last_write
                     .max(self.waiting_since)
                     .map_or_else(Instant::now, |since| since + MAX_QUERY_WAIT);
-                spaced = spaced.max(time::after(read, config.query_quiet).min(limit));
+                spaced = spaced.max(time::after(busy, config.query_quiet).min(limit));
             }
             let after_command = self
                 .last_user_write
@@ -1336,6 +1351,7 @@ impl Queue {
         if late {
             self.last_answer = now;
             self.last_activity = now;
+            self.last_busy = Some(now);
             if kind == AnswerLine::Related {
                 kind = AnswerLine::Other;
             }
@@ -1344,9 +1360,11 @@ impl Queue {
             AnswerLine::Answer => {
                 self.last_answer = now;
                 self.last_activity = now;
+                self.last_busy = Some(now);
             }
             AnswerLine::Related if now < self.last_answer + ANSWER_SETTLE => {
                 self.last_activity = now;
+                self.last_busy = Some(now);
             }
             _ => {}
         }
@@ -1402,6 +1420,19 @@ impl Queue {
         true
     }
 
+    /// When the oldest open query counts as not answered, from
+    /// [`AnswerTracker::oldest`]: `quiet` after its write if it is passed,
+    /// else `quiet` after its write and after the last answer.
+    fn miss_time(&self, oldest: Oldest, quiet: Duration) -> Instant {
+        let written = Instant::from_std(oldest.written);
+        let since = if oldest.passed {
+            written
+        } else {
+            written.max(self.last_answer)
+        };
+        time::after(since, quiet)
+    }
+
     /// When [`Queue::check_answers`] has work. `None` if there is none. A
     /// caller that waits for all queries has no work while a query waits for
     /// a write: the write opens it. A caller that waits for asked queries has
@@ -1410,13 +1441,12 @@ impl Queue {
     fn answer_time(&self, quiet: Duration) -> Option<Instant> {
         let waits =
             self.waiters.iter().any(|waiter| waiter.asked.is_none()) && !self.has_query_work();
-        let check = if !self.answers.is_idle() {
-            Some(time::after(self.last_answer, quiet))
-        } else if waits || self.answers.has_answered() {
-            Some(self.last_activity + ANSWER_SETTLE)
-        } else {
-            None
-        };
+        let settle =
+            (waits || self.answers.has_answered()).then(|| self.last_activity + ANSWER_SETTLE);
+        let check = self
+            .answers
+            .oldest()
+            .map_or(settle, |oldest| Some(self.miss_time(oldest, quiet)));
         let deadline = self.waiters.iter().map(|waiter| waiter.deadline).min();
         let asked = self
             .waiters
@@ -1428,15 +1458,23 @@ impl Queue {
         check.into_iter().chain(deadline).chain(asked).min()
     }
 
-    /// Counts the open queries as not answered after the quiet time. Tells the
+    /// Counts open queries as not answered, see [`Queue::miss_time`]. Tells the
     /// callers that wait when no query waits and the answers are complete,
     /// or when their deadline came. A caller that waits for asked queries
     /// looks only at these queries.
     fn check_answers(&mut self, now: Instant, quiet: Duration) {
         self.end_late_waiters(now);
-        if !self.answers.is_idle() && now >= time::after(self.last_answer, quiet) {
+        if let Some(oldest) = self.answers.oldest()
+            && now >= self.miss_time(oldest, quiet)
+            && let Some(until) = now.checked_sub(quiet)
+        {
             self.waiters.retain(|waiter| !waiter.done.is_closed());
-            let mut missed: Vec<_> = self.answers.take_open().collect();
+            let until = until.into_std();
+            let mut missed: Vec<_> = if now >= time::after(self.last_answer, quiet) {
+                self.answers.take_written_until(until).collect()
+            } else {
+                self.answers.take_passed_until(until).collect()
+            };
             tracing::debug!(queries = ?missed, "telnet queries not answered");
             for query in &missed {
                 if let Some(index) = SIGNAL_CHECK.iter().position(|(text, _)| text == query) {
@@ -1445,11 +1483,11 @@ impl Queue {
                 }
             }
             // The caller did not ask these. A query can be written twice, so
-            // it leaves `own` only when no copy waits for its write any more.
+            // it leaves `own` only when no copy waits for its write or its
+            // answer any more.
             missed.retain(|query| !self.own.iter().any(|own| own == query));
-            let background = &self.background;
-            self.own
-                .retain(|own| background.iter().any(|query| query == own));
+            let (background, answers) = (&self.background, &self.answers);
+            self.own.retain(|own| is_waiting(background, answers, own));
             // A query can be written twice: report it once. A wait for asked
             // queries gets only its own.
             for waiter in &mut self.waiters {
@@ -1821,7 +1859,6 @@ impl Worker {
                             filter.clear();
                         }
                         idle_since = Instant::now();
-                        queue.last_read = Some(idle_since);
                         asked = false;
                         let mut tuner = false;
                         let mut hd_radio = false;
@@ -1894,15 +1931,14 @@ impl Worker {
         line: &mut String,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<(), End> {
-        let (text, done, from_user, hold) = if let Some(outgoing) = queue.user.pop_front() {
-            (outgoing.line, outgoing.done, true, outgoing.hold)
+        let (text, done, query, hold) = if let Some(outgoing) = queue.user.pop_front() {
+            (outgoing.line, outgoing.done, None, outgoing.hold)
         } else if let Some(query) = queue.background.pop_front() {
             tracing::trace!(query = %query, "telnet query");
             line.clear();
             line.push_str(&query);
             line.push('\r');
-            queue.answers.written(query);
-            (std::mem::take(line), None, false, false)
+            (std::mem::take(line), None, Some(query), false)
         } else {
             return Ok(());
         };
@@ -1920,13 +1956,13 @@ impl Worker {
         if hold && result.is_ok() {
             queue.held_until = Some(time::after(now, self.config.power_on_hold));
         }
-        if from_user {
-            queue.last_user_write = Some(now);
-        } else {
-            queue.last_answer = now;
+        if let Some(query) = query {
+            queue.written(query, now);
             queue.last_activity = now;
             // Keep the buffer for the next query.
             *line = text;
+        } else {
+            queue.last_user_write = Some(now);
         }
         if let Some(done) = done {
             let _ = done.send(match &result {
@@ -2647,7 +2683,7 @@ mod tests {
     /// Writes the next query that waits, as the worker does.
     fn write_next(queue: &mut Queue) {
         let query = queue.background.pop_front().unwrap();
-        queue.answers.written(query);
+        queue.written(query, Instant::now());
     }
 
     #[tokio::test(start_paused = true)]
@@ -2663,6 +2699,29 @@ mod tests {
         queue.check_answers(Instant::now() + quiet, quiet);
         assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&["MV?"]));
         assert_eq!(start.try_recv().unwrap().unwrap(), done(&["MV?"]));
+        assert_eq!(queue.own, [] as [&str; 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_own_query_stays_own_while_it_waits_for_its_answer() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let start = Instant::now();
+        queue.add(["MV?"]);
+        write_next(&mut queue);
+        tokio::time::advance(ms(1000)).await;
+        queue.add_own(["SYSDA ?"]);
+        write_next(&mut queue);
+        let mut waiting = waiter(&mut queue);
+        // Only `MV?` counts as not answered: `SYSDA ?` waits for its answer
+        // and stays the connection's own query.
+        queue.check_answers(start + quiet, quiet);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["SYSDA ?"]);
+        assert_eq!(queue.own, ["SYSDA ?"]);
+        // Its later miss is not reported.
+        queue.check_answers(start + ms(3000), quiet);
+        assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&["MV?"]));
         assert_eq!(queue.own, [] as [&str; 0]);
     }
 
@@ -2768,7 +2827,7 @@ mod tests {
         let quiet = ms(2000);
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let start = Instant::now();
-        queue.answers.written(Cow::Borrowed("TR?"));
+        queue.written(Cow::Borrowed("TR?"), Instant::now());
         let mut waiting = waiter(&mut queue);
         assert_eq!(queue.answer_time(quiet), Some(start + quiet));
         queue.answer_line("TR3 ON", start + ms(100));
@@ -2788,7 +2847,7 @@ mod tests {
         let quiet = ms(2000);
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let start = Instant::now();
-        queue.answers.written(Cow::Borrowed("MV?"));
+        queue.written(Cow::Borrowed("MV?"), Instant::now());
         let mut waiting = waiter(&mut queue);
         queue.answer_line("MV50", start);
         // A volume ramp of another client: only the first line after the answer
@@ -2808,21 +2867,51 @@ mod tests {
         let quiet = ms(2000);
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let start = Instant::now();
-        queue.answers.written(Cow::Borrowed("PSIMAXSWM ?"));
-        queue.answers.written(Cow::Borrowed("OPSMLALL ?"));
+        queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
+        queue.written(Cow::Borrowed("OPSMLALL ?"), Instant::now());
         let mut waiting = waiter(&mut queue);
-        // Lines of the list keep the wait going. Other lines do not.
+        // A line of the list answers a later query, so the receiver passed
+        // `PSIMAXSWM ?`. It counts as not answered the quiet time after its
+        // write.
         queue.answer_line("OPSMLALL MOV011Stereo", start + ms(1500));
+        assert_eq!(queue.answer_time(quiet), Some(start + quiet));
+        queue.check_answers(start + ms(1999), quiet);
+        assert!(!queue.answers.is_idle());
+        queue.check_answers(start + quiet, quiet);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["OPSMLALL ?"]);
+        // The list waits for its end line. Other lines do not count.
         queue.answer_line("MVMAX 98", start + ms(3000));
         queue.check_answers(start + ms(3000), quiet);
         assert!(waiting.try_recv().is_err());
         queue.answer_line("OPSMLALL END", start + ms(3200));
-        queue.check_answers(start + ms(5199), quiet);
+        queue.check_answers(start + ms(3499), quiet);
         assert!(waiting.try_recv().is_err());
-        queue.check_answers(start + ms(5200), quiet);
+        queue.check_answers(start + ms(3500), quiet);
         let missed = waiting.try_recv().unwrap().unwrap();
         assert_eq!(missed, done(&["PSIMAXSWM ?"]));
         assert!(queue.answers.is_idle());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_query_that_is_not_passed_waits_while_answers_come() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("SI?"), Instant::now());
+        tokio::time::advance(ms(1000)).await;
+        queue.written(Cow::Borrowed("MU?"), Instant::now());
+        let mut waiting = waiter(&mut queue);
+        // The receiver is slow: the answer to `SI?` comes late. `MU?` is not
+        // passed, so it waits the quiet time after the last answer.
+        queue.answer_line("SIGAME", start + ms(1500));
+        assert_eq!(queue.answer_time(quiet), Some(start + ms(3500)));
+        queue.check_answers(start + ms(3499), quiet);
+        assert!(waiting.try_recv().is_err());
+        assert!(!queue.answers.is_idle());
+        queue.check_answers(start + ms(3500), quiet);
+        assert!(queue.answers.is_idle());
+        assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&["MU?"]));
     }
 
     #[tokio::test(start_paused = true)]
@@ -2848,15 +2937,14 @@ mod tests {
         let quiet = ms(2000);
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let start = Instant::now();
-        queue.answers.written(Cow::Borrowed("PSIMAXSWM ?"));
+        queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
         // Queries not written yet, so the wait does not end.
         queue.add(["SI?", "PSIMAXSWM ?"]);
         let mut waiting = waiter_until(&mut queue, start + ms(3000));
         queue.check_answers(start + quiet, quiet);
         assert!(waiting.try_recv().is_err());
         // A list without its end line.
-        queue.answers.written(Cow::Borrowed("OPSMLALL ?"));
-        queue.last_answer = start + ms(2100);
+        queue.written(Cow::Borrowed("OPSMLALL ?"), start + ms(2100));
         queue.answer_line("OPSMLALL MOV011Stereo", start + ms(2200));
         assert_eq!(queue.answer_time(quiet), Some(start + ms(3000)));
         queue.check_answers(start + ms(2999), quiet);
@@ -2900,18 +2988,20 @@ mod tests {
 
     /// A queue where `PSDYNVOL ?` was written, then asked with a wait until
     /// `deadline`. The first copy is missed at `start` plus 2 s, while the
-    /// second copy waits for its write. The second copy is then written.
+    /// second copy waits for its write. The second copy is then written at
+    /// `start` plus 2.1 s.
     fn missed_and_written_copy(
         start: Instant,
         deadline: Instant,
     ) -> (Queue, oneshot::Receiver<Result<SyncResult, Error>>) {
         let quiet = Duration::from_millis(2000);
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
-        queue.answers.written(Cow::Borrowed("PSDYNVOL ?"));
+        queue.written(Cow::Borrowed("PSDYNVOL ?"), Instant::now());
         let mut waiting = asked_waiter(&mut queue, &["PSDYNVOL ?"], deadline);
         queue.check_answers(start + quiet, quiet);
         assert!(waiting.try_recv().is_err());
-        write_next(&mut queue);
+        let query = queue.background.pop_front().unwrap();
+        queue.written(query, start + Duration::from_millis(2100));
         (queue, waiting)
     }
 
@@ -3063,7 +3153,7 @@ mod tests {
         let quiet = ms(2000);
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let start = Instant::now();
-        queue.answers.written(Cow::Borrowed("PSDYNVOL ?"));
+        queue.written(Cow::Borrowed("PSDYNVOL ?"), Instant::now());
         let mut waiting =
             asked_waiter(&mut queue, &["PSIMAXSWM ?", "OPSMLALL ?"], start + ms(9000));
         write_next(&mut queue);
@@ -3073,9 +3163,11 @@ mod tests {
         queue.check_answers(start + ms(1000), quiet);
         assert!(waiting.try_recv().is_err());
         queue.answer_line("OPSMLALL END", start + ms(1100));
-        queue.check_answers(start + ms(3099), quiet);
+        // The list passed `PSIMAXSWM ?`: it counts as not answered the quiet
+        // time after its write.
+        queue.check_answers(start + ms(1999), quiet);
         assert!(waiting.try_recv().is_err());
-        queue.check_answers(start + ms(3100), quiet);
+        queue.check_answers(start + quiet, quiet);
         assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&["PSIMAXSWM ?"]));
     }
 
@@ -3137,7 +3229,7 @@ mod tests {
         let quiet = ms(2000);
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let start = Instant::now();
-        queue.answers.written(Cow::Borrowed("SI?"));
+        queue.written(Cow::Borrowed("SI?"), Instant::now());
         let mut waiting = asked_waiter(&mut queue, &["SI?"], start + ms(9000));
         queue.answer_line("SIGAME", start + ms(100));
         queue.check_answers(start + ms(400), quiet);
@@ -3196,7 +3288,6 @@ mod tests {
         let quiet = ms(2000);
         let start = Instant::now();
         let (mut queue, mut waiting) = missed_and_written_copy(start, start + ms(9000));
-        queue.last_answer = start + ms(2100);
         queue.check_answers(start + ms(4100), quiet);
         assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&["PSDYNVOL ?"]));
     }
@@ -3207,7 +3298,6 @@ mod tests {
         let quiet = ms(2000);
         let start = Instant::now();
         let (mut queue, mut waiting) = missed_and_written_copy(start, start + ms(3000));
-        queue.last_answer = start + ms(2100);
         queue.check_answers(start + ms(3000), quiet);
         let open = SyncResult::TimedOut(vec![Cow::Borrowed("PSDYNVOL ?")]);
         assert_eq!(waiting.try_recv().unwrap().unwrap(), open);
@@ -3255,13 +3345,13 @@ mod tests {
         let quiet = Duration::from_millis(2000);
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let start = Instant::now();
-        queue.answers.written(Cow::Borrowed("PSIMAXSWM ?"));
+        queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
         queue.check_answers(start + quiet, quiet);
         let mut other = waiter(&mut queue);
         let mut waiting = start_waiter(&mut queue);
         // Missed while the start waits: given to the waiters, not kept for a
         // later start.
-        queue.answers.written(Cow::Borrowed("SSQS ?"));
+        queue.written(Cow::Borrowed("SSQS ?"), Instant::now());
         queue.check_answers(start + quiet * 2, quiet);
         assert_eq!(other.try_recv().unwrap().unwrap(), done(&["SSQS ?"]));
         assert_eq!(
@@ -3279,8 +3369,8 @@ mod tests {
         let quiet = Duration::from_millis(2000);
         let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("MV?")]), Brand::Denon);
         let start = Instant::now();
-        queue.answers.written(Cow::Borrowed("PSIMAXSWM ?"));
-        queue.answers.written(Cow::Borrowed("MS?"));
+        queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
+        queue.written(Cow::Borrowed("MS?"), Instant::now());
         // Missed before the wait of the start.
         queue.check_answers(start + quiet, quiet);
         queue.answer_line("PSIMAXSWM AUTO", start + quiet);
@@ -3288,13 +3378,13 @@ mod tests {
         queue.answer_line("MSQUICK0", start + quiet);
         assert_eq!(queue.start_missed, ["MS?"]);
         // Nor is the answer of a longer raw query, also its later lines.
-        queue.answers.written(Cow::Borrowed("MSXYZ ?"));
+        queue.written(Cow::Borrowed("MSXYZ ?"), Instant::now());
         queue.answer_line("MSXYZ 1", start + quiet);
         queue.answer_line("MSXYZ 2", start + quiet);
         assert_eq!(queue.start_missed, ["MS?"]);
         // Two missed queries where one starts the other: the line of the
         // longer one does not answer the shorter one.
-        queue.answers.written(Cow::Borrowed("MSABC ?"));
+        queue.written(Cow::Borrowed("MSABC ?"), Instant::now());
         queue.check_answers(start + quiet * 2, quiet);
         assert_eq!(
             queue.answer_line("MSABC 1", start + quiet * 2),
@@ -3305,14 +3395,14 @@ mod tests {
         queue.answer_line("MSABC 2", start + quiet * 2);
         assert_eq!(queue.start_missed, ["MS?"]);
         // The longest answer prefix wins, not the longest query text.
-        queue.answers.written(Cow::Borrowed("MSX   ?"));
-        queue.answers.written(Cow::Borrowed("MSXY?"));
+        queue.written(Cow::Borrowed("MSX   ?"), Instant::now());
+        queue.written(Cow::Borrowed("MSXY?"), Instant::now());
         queue.check_answers(start + quiet * 3, quiet);
         queue.answer_line("MSXY 1", start + quiet * 3);
         assert_eq!(queue.start_missed, ["MS?", "MSX   ?"]);
         // Missed while a caller waits: `MV?` still waits, so the wait goes on.
         let mut waiting = waiter(&mut queue);
-        queue.answers.written(Cow::Borrowed("PSDYNEQ ?"));
+        queue.written(Cow::Borrowed("PSDYNEQ ?"), Instant::now());
         queue.check_answers(start + quiet * 5, quiet);
         assert_eq!(queue.waiters[0].missed, ["PSDYNEQ ?"]);
         assert!(waiting.try_recv().is_err());
@@ -3350,7 +3440,7 @@ mod tests {
         );
         assert_eq!(queue.check_misses[2], 0);
         // A late line that also answers the open query stays an answer.
-        queue.answers.written(Cow::Borrowed("MS?"));
+        queue.written(Cow::Borrowed("MS?"), Instant::now());
         assert_eq!(
             queue.answer_line("MSSTEREO", Instant::now()),
             AnswerLine::Answer
@@ -3364,7 +3454,7 @@ mod tests {
         let quiet = Duration::from_millis(2000);
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let start = Instant::now();
-        queue.answers.written(Cow::Borrowed("PSIMAXSWM ?"));
+        queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
         queue.check_answers(start + quiet, quiet);
         assert!(queue.answers.is_idle());
         // A caller that waits later does not get the old query.
@@ -3402,10 +3492,10 @@ mod tests {
         // If the last write is later, the interval counts from there.
         queue.last_write = Some(start + ms(400));
         assert_eq!(queue.write_time(&config, pause), Some(start + ms(500)));
-        // A query waits until the receiver is quiet, but not for ever.
-        queue.last_read = Some(start + ms(480));
+        // A query waits until no line of an answer came, but not for ever.
+        queue.last_busy = Some(start + ms(480));
         assert_eq!(queue.write_time(&config, pause), Some(start + ms(530)));
-        queue.last_read = Some(start + ms(1390));
+        queue.last_busy = Some(start + ms(1390));
         assert_eq!(queue.write_time(&config, pause), Some(start + ms(1400)));
         queue.background.clear();
         assert_eq!(queue.write_time(&config, pause), None);
@@ -3433,13 +3523,13 @@ mod tests {
         let start = Instant::now();
         queue.last_write = Some(start);
         queue.last_user_write = Some(start);
-        queue.last_read = Some(start);
+        queue.last_busy = Some(start);
         assert!(queue.write_time(&config, Duration::MAX).unwrap() > start + hour);
         queue
             .user
             .push_back(Outgoing::internal("MVUP\r".to_owned()));
         assert!(queue.write_time(&config, Duration::MAX).unwrap() > start + hour);
-        queue.answers.written(Cow::Borrowed("MU?"));
+        queue.written(Cow::Borrowed("MU?"), Instant::now());
         assert!(queue.answer_time(Duration::MAX).unwrap() > start + hour);
         queue.check_answers(start + hour, Duration::MAX);
         assert!(!queue.answers.is_idle());
@@ -3456,18 +3546,70 @@ mod tests {
         let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
         let start = Instant::now();
         queue.last_write = Some(start);
-        // Long after the last write, the receiver sends events and a query
-        // is added. It waits for the quiet time.
+        queue.written(Cow::Borrowed("MU?"), Instant::now());
+        // Long after the last write, the answer comes and a query is added.
+        // It waits for the quiet time.
         tokio::time::advance(ms(5000)).await;
-        queue.last_read = Some(start + ms(5000));
+        assert_eq!(
+            queue.answer_line("MUOFF", start + ms(5000)),
+            AnswerLine::Answer
+        );
         queue.add(["SSINFSIGECI ?"]);
         assert_eq!(queue.write_time(&config, ms(0)), Some(start + ms(5050)));
-        // Events that keep coming do not hold it back longer than the limit.
-        queue.last_read = Some(start + ms(5990));
+        // Lines of the answer that keep coming do not hold it back longer
+        // than the limit.
+        queue.last_busy = Some(start + ms(5990));
         assert_eq!(queue.write_time(&config, ms(0)), Some(start + ms(6000)));
         // A query added while another waits keeps the first time.
         tokio::time::advance(ms(500)).await;
         queue.add(["SSINFSIGCOS ?"]);
         assert_eq!(queue.waiting_since, Some(start + ms(5000)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_lines_of_answers_hold_a_query_back() {
+        let config = TelnetConfig {
+            query_interval: Duration::from_millis(50),
+            query_quiet: Duration::from_millis(50),
+            ..TelnetConfig::default()
+        };
+        let ms = Duration::from_millis;
+        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("SI?")]), Brand::Denon);
+        let start = Instant::now();
+        queue.last_write = Some(start);
+        queue.written(Cow::Borrowed("TR?"), Instant::now());
+        // Lines that the receiver sends by itself do not count.
+        assert_eq!(
+            queue.answer_line("PSBAS 50", start + ms(40)),
+            AnswerLine::Other
+        );
+        assert_eq!(queue.write_time(&config, ms(0)), Some(start + ms(50)));
+        // An answer counts, and so does a line that belongs to it and comes soon after it.
+        assert_eq!(
+            queue.answer_line("TR1 ON", start + ms(60)),
+            AnswerLine::Answer
+        );
+        assert_eq!(queue.write_time(&config, ms(0)), Some(start + ms(110)));
+        assert_eq!(
+            queue.answer_line("TR2 OFF", start + ms(80)),
+            AnswerLine::Related
+        );
+        assert_eq!(queue.write_time(&config, ms(0)), Some(start + ms(130)));
+        // A line that belongs to it long after it does not count.
+        assert_eq!(
+            queue.answer_line("TR2 ON", start + ms(500)),
+            AnswerLine::Related
+        );
+        assert_eq!(queue.write_time(&config, ms(0)), Some(start + ms(130)));
+        // A late answer counts.
+        queue.written(Cow::Borrowed("CV?"), start + ms(600));
+        queue.check_answers(start + ms(2600), config.answer_quiet);
+        assert!(queue.answers.is_idle());
+        queue.last_write = Some(start + ms(2600));
+        assert_eq!(
+            queue.answer_line("CVEND", start + ms(2700)),
+            AnswerLine::Other
+        );
+        assert_eq!(queue.write_time(&config, ms(0)), Some(start + ms(2750)));
     }
 }

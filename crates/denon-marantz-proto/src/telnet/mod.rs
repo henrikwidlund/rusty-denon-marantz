@@ -10,7 +10,7 @@ mod decoder;
 mod event;
 mod query;
 
-pub use answers::{AnswerLine, AnswerTracker, answer_prefix, answered_query};
+pub use answers::{AnswerLine, AnswerTracker, Oldest, answer_prefix, answered_query};
 pub use command::Command;
 pub use decoder::LineDecoder;
 pub use event::{DuplicateFilter, Event, EventZone, Message};

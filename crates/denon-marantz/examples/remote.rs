@@ -25,7 +25,7 @@
 //!   device, sound, zones, picture, speakers and older. The default is core, names,
 //!   toggles and signal.
 //! - `--command-interval MS`, `--query-interval MS` and `--query-quiet MS`: the
-//!   spacing of writes. A query also waits until the receiver sent no data for
+//!   spacing of writes. A query also waits until no line of an answer came for
 //!   the quiet time.
 //!
 //! Commands: power-on, power-standby, device-power-on, device-power-standby,
