@@ -789,7 +789,7 @@ const LIST_QUERIES: [&str; 10] = [
     "SSAEQLRS ?",
     "SSLEV ?",
     "SSQSNZMA ?",
-    "CV?",
+    CHANNEL_VOLUME_QUERY,
 ];
 
 /// Returns true if the answer to the query text is a list that ends with an
@@ -839,7 +839,8 @@ pub enum AnswerShape {
     Single,
     /// Lines that end with an `END` line, see [`is_list_query`] and
     /// [`is_list_end`]. `CV?` has one line for each channel, and then
-    /// `CVEND`.
+    /// `CVEND`. Some receivers also send `CVSW ON` or `CVSW OFF`, see
+    /// [`has_on_off_line`].
     List,
     /// One line for each channel, subwoofer or trigger, and no end line, for
     /// example `Z2CVFL 50` for `Z2CV?`, `PSSWL2 49` for `PSSWL ?` or
@@ -860,6 +861,10 @@ const PER_CHANNEL_QUERIES: [&str; 4] = ["Z2CV?", "Z3CV?", SUBWOOFER_LEVEL_QUERY,
 /// an on or off line too.
 const SUBWOOFER_LEVEL_QUERY: &str = "PSSWL ?";
 
+/// The channel levels: a list, and on some receivers a subwoofer on or off
+/// line too.
+const CHANNEL_VOLUME_QUERY: &str = "CV?";
+
 /// Queries whose answer has an on or off line and a value line.
 const ON_OFF_AND_VALUE_QUERIES: [&str; 3] = ["BTTX ?", "CVTTR ?", "PSDIL ?"];
 
@@ -879,15 +884,16 @@ pub fn answer_shape(text: &str) -> AnswerShape {
 }
 
 /// Returns true if the answer to the query text can have an on or off line
-/// next to its value lines.
+/// next to its value lines, with the same text before the first space.
 ///
-/// The line is only a space and `ON` or `OFF` after the answer prefix, for
-/// example `PSSWL ON` next to `PSSWL 49`. True for
-/// [`AnswerShape::OnOffAndValue`] and for `PSSWL ?`. Exact text only, as
-/// [`Query::text`] gives it.
+/// Examples: `PSSWL ON` next to `PSSWL 49`, and `CVSW ON` next to `CVSW 50`
+/// in the `CV?` list. True for [`AnswerShape::OnOffAndValue`], `PSSWL ?` and
+/// `CV?`. Exact text only, as [`Query::text`] gives it.
 #[must_use]
 pub fn has_on_off_line(text: &str) -> bool {
-    text == SUBWOOFER_LEVEL_QUERY || ON_OFF_AND_VALUE_QUERIES.contains(&text)
+    text == SUBWOOFER_LEVEL_QUERY
+        || text == CHANNEL_VOLUME_QUERY
+        || ON_OFF_AND_VALUE_QUERIES.contains(&text)
 }
 
 /// The texts that the answers to the queries of this brand start with.
@@ -1405,7 +1411,7 @@ mod tests {
     fn answer_shapes() {
         use AnswerShape::{List, OnOffAndValue, PerChannel, Single};
         for (text, shape, on_off) in [
-            ("CV?", List, false),
+            ("CV?", List, true),
             ("OPSMLALL ?", List, false),
             ("Z2CV?", PerChannel, false),
             ("Z3CV?", PerChannel, false),
