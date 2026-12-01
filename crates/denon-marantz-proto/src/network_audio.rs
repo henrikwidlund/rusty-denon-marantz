@@ -58,11 +58,11 @@ pub enum NetworkAudioCommand {
     PageNext,
     /// Shows the previous page.
     PagePrevious,
-    /// Goes to a preset, from 1 to 56. Denon receivers of 2014 and 2015
-    /// have 36 presets.
+    /// Goes to a preset, from 1. The highest number is
+    /// [`SpecGeneration::network_presets`](crate::SpecGeneration::network_presets).
     Preset(u8),
-    /// Stores what plays in a preset, from 1 to 56. Denon receivers of 2014
-    /// and 2015 have 36 presets.
+    /// Stores what plays in a preset, from 1. The highest number is
+    /// [`SpecGeneration::network_presets`](crate::SpecGeneration::network_presets).
     StorePreset(u8),
     /// Asks for the names of all presets. The answers fill
     /// [`DeviceState::network_preset_names`](crate::DeviceState::network_preset_names).

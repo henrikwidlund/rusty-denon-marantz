@@ -164,7 +164,7 @@ query_values! {
         FriendlyName,
         /// Quick select names.
         QuickSelectNames,
-        /// Levels of the speaker channels, as in the setup menu (Denon).
+        /// Levels of the speaker channels, as in the setup menu.
         SpeakerLevels,
         /// Reference level offset.
         ReferenceLevel,
@@ -228,7 +228,7 @@ query_values! {
         AuroStrength,
         /// Auro-3D mode.
         AuroMode,
-        /// Room size.
+        /// Room size (Denon).
         RoomSize,
         /// Dialog control.
         DialogControl,
@@ -238,9 +238,9 @@ query_values! {
         FrontHeight,
         /// Dynamic range compression.
         Drc,
-        /// Delay time (`PSDEL`) of the surround modes that have it.
+        /// Delay time (`PSDEL`) of the surround modes that have it (Denon).
         DelayTime,
-        /// Audio restorer.
+        /// Audio restorer (Denon).
         AudioRestorer,
         /// Center level.
         CenterLevel,
@@ -255,7 +255,7 @@ query_values! {
         CenterWidth,
         /// Center width (`PSCEW`), the other text for [`CenterWidth`](Self::CenterWidth).
         CenterWidthCew,
-        /// Effect.
+        /// Effect (Denon).
         Effect,
         /// Audio input mode.
         AudioInputMode,
@@ -266,11 +266,11 @@ query_values! {
         /// Channel volume of the main zone (`CV?`). Some receivers do not answer
         /// this query and send the list after an input change.
         ChannelVolume,
-        /// Speaker configuration (Denon).
+        /// Speaker configuration.
         SpeakerConfiguration,
-        /// Speaker crossovers (Denon).
+        /// Speaker crossovers.
         SpeakerCrossovers,
-        /// Graphic EQ of each speaker group (Denon).
+        /// Graphic EQ of each speaker group.
         SpeakerGraphicEq,
         /// Volume settings of the main zone.
         MainZoneVolumeSettings,
@@ -322,7 +322,7 @@ query_values! {
         DynamicCompression,
         /// Auto flag detect (Denon).
         AutoFlagDetect,
-        /// Dialog level adjust and its level (Denon).
+        /// Dialog level adjust and its level.
         DialogLevel,
         /// Audyssey DSX.
         AudysseyDsx,
@@ -373,9 +373,9 @@ impl Query {
     /// group belongs to. `None` for other queries.
     #[must_use]
     pub fn signal_part(self) -> Option<SignalPart> {
-        QUERIES
-            .iter()
-            .find(|entry| entry.query == self && entry.group == Signal)
+        self.entry(Brand::Denon)
+            .or_else(|| self.entry(Brand::Marantz))
+            .filter(|entry| entry.group == Signal)
             .map(|entry| SignalPart::of(entry.text))
     }
 
@@ -393,12 +393,43 @@ impl Query {
         self.entry(brand).map(|entry| entry.group)
     }
 
-    /// The entry of [`QUERIES`] for this brand.
+    /// The entry of [`QUERIES`] for this brand. A table lookup, so that
+    /// filtering a whole list stays fast.
     fn entry(self, brand: Brand) -> Option<&'static Entry> {
-        QUERIES
-            .iter()
-            .find(|entry| entry.query == self && entry.is_for(brand))
+        let column = match brand {
+            Brand::Denon => 0,
+            Brand::Marantz => 1,
+        };
+        QUERIES.get(usize::from(ENTRY_OF[self as usize][column]))
     }
+}
+
+/// A value of [`ENTRY_OF`] for a brand without a query.
+const NO_ENTRY: u8 = u8::MAX;
+const _: () = assert!(QUERIES.len() < NO_ENTRY as usize);
+
+/// The index in [`QUERIES`] for each value and brand (Denon, then Marantz),
+/// in the order of [`Query::ALL`]. [`NO_ENTRY`] if the brand has no query.
+static ENTRY_OF: [[u8; 2]; Query::ALL.len()] = entry_of();
+
+#[allow(clippy::cast_possible_truncation)] // `QUERIES` is shorter than `NO_ENTRY`.
+const fn entry_of() -> [[u8; 2]; Query::ALL.len()] {
+    let mut table = [[NO_ENTRY; 2]; Query::ALL.len()];
+    let mut i = 0;
+    while i < QUERIES.len() {
+        let entry = &QUERIES[i];
+        let row = &mut table[entry.query as usize];
+        if entry.is_for(Brand::Denon) {
+            assert!(row[0] == NO_ENTRY, "two Denon queries for one value");
+            row[0] = i as u8;
+        }
+        if entry.is_for(Brand::Marantz) {
+            assert!(row[1] == NO_ENTRY, "two Marantz queries for one value");
+            row[1] = i as u8;
+        }
+        i += 1;
+    }
+    table
 }
 
 /// The value that a query text of any brand asks for, for example
@@ -625,9 +656,9 @@ impl QueryGroup {
     /// 8. [`Picture`](Self::Picture): the picture mode and the picture
     ///    adjustments. Only receivers up to about 2020 answer these.
     /// 9. [`Speakers`](Self::Speakers): the speaker configuration, the
-    ///    crossovers and the graphic EQ. Only Denon receivers answer these.
+    ///    crossovers and the graphic EQ.
     /// 10. [`Older`](Self::Older): settings of receivers from about 2011 to
-    ///     2015. The command lists of receivers with HEOS do not have these.
+    ///     2016. The command lists of receivers with HEOS do not have these.
     ///
     /// These lists are not filtered. The connection of the `denon-marantz`
     /// crate leaves out queries that the
@@ -940,7 +971,7 @@ static QUERIES: [Entry; 153] = [
     denon(Toggles, Query::AutoLipSync, "OPALS ?"), // Auto Lip Sync
     denon(Names, Query::QuickSelectNames, "SSQS ?"), // Quick select names
     marantz(Names, Query::QuickSelectNames, "SSQSNZMA ?"), // Quick select names
-    denon(Sound, Query::SpeakerLevels, "SSLEV ?"), // Speaker channel levels
+    both(Sound, Query::SpeakerLevels, "SSLEV ?"), // Speaker channel levels
     both(Sound, Query::ReferenceLevel, "PSREFLEV ?"), // Reference Level
     both(Sound, Query::DynamicVolume, "PSDYNVOL ?"), // Dynamic Vol.
     both(Device, Query::SpeakerPreset, "SPPR ?"), // Speaker Preset
@@ -970,31 +1001,31 @@ static QUERIES: [Entry; 153] = [
     both(Sound, Query::AuroPreset, "PSAUROPR ?"), // Auro-Matic Preset
     both(Sound, Query::AuroStrength, "PSAUROST ?"), // Auro-Matic Strength
     both(Sound, Query::AuroMode, "PSAUROMODE ?"), // AURO-3D Mode
-    both(Sound, Query::RoomSize, "PSRSZ ?"), // ROOM SIZE
+    denon(Sound, Query::RoomSize, "PSRSZ ?"), // ROOM SIZE
     both(Sound, Query::DialogControl, "PSDIC ?"), // Dialog Control
     both(Sound, Query::EffectSpeakers, "PSSP: ?"), // Effect Speaker selection
     both(Sound, Query::FrontHeight, "PSFH: ?"), // Front height output
     both(Sound, Query::Drc, "PSDRC ?"),    // DRC
-    both(Sound, Query::DelayTime, "PSDEL ?"), // DELAY TIME
+    denon(Sound, Query::DelayTime, "PSDEL ?"), // DELAY TIME
     both(Sound, Query::SoundModeCategory, "SSSMG ?"), // Sound mode category
-    both(Sound, Query::AudioRestorer, "PSRSTR ?"), // AUDIO RESTORER
+    denon(Sound, Query::AudioRestorer, "PSRSTR ?"), // AUDIO RESTORER
     both(Sound, Query::CenterLevel, "PSCLV ?"), // Center level
     both(Sound, Query::Panorama, "PSPAN ?"), // Panorama
     both(Sound, Query::SurroundLevel, "PSSURLEV ?"), // Surround level compensation
     both(Sound, Query::Dimension, "PSDIM ?"), // Dimension
     both(Sound, Query::CenterWidth, "PSCEN ?"), // Center width
     both(Sound, Query::CenterWidthCew, "PSCEW ?"), // Center width, some current receivers
-    both(Sound, Query::Effect, "PSEFF ?"), // Effect
+    denon(Sound, Query::Effect, "PSEFF ?"), // Effect
     both(Sound, Query::AudioInputMode, "SD?"), // Audio input mode
     both(Sound, Query::CenterImage, "PSCEI ?"), // Center image
     both(Sound, Query::CenterGain, "PSCEG ?"), // Center gain
-    denon(Sound, Query::DialogLevel, "PSDIL ?"), // Dialog level adjust and level
+    both(Sound, Query::DialogLevel, "PSDIL ?"), // Dialog level adjust and level
     both(Sound, Query::TactileChannel, "CVTTR ?"), // Tactile Transducer channel
     // The A10H and its app never get an answer to this query. It pushes the list after an input change.
     both(Sound, Query::ChannelVolume, "CV?"), // Channel Volume
-    denon(Speakers, Query::SpeakerConfiguration, "SSSPC ?"), // Speaker configuration
-    denon(Speakers, Query::SpeakerCrossovers, "SSCFR ?"), // Speaker crossovers
-    denon(Speakers, Query::SpeakerGraphicEq, "SSAEQLRS ?"), // Graphic EQ of each speaker group
+    both(Speakers, Query::SpeakerConfiguration, "SSSPC ?"), // Speaker configuration
+    both(Speakers, Query::SpeakerCrossovers, "SSCFR ?"), // Speaker crossovers
+    both(Speakers, Query::SpeakerGraphicEq, "SSAEQLRS ?"), // Graphic EQ of each speaker group
     both(Zones, Query::MainZoneVolumeSettings, "SSVCTZMA ?"), // Volume settings of the main zone
     both(Zones, Query::Zone2VolumeSettings, "SSVCTZ2S ?"), // Volume settings of zone 2
     both(Zones, Query::Zone2ChannelLevels, "Z2CV?"), // Channel levels of zone 2
@@ -1437,6 +1468,20 @@ mod tests {
     }
 
     #[test]
+    fn the_entry_table_matches_the_query_list() {
+        for (i, query) in Query::ALL.iter().enumerate() {
+            assert_eq!(*query as usize, i, "{query:?}");
+            for brand in BRANDS {
+                let found = QUERIES
+                    .iter()
+                    .find(|entry| entry.query == *query && entry.is_for(brand))
+                    .map(|entry| entry.text);
+                assert_eq!(query.text(brand), found, "{query:?} {brand:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_value_gives_the_query_of_the_brand() {
         assert_eq!(Query::DiracFilter.text(Brand::Denon), Some("PSDIRAC ?"));
         assert_eq!(Query::QuickSelect.text(Brand::Denon), Some("MSQUICK ?"));
@@ -1445,7 +1490,7 @@ mod tests {
         assert_eq!(Query::AutoLipSync.text(Brand::Marantz), Some("SSHOS ?"));
         assert_eq!(Query::AutoLipSyncAls.text(Brand::Marantz), Some("SSALS ?"));
         assert_eq!(Query::AutoLipSyncAls.text(Brand::Denon), None);
-        assert_eq!(Query::SpeakerGraphicEq.text(Brand::Marantz), None);
+        assert_eq!(Query::Mdax.text(Brand::Denon), None);
     }
 
     #[test]
@@ -1463,13 +1508,12 @@ mod tests {
     }
 
     #[test]
-    fn speaker_queries_come_before_the_older_ones_and_are_for_denon() {
-        let denon: Vec<_> = state_queries(Brand::Denon).collect();
-        let marantz: Vec<_> = state_queries(Brand::Marantz).collect();
-        let end = denon.len() - group_queries(Brand::Denon, Older).count();
-        assert_eq!(denon[end - 3..end], ["SSSPC ?", "SSCFR ?", "SSAEQLRS ?"]);
-        assert!(!marantz.contains(&"SSAEQLRS ?"));
-        assert!(denon.contains(&"SD?") && marantz.contains(&"SD?"));
+    fn speaker_queries_come_before_the_older_ones() {
+        for brand in BRANDS {
+            let queries: Vec<_> = state_queries(brand).collect();
+            let end = queries.len() - group_queries(brand, Older).count();
+            assert_eq!(queries[end - 3..end], ["SSSPC ?", "SSCFR ?", "SSAEQLRS ?"]);
+        }
         assert!(QueryGroup::DEFAULT_ORDER.ends_with(&[Speakers, Older]));
     }
 
@@ -1506,14 +1550,14 @@ mod tests {
         ] {
             assert!(marantz.contains(&query) && !denon.contains(&query));
         }
-        for query in ["OPALS ?", "SSQS ?"] {
-            assert!(denon.contains(&query) && !marantz.contains(&query));
-        }
         assert_eq!(denon.len(), 144);
-        assert_eq!(marantz.len(), 141);
-        for query in ["PSSB: ?", "PSAFD ?", "PSDIL ?"] {
+        assert_eq!(marantz.len(), 142);
+        for query in [
+            "OPALS ?", "SSQS ?", "PSSB: ?", "PSAFD ?", "PSRSZ ?", "PSDEL ?", "PSRSTR ?", "PSEFF ?",
+        ] {
             assert!(denon.contains(&query) && !marantz.contains(&query));
         }
+        assert!(denon.contains(&"PSDIL ?") && marantz.contains(&"PSDIL ?"));
     }
 
     #[test]
@@ -1524,10 +1568,9 @@ mod tests {
     }
 
     #[test]
-    fn a_denon_receiver_asks_for_the_quick_selects_and_levels() {
-        for wanted in ["SSQS ?", "SSLEV ?"] {
-            assert!(state_queries(Brand::Denon).any(|query| query == wanted));
-            assert!(!state_queries(Brand::Marantz).any(|query| query == wanted));
+    fn both_brands_ask_for_the_speaker_levels() {
+        for brand in BRANDS {
+            assert!(state_queries(brand).any(|query| query == "SSLEV ?"));
         }
     }
 

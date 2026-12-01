@@ -139,8 +139,8 @@ impl<'a> SoundControl<'a> {
     }
 
     /// Sets MDAX. Which receivers have it: see [`SoundSettingValue::Mdax`].
-    /// Medium is sent as `PSMDAX MID` when the receiver reported it that
-    /// way, see [`SoundSettingValue::MdaxMediumMid`].
+    /// Medium is sent as `PSMDAX MID`, or as `PSMDAX MED` when the receiver
+    /// reported it that way, see [`SoundSettings::mdax_value`].
     ///
     /// # Errors
     ///

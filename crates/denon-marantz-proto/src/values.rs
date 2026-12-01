@@ -360,10 +360,12 @@ code_enum! {
 
 code_enum! {
     /// MDAX level, see [`SoundSettingValue::Mdax`](crate::SoundSettingValue::Mdax).
+    /// Some receivers write medium as `MED`: [`SoundSettings`](crate::SoundSettings)
+    /// reads both texts.
     pub enum Mdax {
         Off = "OFF", "Off";
         Low = "LOW", "Low";
-        Medium = "MED", "Medium";
+        Medium = "MID", "Medium";
         High = "HI", "High";
     }
 }

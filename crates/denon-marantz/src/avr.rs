@@ -456,8 +456,8 @@ impl Info {
     }
 
     /// The protocol specs that the receiver follows, from
-    /// [`Info::comm_api_version`] and [`Info::brand`]. A Marantz 0210
-    /// receiver counts as Denon if nothing tells its brand, see
+    /// [`Info::comm_api_version`] and [`Info::brand`]. A Marantz 0210, 0250
+    /// or 0300 receiver counts as Denon if nothing tells its brand, see
     /// [`Info::brand`].
     #[must_use]
     pub fn spec_generation(&self) -> SpecGeneration {
@@ -471,9 +471,11 @@ impl Info {
         self.spec_generation().supports(feature)
     }
 
-    /// Returns true if the receiver may have the value: the spec generation
-    /// has it, the device information lists its feature and the receiver has
-    /// its zone. What the device information does not say counts as present.
+    /// Returns true if the receiver may have the value: the brand has a query
+    /// for it ([`Query::text`]), the spec generation has it, the device
+    /// information lists its feature and the receiver has its zone. What the
+    /// device information does not say counts as present. The brand is
+    /// [`Info::brand`].
     #[must_use]
     pub fn offers(&self, query: Query) -> bool {
         self.offered().offers(query)
@@ -482,6 +484,7 @@ impl Info {
     /// The rule of [`Info::offers`], as a copy that tasks can keep.
     pub(crate) fn offered(&self) -> Offered {
         Offered {
+            brand: self.brand,
             generation: self.spec_generation(),
             features: self.features,
             other_zones: [Zone::Zone2, Zone::Zone3].map(|zone| self.has_zone(zone)),
@@ -520,19 +523,14 @@ impl Info {
     }
 
     /// Returns true if the receiver may accept the command line, for example
-    /// `Z2PSBAS 50`: the spec generation has what it needs, and the device
-    /// information lists the feature and the zone of the value that it sets.
-    /// Values are not checked against [`Info::ranges`].
+    /// `Z2PSBAS 50`: the spec generation has what the line needs, and
+    /// [`Info::offers`] holds for the value that it sets. Values are not
+    /// checked against [`Info::ranges`].
     #[must_use]
     pub fn offers_line(&self, line: &str) -> bool {
-        self.spec_generation().allows_line(line)
-            && query_for_command(line).is_none_or(|query| self.lists(query))
-    }
-
-    /// Returns true if the device information lists the feature and the zone
-    /// of the value, or does not say.
-    fn lists(&self, query: Query) -> bool {
-        self.offered().lists(query)
+        let offered = self.offered();
+        offered.generation.allows_line(line)
+            && query_for_command(line).is_none_or(|query| offered.offers(query))
     }
 
     /// Returns true if the device information lists the zone, or does not
@@ -574,16 +572,17 @@ impl Info {
         asks_appcommand0300(self.queries.as_ref(), &appcommand::GET_OUTPUT_SETTINGS)
     }
 
-    /// Returns true if an HTTP read gives the value, so that it is known
-    /// without telnet. Same as `!self.http_reads(query).is_empty()`, see
-    /// [`Info::http_reads`].
+    /// Returns true if the receiver offers the value ([`Info::offers`]) and
+    /// an HTTP read gives it, so that it is known without telnet. Same as
+    /// `!self.http_reads(query).is_empty()`, see [`Info::http_reads`].
     #[must_use]
     pub fn readable_over_http(&self, query: Query) -> bool {
         !self.http_reads(query).is_empty()
     }
 
-    /// The methods of [`Avr`] that read the value over HTTP. Empty if no HTTP
-    /// read gives it, so that only telnet can tell it. Only zones in
+    /// The methods of [`Avr`] that read the value over HTTP. Empty if the
+    /// receiver does not offer the value ([`Info::offers`]) or no HTTP read
+    /// gives it, so that only telnet can tell it. Only zones in
     /// [`Info::zones`] are read. The set tells what the receiver can give
     /// from its device information. [`Avr::http_reads`] also leaves out what
     /// the receiver does not have, see [`Avr::missing_sources`].
@@ -3309,10 +3308,11 @@ fn parse_page(body: Option<&Bytes>) -> Option<Page<'_>> {
         .ok()
 }
 
-/// The rule of [`Info::offers`]: what the spec generation and the device
-/// information say about the values of a receiver.
+/// The rule of [`Info::offers`]: what the brand, the spec generation and the
+/// device information say about the values of a receiver.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Offered {
+    brand: Brand,
     generation: SpecGeneration,
     features: Option<DeviceFeatures>,
     /// For zone 2 and zone 3: see [`Info::has_zone`].
@@ -3320,12 +3320,24 @@ pub(crate) struct Offered {
 }
 
 impl Offered {
+    /// The brand of the receiver.
+    #[cfg(feature = "telnet")]
+    pub(crate) const fn brand(self) -> Brand {
+        self.brand
+    }
+
     /// See [`Info::offers`].
     pub(crate) fn offers(self, query: Query) -> bool {
         query
             .spec_feature()
             .is_none_or(|feature| self.generation.supports(feature))
             && self.lists(query)
+            && self.has_query(query)
+    }
+
+    /// Returns true if the brand has a query for the value.
+    fn has_query(self, query: Query) -> bool {
+        query.text(self.brand).is_some()
     }
 
     /// [`Offered::offers`] for the value of the query text. True for a text
@@ -3335,7 +3347,8 @@ impl Offered {
         denon_marantz_proto::telnet::query_for_text(text).is_none_or(|query| self.offers(query))
     }
 
-    /// See [`Info::lists`].
+    /// Returns true if the device information lists the feature and the zone
+    /// of the value, or does not say.
     const fn lists(self, query: Query) -> bool {
         self.has_zone(query.zone()) && query.listed_in(self.features)
     }
@@ -3386,8 +3399,8 @@ pub(crate) fn test_info(version: &str, brand: Brand, zones: Option<u8>) -> Info 
 #[cfg(test)]
 mod tests {
     use denon_marantz_proto::{
-        DeviceFeature, HdRadioBand, HdTuningMode, RemoteKey, SoundSettingValue, TunerMode,
-        ValueRange,
+        DeviceFeature, HdRadioBand, HdTuningMode, RemoteKey, RoomSize, SoundSettingValue,
+        TunerMode, ValueRange,
     };
 
     use super::*;
@@ -3535,6 +3548,23 @@ mod tests {
     }
 
     #[test]
+    fn offers_needs_a_query_of_the_brand() {
+        let denon = test_info("0301", Brand::Denon, Some(1));
+        let marantz = test_info("0301", Brand::Marantz, Some(1));
+        for info in [&denon, &marantz] {
+            assert!(info.offers(Query::DialogLevel));
+            assert!(info.offers_line("PSDIL ON"));
+        }
+        assert!(marantz.offers(Query::Mdax) && !denon.offers(Query::Mdax));
+        assert!(marantz.offers_line("PSMDAX LOW") && !denon.offers_line("PSMDAX LOW"));
+        assert!(denon.offers(Query::RoomSize) && !marantz.offers(Query::RoomSize));
+        assert!(denon.offers_line("PSRSZ M") && !marantz.offers_line("PSRSZ M"));
+        let room_size = Command::SetSoundSetting(SoundSettingValue::RoomSize(RoomSize::Medium));
+        assert!(!marantz.offers_command(Zone::Main, &room_size));
+        assert!(marantz.offers_line("MV50"));
+    }
+
+    #[test]
     fn commands_check_ranges_and_network_audio() {
         let mut info = test_info("0300", Brand::Denon, Some(1));
         let lfe = |value| Command::SetSoundSetting(SoundSettingValue::LfeExternalInput(value));
@@ -3561,6 +3591,12 @@ mod tests {
             assert!(!info.offers_command(Zone::Main, &preset(presets + 1)));
             assert!(!info.offers_command(Zone::Main, &store(presets + 1)));
         }
+        let mut marantz = test_info("0300", Brand::Marantz, Some(1));
+        assert!(marantz.offers_command(Zone::Main, &preset(36)));
+        assert!(!marantz.offers_command(Zone::Main, &preset(37)));
+        marantz.comm_api_version = Some("0250".into());
+        assert!(marantz.offers_command(Zone::Main, &store(36)));
+        assert!(!marantz.offers_command(Zone::Main, &store(37)));
         info.comm_api_version = Some("0301".into());
         assert!(!info.offers_command(Zone::Main, &next));
         assert!(!info.offers_command(Zone::Main, &preset(1)));
@@ -3618,12 +3654,17 @@ mod tests {
             assert!(!info.readable_over_http(query), "{query:?}");
         }
         assert!(info.readable_over_http(Query::ExtendedColorimetry));
-        assert!(!info.readable_over_http(Query::AutoLipSyncAls));
         let mut delay = info.clone();
+        delay.brand = Brand::Marantz;
+        assert!(!delay.readable_over_http(Query::AutoLipSyncAls));
         if let Some(listed) = delay.queries.as_mut() {
             listed.audio_delay = true;
         }
         assert!(delay.readable_over_http(Query::AutoLipSyncAls));
+        // `SSALS ?` is a Marantz query.
+        delay.brand = Brand::Denon;
+        assert!(!delay.readable_over_http(Query::AutoLipSyncAls));
+        assert!(delay.readable_over_http(Query::AutoLipSync));
         let mut three = info.clone();
         three.zones = Zone::ALL.to_vec();
         three.zone_count = Some(3);
@@ -3676,9 +3717,15 @@ mod tests {
         ] {
             assert_eq!(info.http_reads(query), expected, "{query:?}");
         }
+        let mut marantz = info.clone();
+        marantz.brand = Brand::Marantz;
+        if let Some(listed) = marantz.queries.as_mut() {
+            listed.audio_delay = true;
+        }
+        assert!(!marantz.http_reads(Query::AutoLipSync).is_empty());
         assert_eq!(
-            info.http_reads(Query::AutoLipSyncAls),
-            info.http_reads(Query::AutoLipSync)
+            marantz.http_reads(Query::AutoLipSyncAls),
+            marantz.http_reads(Query::AutoLipSync)
         );
         if let Some(listed) = info.queries.as_mut() {
             listed.audio_info = true;

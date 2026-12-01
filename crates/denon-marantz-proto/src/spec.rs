@@ -14,12 +14,14 @@ pub enum SpecGeneration {
     Denon2013,
     /// Marantz 0210: the spec of 2013.
     Marantz2013,
-    /// Denon 0250 and 0300: the spec of 2014 and 2015.
+    /// Denon 0250 and 0300: the specs of 2014 to 2016.
     Denon2015,
+    /// Marantz 0250 and 0300: the specs of 2014 to 2016. They have the same
+    /// [`SpecFeature`] values as [`SpecGeneration::Denon2015`].
+    Marantz2015,
     /// 0301 and higher: the current specs. These receivers have HEOS.
     Current,
-    /// No spec is known for the version, or there is no version. Marantz
-    /// 0250 and 0300 have no known spec.
+    /// No spec is known for the version, or there is no version.
     Unknown,
 }
 
@@ -66,7 +68,8 @@ pub enum SpecFeature {
 /// Bits of [`SpecFeature::generations`].
 const D13: u8 = 1 << 0;
 const M13: u8 = 1 << 1;
-const D15: u8 = 1 << 2;
+/// The specs of 2014 to 2016 of both brands.
+const S15: u8 = 1 << 2;
 const CURRENT: u8 = 1 << 3;
 
 impl SpecFeature {
@@ -94,16 +97,16 @@ impl SpecFeature {
     const fn generations(self) -> u8 {
         match self {
             Self::ProLogicMode | Self::AudysseyDsx | Self::HeightGain | Self::NetworkAudio => {
-                D13 | M13 | D15
+                D13 | M13 | S15
             }
             Self::InstaPrevue | Self::FrontHeight | Self::EffectSpeakersOff => D13 | M13,
             Self::SurroundBackMode => D13,
             Self::DynamicCompression | Self::SourceMenu => M13,
             Self::AutoFlagDetect => 0,
-            Self::CenterGain => M13 | D15,
+            Self::CenterGain => M13 | S15,
             Self::CenterLevel => CURRENT,
-            Self::DialogLevel => D15 | CURRENT,
-            Self::SevenOneIn => M13 | D15 | CURRENT,
+            Self::DialogLevel => S15 | CURRENT,
+            Self::SevenOneIn => M13 | S15 | CURRENT,
         }
     }
 }
@@ -134,6 +137,7 @@ impl SpecGeneration {
             (Some(210), Brand::Denon) => Self::Denon2013,
             (Some(210), Brand::Marantz) => Self::Marantz2013,
             (Some(250 | 300), Brand::Denon) => Self::Denon2015,
+            (Some(250 | 300), Brand::Marantz) => Self::Marantz2015,
             (Some(301..), _) => Self::Current,
             _ => Self::Unknown,
         }
@@ -157,7 +161,7 @@ impl SpecGeneration {
         match self {
             Self::Denon2013 => Some(D13),
             Self::Marantz2013 => Some(M13),
-            Self::Denon2015 => Some(D15),
+            Self::Denon2015 | Self::Marantz2015 => Some(S15),
             Self::Current => Some(CURRENT),
             Self::Unknown => None,
         }
@@ -192,12 +196,13 @@ impl SpecGeneration {
     }
 
     /// The number of network audio presets (favorites): 36 on
-    /// [`SpecGeneration::Denon2015`], else 56. `None` on
-    /// [`SpecGeneration::Current`]: its specs have no preset commands.
+    /// [`SpecGeneration::Denon2015`] and [`SpecGeneration::Marantz2015`],
+    /// else 56. `None` on [`SpecGeneration::Current`] (receivers with HEOS):
+    /// its specs have no preset commands.
     #[must_use]
     pub const fn network_presets(self) -> Option<u8> {
         match self {
-            Self::Denon2015 => Some(36),
+            Self::Denon2015 | Self::Marantz2015 => Some(36),
             Self::Current => None,
             _ => Some(MAX_NETWORK_PRESET),
         }
@@ -243,7 +248,13 @@ mod tests {
 
     use SpecGeneration as G;
 
-    const KNOWN: [SpecGeneration; 4] = [G::Denon2013, G::Marantz2013, G::Denon2015, G::Current];
+    const KNOWN: [SpecGeneration; 5] = [
+        G::Denon2013,
+        G::Marantz2013,
+        G::Denon2015,
+        G::Marantz2015,
+        G::Current,
+    ];
 
     #[test]
     fn generation_follows_version_and_brand() {
@@ -252,7 +263,8 @@ mod tests {
         assert_eq!(of(Some(" 0210 "), Brand::Marantz), G::Marantz2013);
         assert_eq!(of(Some("0250"), Brand::Denon), G::Denon2015);
         assert_eq!(of(Some("0300"), Brand::Denon), G::Denon2015);
-        assert_eq!(of(Some("0300"), Brand::Marantz), G::Unknown);
+        assert_eq!(of(Some("0300"), Brand::Marantz), G::Marantz2015);
+        assert_eq!(of(Some("0250"), Brand::Marantz), G::Marantz2015);
         assert_eq!(of(Some("0220"), Brand::Marantz), G::Unknown);
         assert_eq!(of(Some("0301"), Brand::Marantz), G::Current);
         assert_eq!(of(Some("0400"), Brand::Denon), G::Current);
@@ -306,22 +318,22 @@ mod tests {
     #[test]
     fn matrix_follows_the_specs() {
         use SpecFeature as F;
-        let rows: [(F, [bool; 4]); 15] = [
-            (F::ProLogicMode, [true, true, true, false]),
-            (F::AudysseyDsx, [true, true, true, false]),
-            (F::HeightGain, [true, true, true, false]),
-            (F::NetworkAudio, [true, true, true, false]),
-            (F::InstaPrevue, [true, true, false, false]),
-            (F::SurroundBackMode, [true, false, false, false]),
-            (F::FrontHeight, [true, true, false, false]),
-            (F::DynamicCompression, [false, true, false, false]),
-            (F::SourceMenu, [false, true, false, false]),
-            (F::AutoFlagDetect, [false; 4]),
-            (F::EffectSpeakersOff, [true, true, false, false]),
-            (F::DialogLevel, [false, false, true, true]),
-            (F::SevenOneIn, [false, true, true, true]),
-            (F::CenterGain, [false, true, true, false]),
-            (F::CenterLevel, [false, false, false, true]),
+        let rows: [(F, [bool; 5]); 15] = [
+            (F::ProLogicMode, [true, true, true, true, false]),
+            (F::AudysseyDsx, [true, true, true, true, false]),
+            (F::HeightGain, [true, true, true, true, false]),
+            (F::NetworkAudio, [true, true, true, true, false]),
+            (F::InstaPrevue, [true, true, false, false, false]),
+            (F::SurroundBackMode, [true, false, false, false, false]),
+            (F::FrontHeight, [true, true, false, false, false]),
+            (F::DynamicCompression, [false, true, false, false, false]),
+            (F::SourceMenu, [false, true, false, false, false]),
+            (F::AutoFlagDetect, [false; 5]),
+            (F::EffectSpeakersOff, [true, true, false, false, false]),
+            (F::DialogLevel, [false, false, true, true, true]),
+            (F::SevenOneIn, [false, true, true, true, true]),
+            (F::CenterGain, [false, true, true, true, false]),
+            (F::CenterLevel, [false, false, false, false, true]),
         ];
         assert_eq!(rows.len(), SpecFeature::ALL.len());
         for (feature, expected) in rows {
@@ -425,6 +437,7 @@ mod tests {
     #[test]
     fn presets_follow_the_generation() {
         assert_eq!(G::Denon2015.network_presets(), Some(36));
+        assert_eq!(G::Marantz2015.network_presets(), Some(36));
         assert_eq!(G::Denon2013.network_presets(), Some(56));
         assert_eq!(G::Unknown.network_presets(), Some(56));
         assert_eq!(G::Current.network_presets(), None);

@@ -2629,9 +2629,9 @@ async fn mdax_medium_uses_the_reported_text() {
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
     let sound = avr.sound();
     sound.set_mdax(Mdax::Medium).await.unwrap();
-    telnet.send(b"PSMDAX MID\r");
+    telnet.send(b"PSMDAX MED\r");
     wait_until("the state", || {
-        avr.snapshot().device().sound_settings.mdax_medium_mid
+        avr.snapshot().device().sound_settings.mdax_medium_med
     })
     .await;
     assert_eq!(
@@ -2643,7 +2643,7 @@ async fn mdax_medium_uses_the_reported_text() {
     wait_until("the commands", || commands_sent(&telnet).len() >= 3).await;
     assert_eq!(
         commands_sent(&telnet),
-        ["PSMDAX MED", "PSMDAX MID", "PSMDAX LOW"]
+        ["PSMDAX MID", "PSMDAX MED", "PSMDAX LOW"]
     );
 }
 

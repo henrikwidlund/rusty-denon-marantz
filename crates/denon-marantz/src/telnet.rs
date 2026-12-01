@@ -482,7 +482,6 @@ struct Task {
 /// The queries that ask for the state of the receiver.
 #[derive(Debug, Clone, Copy)]
 struct Queries {
-    brand: Brand,
     /// A receiver with only the main zone reports its power on the device
     /// power event.
     single_zone: bool,
@@ -500,13 +499,17 @@ struct Queries {
 impl Queries {
     fn new(groups: &'static [QueryGroup], info: &Info) -> Self {
         Self {
-            brand: info.brand,
             single_zone: info.single_zone(),
             groups,
             offered: info.offered(),
             dab: info.has_dab(),
             signal_check: info.has_signal_check(),
         }
+    }
+
+    /// The brand of the receiver.
+    const fn brand(self) -> Brand {
+        self.offered.brand()
     }
 
     /// Returns false for a query of a value that the receiver does not
@@ -517,7 +520,7 @@ impl Queries {
 
     /// The queries of `group` that the receiver offers.
     fn group(self, group: QueryGroup) -> impl Iterator<Item = &'static str> {
-        group_queries(self.brand, group).filter(move |query| self.wanted(query))
+        group_queries(self.brand(), group).filter(move |query| self.wanted(query))
     }
 
     fn all(self) -> VecDeque<Cow<'static, str>> {
@@ -527,7 +530,7 @@ impl Queries {
             MAIN_ZONE_POWER_QUERY
         };
         std::iter::once(power)
-            .chain(queries(self.brand, self.groups).filter(|query| self.wanted(query)))
+            .chain(queries(self.brand(), self.groups).filter(|query| self.wanted(query)))
             .map(Cow::Borrowed)
             .collect()
     }
@@ -1837,7 +1840,7 @@ impl Worker {
         let mut filter = DuplicateFilter::new();
         // A new connection has no last values to forget.
         self.forget.store(false, Ordering::Relaxed);
-        let mut queue = Queue::new(background, self.queries.brand);
+        let mut queue = Queue::new(background, self.queries.brand());
         let mut buffer = [0_u8; READ_BUFFER];
         let mut line = String::new();
         let keep_alive = format!("{DEVICE_POWER_QUERY}\r");
@@ -1882,7 +1885,7 @@ impl Worker {
                         // off until the next change or `refresh_signal`.
                         if !unknown_before && self.colorimetry_unknown() {
                             filter.forget_colorimetry();
-                            queue.add_own(signal_queries(self.queries.brand, SignalPart::Colorimetry));
+                            queue.add_own(signal_queries(self.queries.brand(), SignalPart::Colorimetry));
                         }
                     }
                     Err(error) => break End::Failed(error),
@@ -2000,8 +2003,9 @@ impl Worker {
             (read.channels, SignalPart::Channels),
         ];
         for (_, part) in parts.into_iter().filter(|(asked, _)| *asked) {
-            queue
-                .add_own(signal_queries(queries.brand, part).filter(|query| queries.wanted(query)));
+            queue.add_own(
+                signal_queries(queries.brand(), part).filter(|query| queries.wanted(query)),
+            );
         }
     }
 
@@ -2535,7 +2539,14 @@ mod tests {
         let denon2015 = all("0300");
         assert!(has(&denon2015, "PSMODE: ?") && has(&denon2015, "PSDIL ?"));
         assert!(!has(&denon2015, "PSFH: ?") && !has(&denon2015, "MNPRV?"));
+        let marantz2015 = test_queries(Brand::Marantz, Some(3), "0300").all();
+        assert!(has(&marantz2015, "PSMODE: ?") && has(&marantz2015, "PSDIL ?"));
+        for text in ["PSFH: ?", "MNPRV?", "PSDCO ?", "PSRSZ ?"] {
+            assert!(!has(&marantz2015, text), "{text}");
+        }
         assert!(has(&all(""), "PSAFD ?"));
+        let marantz2013 = test_queries(Brand::Marantz, Some(3), "0210").all();
+        assert!(has(&marantz2013, "PSFH: ?") && !has(&marantz2013, "PSDIL ?"));
     }
 
     #[test]

@@ -93,8 +93,9 @@ pub struct SoundSettings {
     pub effect_speakers: Option<EffectSpeakerSelection>,
     /// MDAX level.
     pub mdax: Option<Mdax>,
-    /// The receiver reported MDAX medium as `MID`, not `MED`. It stays set.
-    pub mdax_medium_mid: bool,
+    /// The receiver reported MDAX medium as `MED`, not `MID`. Applying a
+    /// command with `MED` sets it too. It stays set.
+    pub mdax_medium_med: bool,
     /// DAC filter.
     pub dac_filter: Option<DacFilter>,
     /// IMAX mode.
@@ -148,7 +149,8 @@ pub struct SoundSettings {
     pub dialog_control: Option<u8>,
     /// Delay time in ms, from 0 to 300.
     pub delay_time: Option<u16>,
-    /// Audio delay in ms, from 0 to 500.
+    /// Audio delay in ms, from 0 to 500. Receivers from before about 2016
+    /// take 0 to 200.
     pub audio_delay: Option<u16>,
     /// Front speaker output.
     pub front_speakers: Option<FrontSpeakers>,
@@ -258,28 +260,28 @@ impl SoundSettings {
         }
     }
 
-    /// The command value that sets the MDAX level. For medium: `MID` once the
-    /// receiver has reported it, else `MED`.
+    /// The command value that sets the MDAX level. For medium: `MED` once the
+    /// receiver has reported it, else `MID`.
     #[must_use]
     pub const fn mdax_value(&self, level: Mdax) -> SoundSettingValue {
-        if self.mdax_medium_mid && matches!(level, Mdax::Medium) {
-            SoundSettingValue::MdaxMediumMid
+        if self.mdax_medium_med && matches!(level, Mdax::Medium) {
+            SoundSettingValue::MdaxMediumMed
         } else {
             SoundSettingValue::Mdax(level)
         }
     }
 
-    /// Reads the MDAX level. Some receivers write medium as `MID`.
+    /// Reads the MDAX level. Some receivers write medium as `MED`.
     fn apply_mdax(&mut self, value: &str) -> Option<bool> {
-        let mid = value == "MID";
-        let level = if mid {
+        let med = value == "MED";
+        let level = if med {
             Some(Mdax::Medium)
         } else {
             Mdax::from_code(value)
         };
         let changed = put(&mut self.mdax, level)?;
-        let new_form = mid && !self.mdax_medium_mid;
-        self.mdax_medium_mid |= mid;
+        let new_form = med && !self.mdax_medium_med;
+        self.mdax_medium_med |= med;
         Some(changed || new_form)
     }
 
@@ -439,9 +441,9 @@ impl SoundSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SoundSettingValue {
-    /// Audio restorer.
+    /// Audio restorer. Denon receivers only.
     AudioRestorer(AudioRestorer),
-    /// Room size.
+    /// Room size. Denon receivers only.
     RoomSize(RoomSize),
     /// Surround level compensation.
     SurroundLevel(SurroundLevelCompensation),
@@ -461,9 +463,9 @@ pub enum SoundSettingValue {
     /// MDAX level. Marantz receivers only. For medium, see
     /// [`SoundSettings::mdax_value`].
     Mdax(Mdax),
-    /// MDAX medium, sent as `PSMDAX MID`. Some Marantz receivers use this
+    /// MDAX medium, sent as `PSMDAX MED`. Some Marantz receivers use this
     /// text, see [`SoundSettings::mdax_value`].
-    MdaxMediumMid,
+    MdaxMediumMed,
     /// DAC filter. Marantz receivers only.
     DacFilter(DacFilter),
     /// IMAX mode.
@@ -541,9 +543,9 @@ pub enum SoundSettingValue {
     BalanceLeft,
     /// Moves the balance one step to the right.
     BalanceRight,
-    /// Effect on (`true`) or off (`false`). Older receivers only.
+    /// Effect on (`true`) or off (`false`). Older Denon receivers only.
     Effect(bool),
-    /// Effect level, from 1 to 15.
+    /// Effect level, from 1 to 15. Denon receivers only.
     EffectLevel(u8),
     /// Center image in tenths, from 0 to 10 (0.0 to 1.0).
     CenterImage(u8),
@@ -577,13 +579,14 @@ pub enum SoundSettingValue {
     /// Delay time in ms: 0 to 60 in steps of 3, then 70 to 300 in steps of
     /// 10. Denon receivers only.
     DelayTime(u16),
-    /// Audio delay in ms, from 0 to 500.
+    /// Audio delay in ms, from 0 to 500. Receivers from before about 2016
+    /// take 0 to 200.
     AudioDelay(u16),
-    /// Dialog Level Adjust on (`true`) or off (`false`). Denon receivers of
-    /// about 2014 to 2018 only.
+    /// Dialog Level Adjust on (`true`) or off (`false`). Receivers of about
+    /// 2014 to 2018 only.
     DialogLevelAdjust(bool),
-    /// Dialog level in dB, from -12 to +12. Denon receivers of about 2014 to
-    /// 2018 only.
+    /// Dialog level in dB, from -12 to +12. Receivers of about 2014 to 2018
+    /// only.
     DialogLevel(i8),
     /// Audyssey DSX. Older receivers only.
     AudysseyDsx(AudysseyDsx),
@@ -638,7 +641,7 @@ impl SoundSettingValue {
             ),
             Self::EffectSpeakers(v) => code(out, "PSSP:", v.code()),
             Self::Mdax(v) => code(out, "PSMDAX ", v.code()),
-            Self::MdaxMediumMid => code(out, "PSMDAX ", "MID"),
+            Self::MdaxMediumMed => code(out, "PSMDAX ", "MED"),
             Self::DacFilter(v) => code(out, "PSDACFIL ", v.code()),
             Self::Imax(v) => code(out, "PSIMAX ", v.code()),
             Self::ImaxAudio(v) => code(out, "PSIMAXAUD ", v.code()),
@@ -1035,14 +1038,14 @@ mod tests {
             SoundSettingValue::Mdax(Mdax::Medium)
         );
         settings.apply_subwoofer_cv(false);
-        settings.apply("MDAX", "MID");
+        settings.apply("MDAX", "MED");
         assert_eq!(
             settings.subwoofer_value(true),
             SoundSettingValue::SubwooferCv(true)
         );
         assert_eq!(
             settings.mdax_value(Mdax::Medium),
-            SoundSettingValue::MdaxMediumMid
+            SoundSettingValue::MdaxMediumMed
         );
         assert_eq!(
             settings.mdax_value(Mdax::Low),
@@ -1055,16 +1058,24 @@ mod tests {
         let mut settings = SoundSettings::default();
         assert!(settings.apply("MDAX", "MID"));
         assert_eq!(settings.mdax, Some(Mdax::Medium));
-        assert!(settings.mdax_medium_mid);
-        assert!(!settings.apply("MDAX", "MID"));
+        assert!(!settings.mdax_medium_med);
+        assert_eq!(
+            settings.mdax_value(Mdax::Medium),
+            SoundSettingValue::Mdax(Mdax::Medium)
+        );
+        let mut settings = SoundSettings::default();
+        assert!(settings.apply("MDAX", "MED"));
+        assert_eq!(settings.mdax, Some(Mdax::Medium));
+        assert!(settings.mdax_medium_med);
+        assert!(!settings.apply("MDAX", "MED"));
         // Other levels keep the text of medium.
         assert!(settings.apply("MDAX", "LOW"));
-        assert!(settings.mdax_medium_mid);
-        assert!(settings.apply("MDAX", "MID"));
-        // `MED` keeps the form: the receiver used `MID` before.
-        assert!(!settings.apply("MDAX", "MED"));
+        assert!(settings.mdax_medium_med);
+        assert!(settings.apply("MDAX", "MED"));
+        // `MID` keeps the form: the receiver used `MED` before.
+        assert!(!settings.apply("MDAX", "MID"));
         assert_eq!(settings.mdax, Some(Mdax::Medium));
-        assert!(settings.mdax_medium_mid);
+        assert!(settings.mdax_medium_med);
         // An unknown text does not change the level.
         settings.apply("MDAX", "MIDDLE");
         assert_eq!(settings.mdax, Some(Mdax::Medium));
@@ -1414,7 +1425,8 @@ mod tests {
                 "PSSP:FL",
             ),
             (SoundSettingValue::Mdax(Mdax::High), "PSMDAX HI"),
-            (SoundSettingValue::MdaxMediumMid, "PSMDAX MID"),
+            (SoundSettingValue::Mdax(Mdax::Medium), "PSMDAX MID"),
+            (SoundSettingValue::MdaxMediumMed, "PSMDAX MED"),
             (
                 SoundSettingValue::DacFilter(DacFilter::Mode2),
                 "PSDACFIL MODE2",

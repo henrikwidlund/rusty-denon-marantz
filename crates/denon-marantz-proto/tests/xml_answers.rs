@@ -13,8 +13,8 @@ use denon_marantz_proto::appcommand::{self as ac, Definition, Response};
 use denon_marantz_proto::telnet::{Message, state_queries};
 use denon_marantz_proto::{
     Brand, DeviceDescription, DeviceFeature, DeviceInfo, Error, HdmiOutput, ListedQueries,
-    ListedQuery, NowPlaying, State, TunerBand, TunerInfo, TunerPage, ValueRange, Zone,
-    is_old_model_page,
+    ListedQuery, NowPlaying, SpecGeneration, State, TunerBand, TunerInfo, TunerPage, ValueRange,
+    Zone, is_old_model_page,
 };
 
 const DEFINITIONS: [(&str, Definition); 10] = [
@@ -515,6 +515,17 @@ fn device_info_lists_the_features() {
     for name in ["SR6011-Deviceinfo.xml", "NR1609-Deviceinfo-8080.xml"] {
         assert!(features(name).is_some(), "{name}");
     }
+}
+
+#[test]
+fn marantz_0300_follows_the_specs_of_2014_to_2016() {
+    let body = read_bytes("xml/SR6011-Deviceinfo.xml");
+    let info = DeviceInfo::parse(&body).unwrap();
+    assert_eq!(info.brand, Some(Brand::Marantz));
+    assert_eq!(
+        SpecGeneration::of(info.comm_api_version.as_deref(), Brand::Marantz),
+        SpecGeneration::Marantz2015
+    );
 }
 
 #[test]

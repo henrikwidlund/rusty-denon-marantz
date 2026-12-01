@@ -44,8 +44,8 @@ reads the state again.
   - Older receivers: Dialog Level Adjust, Audyssey DSX with its stage width
     and height, the Dolby Pro Logic IIz height gain, the Pro Logic mode, the
     surround back mode, dynamic compression, auto flag detect, center gain
-    and front height output. Dialog Level Adjust is also on some Denon
-    receivers up to about 2018.
+    and front height output. Dialog Level Adjust is also on some receivers
+    up to about 2018.
 - Speakers: crossovers, distances, channel level dials, subwoofer output and
   bass settings, read from the web interface.
 - Sources: names (user, default and automatic), hidden sources and the
@@ -107,7 +107,7 @@ differ like this:
 | Receivers | Differences |
 |---|---|
 | Without `AppCommand` | Read over the status pages. |
-| From about 2011 to 2015 | More settings, see the `Older` query group in [Telnet queries](#telnet-queries). |
+| From about 2011 to 2016 | More settings, see the `Older` query group in [Telnet queries](#telnet-queries). |
 | Before about 2013 | Send the lowest volume as `99` or `995`. |
 | From about 2015 | List in `Deviceinfo.xml` which `AppCommand` queries they answer. Only those are sent. |
 | From about 2016 | HTTP on port 8080. List their features and value ranges in `Deviceinfo.xml`. Answer the HDMI output over HTTP. Give more settings over `AppCommand0300.xml`. |
@@ -226,11 +226,12 @@ The report lists the start queries that got no answer in
 To decide what to show, ask `Info`:
 
 - `offers(query)`, `offers_command(zone, &command)` and `offers_line(line)`:
-  the receiver may have the value or accept the command. What the receiver
-  does not tell counts as present.
+  the receiver may have the value or accept the command. A value that the
+  brand has no query for counts as missing. What the receiver does not tell
+  counts as present.
 - `supports(feature)`: a spec of the receiver generation has the feature.
-- `readable_over_http(query)`: an HTTP read gives the value, so it is known
-  without telnet.
+- `readable_over_http(query)`: the receiver offers the value and an HTTP read
+  gives it, so it is known without telnet.
 - `http_reads(query)`: the `Avr` methods that read the value over HTTP, as
   `HttpReads` (`UPDATE`, `REFRESH`, `SIGNAL_AND_SETTINGS`, `SIGNAL_PAGES`).
   A caller that polls checks `intersects` with the methods it calls.
@@ -589,9 +590,16 @@ have not run on a receiver:
 - The reset of the channel levels with `CVZRL`.
 - Texts that other receivers use, from the protocol specifications only: the
   subwoofer on and off as `CVSW ON` and `CVSW OFF` (some stereo receivers),
-  MDAX medium as `PSMDAX MID` (some Marantz receivers), subwoofer level
-  adjust (`PSSWL ON` and `PSSWL OFF`), the delay time steps of `PSDEL`, and
-  the station name query `TFANNAME?` on Marantz receivers.
+  MDAX medium as `PSMDAX MID` and `PSMDAX MED`, subwoofer level adjust
+  (`PSSWL ON` and `PSSWL OFF`), the delay time steps of `PSDEL`, and the
+  station name query `TFANNAME?` on Marantz receivers.
+- Marantz receivers do not get `PSRSZ ?`, `PSDEL ?`, `PSRSTR ?` and
+  `PSEFF ?`, because no Marantz specification lists them. It is not known if
+  some Marantz receivers answer them. See
+  [What the receiver offers](#what-the-receiver-offers).
+- The speaker queries `SSSPC ?`, `SSCFR ?`, `SSAEQLRS ?` and `SSLEV ?` on
+  Marantz receivers. No specification lists them; they come from the
+  AVC-A10H.
 - Sound settings that the receiver ignores in some modes, for example delay
   time, dialog control and effect level. The receiver sends no answer or
   error, so the state shows no change.
@@ -600,9 +608,9 @@ have not run on a receiver:
   Dialog Level Adjust (`PSDIL`), Audyssey DSX (`PSDSX`, `PSSTW`, `PSSTH`), the
   Pro Logic IIz height gain (`PSPHG`), front height output (`PSFH`),
   InstaPrevue (`MNPRV`) and center gain (`PSCEG`). They follow the Denon
-  protocol specifications of 2011 to 2015 and the Marantz one of 2013, and are
-  tested with unit tests only. `PSDIL` is also in the Denon specifications of
-  2017.
+  protocol specifications of 2011 to 2016 and the Marantz ones of 2013 to
+  2016, and are tested with unit tests only. `PSDIL` is in the Denon and
+  Marantz specifications of 2014 to 2017.
   The AVC-A10H does not answer `PSFH: ?`.
 - Which sound settings are answered in Super Stadium, Classic Concert, Wide
   Screen and the `PLII` Music, Neo:6 Music and Neo:X Music modes
@@ -610,8 +618,8 @@ have not run on a receiver:
   on a test. The AVC-A10H has none of these modes. The specs do not say in
   which modes center level (`PSCLV`) is answered, so a refresh or group wait
   does not wait for it while the sound mode is known.
-- Tuner presets in the form A1 to G8, and the 36 network presets of 2014 and
-  2015 Denon receivers. They follow the protocol specifications.
+- Tuner presets in the form A1 to G8, and the preset limits of
+  `SpecGeneration::network_presets`. They follow the protocol specifications.
 - The network audio controls of older receivers: next, previous, repeat,
   random, cursor, pages and the preset names (`NSH`). The AVC-A10H gave no
   answer to the ones that were sent, and they had no effect.
@@ -791,11 +799,11 @@ are not sent:
 | `Toggles` | yes | On and off settings, for example tone control and Dynamic EQ | 19 | 23 |
 | `Signal` | yes | Video and audio signal | 14 | 14 |
 | `Device` | no | Device settings, for example dimmer, eco, sleep, standby, video and picture settings, Bluetooth level | 22 | 22 |
-| `Sound` | no | Sound settings and levels | 41 | 39 |
+| `Sound` | no | Sound settings and levels | 41 | 37 |
 | `Zones` | no | Volume settings, levels, tone, high pass filter, channel mode of the zones, HDMI audio of zone 2 | 14 | 14 |
 | `Picture` | no | Picture mode and adjustments, receivers up to about 2020 only | 6 | 6 |
-| `Speakers` | no | Speaker configuration, crossovers and graphic EQ, Denon only | 3 | 0 |
-| `Older` | no | Settings of receivers from about 2011 to 2015, for example Pro Logic mode, Audyssey DSX and InstaPrevue. Not in the command lists of receivers with HEOS, so not sent to them | 9 | 7 |
+| `Speakers` | no | Speaker configuration, crossovers and graphic EQ | 3 | 3 |
+| `Older` | no | Settings of receivers from about 2011 to 2016, for example Pro Logic mode, Audyssey DSX and InstaPrevue. Not in the command lists of receivers with HEOS, so not sent to them | 9 | 7 |
 
 ### Signal changes
 

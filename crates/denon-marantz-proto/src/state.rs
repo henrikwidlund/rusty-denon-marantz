@@ -372,7 +372,7 @@ pub struct DeviceState {
     /// Telnet reports them.
     pub quick_select_names: Vec<Option<String>>,
     /// Level of each speaker channel that the receiver has reported, in the
-    /// order of the report. Telnet reports them on a Denon receiver.
+    /// order of the report. Telnet reports them.
     pub speaker_levels: Vec<(Channel, ChannelLevel)>,
     /// Level of each channel of the main zone that the receiver has reported
     /// as `CV` events, in the order of the report.
