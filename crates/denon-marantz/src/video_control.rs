@@ -43,7 +43,7 @@ macro_rules! picture_setters {
     ($( $name:ident($ty:ty) => $variant:ident, $what:literal; )+) => {
         $(
             #[doc = concat!(
-                "Sets ", $what, ". Older receivers only.\n\n# Errors\n\nSee [`VideoControl`]. ",
+                "Sets ", $what, ". Receivers up to about 2020 only.\n\n# Errors\n\nSee [`VideoControl`]. ",
                 "A value outside the range gives [`Error::NumberOutOfRange`], and nothing is sent."
             )]
             pub async fn $name(&self, value: $ty) -> Result<(), Error> {
@@ -57,7 +57,7 @@ macro_rules! picture_setters {
 macro_rules! picture_steps {
     ($( $name:ident => $variant:ident, $what:literal; )+) => {
         $(
-            #[doc = concat!($what, ". Older receivers only.\n\n# Errors\n\nSee [`VideoControl`].")]
+            #[doc = concat!($what, ". Receivers up to about 2020 only.\n\n# Errors\n\nSee [`VideoControl`].")]
             pub async fn $name(&self) -> Result<(), Error> {
                 self.send_picture(PictureSettingValue::$variant).await
             }

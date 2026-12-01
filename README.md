@@ -44,7 +44,8 @@ reads the state again.
   - Older receivers: Dialog Level Adjust, Audyssey DSX with its stage width
     and height, the Dolby Pro Logic IIz height gain, the Pro Logic mode, the
     surround back mode, dynamic compression, auto flag detect, center gain
-    and front height output.
+    and front height output. Dialog Level Adjust is also on some Denon
+    receivers up to about 2018.
 - Speakers: crossovers, distances, channel level dials, subwoofer output and
   bass settings, read from the web interface.
 - Sources: names (user, default and automatic), hidden sources and the
@@ -586,6 +587,11 @@ have not run on a receiver:
 - The features and value ranges in `Deviceinfo.xml` of receivers other than
   the AVC-A10H. They are tested with captured files only.
 - The reset of the channel levels with `CVZRL`.
+- Texts that other receivers use, from the protocol specifications only: the
+  subwoofer on and off as `CVSW ON` and `CVSW OFF` (some stereo receivers),
+  MDAX medium as `PSMDAX MID` (some Marantz receivers), subwoofer level
+  adjust (`PSSWL ON` and `PSSWL OFF`), the delay time steps of `PSDEL`, and
+  the station name query `TFANNAME?` on Marantz receivers.
 - Sound settings that the receiver ignores in some modes, for example delay
   time, dialog control and effect level. The receiver sends no answer or
   error, so the state shows no change.
@@ -595,7 +601,8 @@ have not run on a receiver:
   Pro Logic IIz height gain (`PSPHG`), front height output (`PSFH`),
   InstaPrevue (`MNPRV`) and center gain (`PSCEG`). They follow the Denon
   protocol specifications of 2011 to 2015 and the Marantz one of 2013, and are
-  tested with unit tests only.
+  tested with unit tests only. `PSDIL` is also in the Denon specifications of
+  2017.
   The AVC-A10H does not answer `PSFH: ?`.
 - Which sound settings are answered in Super Stadium, Classic Concert, Wide
   Screen and the `PLII` Music, Neo:6 Music and Neo:X Music modes
@@ -784,11 +791,11 @@ are not sent:
 | `Toggles` | yes | On and off settings, for example tone control and Dynamic EQ | 19 | 23 |
 | `Signal` | yes | Video and audio signal | 14 | 14 |
 | `Device` | no | Device settings, for example dimmer, eco, sleep, standby, video and picture settings, Bluetooth level | 22 | 22 |
-| `Sound` | no | Sound settings and levels | 40 | 39 |
+| `Sound` | no | Sound settings and levels | 41 | 39 |
 | `Zones` | no | Volume settings, levels, tone, high pass filter, channel mode of the zones, HDMI audio of zone 2 | 14 | 14 |
-| `Picture` | no | Picture mode and adjustments, older receivers only | 6 | 6 |
+| `Picture` | no | Picture mode and adjustments, receivers up to about 2020 only | 6 | 6 |
 | `Speakers` | no | Speaker configuration, crossovers and graphic EQ, Denon only | 3 | 0 |
-| `Older` | no | Settings of receivers from about 2011 to 2015, for example Pro Logic mode, Audyssey DSX and InstaPrevue. Not in the command lists of receivers with HEOS, so not sent to them | 10 | 7 |
+| `Older` | no | Settings of receivers from about 2011 to 2015, for example Pro Logic mode, Audyssey DSX and InstaPrevue. Not in the command lists of receivers with HEOS, so not sent to them | 9 | 7 |
 
 ### Signal changes
 

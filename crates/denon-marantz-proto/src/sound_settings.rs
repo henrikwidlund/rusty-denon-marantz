@@ -93,6 +93,8 @@ pub struct SoundSettings {
     pub effect_speakers: Option<EffectSpeakerSelection>,
     /// MDAX level.
     pub mdax: Option<Mdax>,
+    /// The receiver reported MDAX medium as `MID`, not `MED`. It stays set.
+    pub mdax_medium_mid: bool,
     /// DAC filter.
     pub dac_filter: Option<DacFilter>,
     /// IMAX mode.
@@ -109,6 +111,11 @@ pub struct SoundSettings {
     pub imax_low_pass: Option<u16>,
     /// The subwoofer is on.
     pub subwoofer: Option<bool>,
+    /// The receiver reported the subwoofer with `CVSW ON` or `CVSW OFF`, as
+    /// some stereo receivers do, not with `PSSWR`. It stays set.
+    pub subwoofer_cv: bool,
+    /// Subwoofer level adjust is on: the subwoofer levels apply.
+    pub subwoofer_level_adjust: Option<bool>,
     /// Level of subwoofer 1 to 4. The first is subwoofer 1.
     pub subwoofer_levels: [Option<ChannelLevel>; 4],
     /// LFE level, as dB below 0 dB, from 0 to 10.
@@ -231,6 +238,51 @@ impl SoundSettings {
         Some(width || renamed)
     }
 
+    /// Applies `CVSW ON` or `CVSW OFF`: the subwoofer on or off. Returns true
+    /// if the value or the form changed.
+    pub(crate) fn apply_subwoofer_cv(&mut self, on: bool) -> bool {
+        let changed = put(&mut self.subwoofer, Some(on)).unwrap_or(false);
+        let new_form = !self.subwoofer_cv;
+        self.subwoofer_cv = true;
+        changed || new_form
+    }
+
+    /// The command value that turns the subwoofer on or off: `CVSW` once the
+    /// receiver has reported it, else `PSSWR`.
+    #[must_use]
+    pub const fn subwoofer_value(&self, on: bool) -> SoundSettingValue {
+        if self.subwoofer_cv {
+            SoundSettingValue::SubwooferCv(on)
+        } else {
+            SoundSettingValue::Subwoofer(on)
+        }
+    }
+
+    /// The command value that sets the MDAX level. For medium: `MID` once the
+    /// receiver has reported it, else `MED`.
+    #[must_use]
+    pub const fn mdax_value(&self, level: Mdax) -> SoundSettingValue {
+        if self.mdax_medium_mid && matches!(level, Mdax::Medium) {
+            SoundSettingValue::MdaxMediumMid
+        } else {
+            SoundSettingValue::Mdax(level)
+        }
+    }
+
+    /// Reads the MDAX level. Some receivers write medium as `MID`.
+    fn apply_mdax(&mut self, value: &str) -> Option<bool> {
+        let mid = value == "MID";
+        let level = if mid {
+            Some(Mdax::Medium)
+        } else {
+            Mdax::from_code(value)
+        };
+        let changed = put(&mut self.mdax, level)?;
+        let new_form = mid && !self.mdax_medium_mid;
+        self.mdax_medium_mid |= mid;
+        Some(changed || new_form)
+    }
+
     /// `None` if the name or the value is not known.
     fn apply_known(&mut self, name: &str, value: &str) -> Option<bool> {
         match name {
@@ -261,7 +313,7 @@ impl SoundSettings {
                 &mut self.effect_speakers,
                 EffectSpeakerSelection::from_code(value),
             ),
-            "MDAX" => put(&mut self.mdax, Mdax::from_code(value)),
+            "MDAX" => self.apply_mdax(value),
             "DACFIL" => put(&mut self.dac_filter, DacFilter::from_code(value)),
             "IMAX" => put(&mut self.imax, ImaxMode::from_code(value)),
             "IMAXAUD" => put(&mut self.imax_audio, ImaxAudio::from_code(value)),
@@ -273,10 +325,13 @@ impl SoundSettings {
             "IMAXHPF" => put(&mut self.imax_high_pass, number(value, 999)),
             "IMAXLPF" => put(&mut self.imax_low_pass, number(value, 999)),
             "SWR" => put(&mut self.subwoofer, on_off(value)),
-            "SWL" => put(
-                &mut self.subwoofer_levels[0],
-                ChannelLevel::from_code(value),
-            ),
+            "SWL" => match on_off(value) {
+                Some(on) => put(&mut self.subwoofer_level_adjust, Some(on)),
+                None => put(
+                    &mut self.subwoofer_levels[0],
+                    ChannelLevel::from_code(value),
+                ),
+            },
             "SWL2" => put(
                 &mut self.subwoofer_levels[1],
                 ChannelLevel::from_code(value),
@@ -322,7 +377,7 @@ impl SoundSettings {
         }
     }
 
-    /// Settings of older receivers. `None` if
+    /// Settings of older receivers, and Dialog Level Adjust. `None` if
     /// the name or the value is not known.
     fn apply_older(&mut self, name: &str, value: &str) -> Option<bool> {
         match name {
@@ -403,8 +458,12 @@ pub enum SoundSettingValue {
     AuroMaticStrength(u8),
     /// Speakers used for the effect channels.
     EffectSpeakers(EffectSpeakerSelection),
-    /// MDAX level. Marantz receivers only.
+    /// MDAX level. Marantz receivers only. For medium, see
+    /// [`SoundSettings::mdax_value`].
     Mdax(Mdax),
+    /// MDAX medium, sent as `PSMDAX MID`. Some Marantz receivers use this
+    /// text, see [`SoundSettings::mdax_value`].
+    MdaxMediumMid,
     /// DAC filter. Marantz receivers only.
     DacFilter(DacFilter),
     /// IMAX mode.
@@ -421,8 +480,14 @@ pub enum SoundSettingValue {
     /// IMAX low pass filter in Hz: 70, 80, 90, 100, 110, 120, 150, 180, 200
     /// or 250.
     ImaxLowPass(u16),
-    /// Subwoofer on or off.
+    /// Subwoofer on or off, with `PSSWR`.
     Subwoofer(bool),
+    /// Subwoofer on or off, with `CVSW`. Some stereo receivers use this
+    /// form, see [`SoundSettings::subwoofer_value`].
+    SubwooferCv(bool),
+    /// Subwoofer level adjust on or off. The subwoofer levels apply only when
+    /// it is on.
+    SubwooferLevelAdjust(bool),
     /// Level of a subwoofer. `number` is 1 to 4.
     SubwooferLevel {
         /// Subwoofer number, from 1 to 4.
@@ -509,14 +574,16 @@ pub enum SoundSettingValue {
     BassSync(u8),
     /// Dialog control in dB, from 0 to 6.
     DialogControl(u8),
-    /// Delay time in ms, from 0 to 300. Denon receivers only.
+    /// Delay time in ms: 0 to 60 in steps of 3, then 70 to 300 in steps of
+    /// 10. Denon receivers only.
     DelayTime(u16),
     /// Audio delay in ms, from 0 to 500.
     AudioDelay(u16),
-    /// Dialog Level Adjust on (`true`) or off (`false`). Older receivers
-    /// only.
+    /// Dialog Level Adjust on (`true`) or off (`false`). Denon receivers of
+    /// about 2014 to 2018 only.
     DialogLevelAdjust(bool),
-    /// Dialog level in dB, from -12 to +12. Older receivers only.
+    /// Dialog level in dB, from -12 to +12. Denon receivers of about 2014 to
+    /// 2018 only.
     DialogLevel(i8),
     /// Audyssey DSX. Older receivers only.
     AudysseyDsx(AudysseyDsx),
@@ -571,6 +638,7 @@ impl SoundSettingValue {
             ),
             Self::EffectSpeakers(v) => code(out, "PSSP:", v.code()),
             Self::Mdax(v) => code(out, "PSMDAX ", v.code()),
+            Self::MdaxMediumMid => code(out, "PSMDAX ", "MID"),
             Self::DacFilter(v) => code(out, "PSDACFIL ", v.code()),
             Self::Imax(v) => code(out, "PSIMAX ", v.code()),
             Self::ImaxAudio(v) => code(out, "PSIMAXAUD ", v.code()),
@@ -591,6 +659,8 @@ impl SoundSettingValue {
                 &IMAX_LOW_PASS_HZ,
             ),
             Self::Subwoofer(on) => code(out, "PSSWR ", on_off_code(on)),
+            Self::SubwooferCv(on) => code(out, "CVSW ", on_off_code(on)),
+            Self::SubwooferLevelAdjust(on) => code(out, "PSSWL ", on_off_code(on)),
             Self::SubwooferLevel { number, level } => {
                 let name = match number {
                     1 => "PSSWL ",
@@ -711,6 +781,9 @@ impl SoundSettingValue {
                 MAX_DIALOG_CONTROL,
                 2,
             ),
+            Self::DelayTime(v) if !is_delay_time_step(v) => {
+                Err(Error::ValueOutOfRange { what: "delay time" })
+            }
             Self::DelayTime(v) => digits(out, "PSDEL ", "delay time", v, MAX_DELAY_TIME, 3),
             Self::AudioDelay(v) => digits(out, "PSDELAY ", "audio delay", v, MAX_AUDIO_DELAY, 3),
             Self::DialogLevelAdjust(on) => code(out, "PSDIL ", on_off_code(on)),
@@ -817,6 +890,16 @@ fn code(out: &mut String, start: &str, value: &str) -> Result<(), Error> {
 
 const fn on_off_code(on: bool) -> &'static str {
     if on { "ON" } else { "OFF" }
+}
+
+/// Returns true if `ms` is on a step of the delay time: 0 to 60 by 3, then
+/// by 10. The caller checks the range.
+const fn is_delay_time_step(ms: u16) -> bool {
+    if ms <= 60 {
+        ms.is_multiple_of(3)
+    } else {
+        ms.is_multiple_of(10)
+    }
 }
 
 /// Writes a number with leading zeros.
@@ -928,6 +1011,64 @@ fn number<T: TryFrom<u16>>(text: &str, max: u16) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swl_on_and_off_set_the_level_adjust() {
+        let mut settings = SoundSettings::default();
+        assert!(settings.apply("SWL", "ON"));
+        assert_eq!(settings.subwoofer_level_adjust, Some(true));
+        assert!(settings.apply("SWL", "50"));
+        assert!(settings.apply("SWL", "OFF"));
+        assert_eq!(settings.subwoofer_level_adjust, Some(false));
+        assert!(settings.subwoofer_levels[0].is_some());
+    }
+
+    #[test]
+    fn values_follow_the_reported_form() {
+        let mut settings = SoundSettings::default();
+        assert_eq!(
+            settings.subwoofer_value(true),
+            SoundSettingValue::Subwoofer(true)
+        );
+        assert_eq!(
+            settings.mdax_value(Mdax::Medium),
+            SoundSettingValue::Mdax(Mdax::Medium)
+        );
+        settings.apply_subwoofer_cv(false);
+        settings.apply("MDAX", "MID");
+        assert_eq!(
+            settings.subwoofer_value(true),
+            SoundSettingValue::SubwooferCv(true)
+        );
+        assert_eq!(
+            settings.mdax_value(Mdax::Medium),
+            SoundSettingValue::MdaxMediumMid
+        );
+        assert_eq!(
+            settings.mdax_value(Mdax::Low),
+            SoundSettingValue::Mdax(Mdax::Low)
+        );
+    }
+
+    #[test]
+    fn mdax_medium_reads_both_texts() {
+        let mut settings = SoundSettings::default();
+        assert!(settings.apply("MDAX", "MID"));
+        assert_eq!(settings.mdax, Some(Mdax::Medium));
+        assert!(settings.mdax_medium_mid);
+        assert!(!settings.apply("MDAX", "MID"));
+        // Other levels keep the text of medium.
+        assert!(settings.apply("MDAX", "LOW"));
+        assert!(settings.mdax_medium_mid);
+        assert!(settings.apply("MDAX", "MID"));
+        // `MED` keeps the form: the receiver used `MID` before.
+        assert!(!settings.apply("MDAX", "MED"));
+        assert_eq!(settings.mdax, Some(Mdax::Medium));
+        assert!(settings.mdax_medium_mid);
+        // An unknown text does not change the level.
+        settings.apply("MDAX", "MIDDLE");
+        assert_eq!(settings.mdax, Some(Mdax::Medium));
+    }
 
     #[test]
     fn typed_values() {
@@ -1273,6 +1414,7 @@ mod tests {
                 "PSSP:FL",
             ),
             (SoundSettingValue::Mdax(Mdax::High), "PSMDAX HI"),
+            (SoundSettingValue::MdaxMediumMid, "PSMDAX MID"),
             (
                 SoundSettingValue::DacFilter(DacFilter::Mode2),
                 "PSDACFIL MODE2",
@@ -1293,6 +1435,8 @@ mod tests {
             (SoundSettingValue::ImaxLowPass(70), "PSIMAXLPF 070"),
             (SoundSettingValue::AuroMaticStrength(16), "PSAUROST 16"),
             (SoundSettingValue::Subwoofer(false), "PSSWR OFF"),
+            (SoundSettingValue::SubwooferCv(true), "CVSW ON"),
+            (SoundSettingValue::SubwooferLevelAdjust(false), "PSSWL OFF"),
             (
                 SoundSettingValue::SubwooferLevel {
                     number: 1,
@@ -1321,7 +1465,10 @@ mod tests {
             (SoundSettingValue::Dimension(3), "PSDIM 03"),
             (SoundSettingValue::BassSync(16), "PSBSC 16"),
             (SoundSettingValue::DialogControl(6), "PSDIC 06"),
-            (SoundSettingValue::DelayTime(5), "PSDEL 005"),
+            (SoundSettingValue::DelayTime(6), "PSDEL 006"),
+            (SoundSettingValue::DelayTime(60), "PSDEL 060"),
+            (SoundSettingValue::DelayTime(70), "PSDEL 070"),
+            (SoundSettingValue::DelayTime(300), "PSDEL 300"),
             (SoundSettingValue::AudioDelay(500), "PSDELAY 500"),
         ];
         for (value, expected) in cases {
@@ -1430,6 +1577,10 @@ mod tests {
             (SoundSettingValue::BassSync(17), "bass sync"),
             (SoundSettingValue::DialogControl(7), "dialog control"),
             (SoundSettingValue::DelayTime(301), "delay time"),
+            (SoundSettingValue::DelayTime(5), "delay time"),
+            (SoundSettingValue::DelayTime(61), "delay time"),
+            (SoundSettingValue::DelayTime(65), "delay time"),
+            (SoundSettingValue::DelayTime(310), "delay time"),
             (SoundSettingValue::AudioDelay(501), "audio delay"),
         ] {
             let mut out = String::new();

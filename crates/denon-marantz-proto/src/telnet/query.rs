@@ -196,7 +196,7 @@ query_values! {
         ImaxLowPassFilter,
         /// IMAX subwoofer output.
         ImaxSubwooferOutput,
-        /// Subwoofer level.
+        /// Subwoofer levels and subwoofer level adjust.
         SubwooferLevel,
         /// Auto standby of the main zone.
         AutoStandby,
@@ -623,7 +623,7 @@ impl QueryGroup {
     ///    pass filter and channel mode of the zones, and the HDMI audio of
     ///    zone 2.
     /// 8. [`Picture`](Self::Picture): the picture mode and the picture
-    ///    adjustments. Only older receivers answer these.
+    ///    adjustments. Only receivers up to about 2020 answer these.
     /// 9. [`Speakers`](Self::Speakers): the speaker configuration, the
     ///    crossovers and the graphic EQ. Only Denon receivers answer these.
     /// 10. [`Older`](Self::Older): settings of receivers from about 2011 to
@@ -988,6 +988,7 @@ static QUERIES: [Entry; 153] = [
     both(Sound, Query::AudioInputMode, "SD?"), // Audio input mode
     both(Sound, Query::CenterImage, "PSCEI ?"), // Center image
     both(Sound, Query::CenterGain, "PSCEG ?"), // Center gain
+    denon(Sound, Query::DialogLevel, "PSDIL ?"), // Dialog level adjust and level
     both(Sound, Query::TactileChannel, "CVTTR ?"), // Tactile Transducer channel
     // The A10H and its app never get an answer to this query. It pushes the list after an input change.
     both(Sound, Query::ChannelVolume, "CV?"), // Channel Volume
@@ -1017,7 +1018,6 @@ static QUERIES: [Entry; 153] = [
     denon(Older, Query::SurroundBackMode, "PSSB: ?"), // Surround back mode
     both(Older, Query::DynamicCompression, "PSDCO ?"), // Dynamic compression
     denon(Older, Query::AutoFlagDetect, "PSAFD ?"), // Auto flag detect
-    denon(Older, Query::DialogLevel, "PSDIL ?"), // Dialog level adjust and level
     both(Older, Query::AudysseyDsx, "PSDSX ?"), // Audyssey DSX
     both(Older, Query::StageWidth, "PSSTW ?"), // Stage width
     both(Older, Query::StageHeight, "PSSTH ?"), // Stage height
@@ -1090,6 +1090,9 @@ mod tests {
             ("Z3ON", Some(Query::Zone3Power)),
             ("PSDELAY 100", Some(Query::AudioDelay)),
             ("PSDEL 100", Some(Query::DelayTime)),
+            ("CVSW ON", Some(Query::ChannelVolume)),
+            ("PSSWL ON", Some(Query::SubwooferLevel)),
+            ("PSMDAX MID", Some(Query::Mdax)),
             ("BTLEV UP", Some(Query::BluetoothLevel)),
             ("BTTX ON", Some(Query::BluetoothTransmitter)),
             ("PSSPV ON", Some(Query::SpeakerVirtualizer)),

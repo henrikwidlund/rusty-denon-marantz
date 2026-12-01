@@ -6,7 +6,7 @@ use denon_marantz_proto::{
     Channel, ChannelLevel, ChannelVolumeCommand, DacFilter, DialogEnhancerLevel, Drc,
     DynamicCompression, EffectSpeakerSelection, FrontSpeakers, ImaxAudio, ImaxMode,
     ImaxSubwooferOutput, InputMode, LFE_EXTERNAL_INPUT_QUERY, Mdax, PliizHeightGain, ProLogicMode,
-    RoomSize, SoundSettingValue, SoundStep, SpeakerPreset, SurroundBackMode,
+    RoomSize, SoundSettingValue, SoundSettings, SoundStep, SpeakerPreset, SurroundBackMode,
     SurroundLevelCompensation, Zone,
 };
 
@@ -92,7 +92,6 @@ impl<'a> SoundControl<'a> {
         set_auro_matic_preset(AuroMatic3dPreset) => AuroMaticPreset, "the Auro-Matic preset";
         set_auro_matic_strength(u8) => AuroMaticStrength, "the Auro-Matic strength, from 0 to 16. Some receivers take 0 to 15, others 1 to 16";
         set_effect_speakers(EffectSpeakerSelection) => EffectSpeakers, "the speakers for the effect channels";
-        set_mdax(Mdax) => Mdax, "MDAX";
         set_dac_filter(DacFilter) => DacFilter, "the DAC filter";
         set_imax(ImaxMode) => Imax, "the IMAX mode";
         set_imax_audio(ImaxAudio) => ImaxAudio, "the IMAX audio settings";
@@ -100,7 +99,7 @@ impl<'a> SoundControl<'a> {
         set_imax_subwoofer_mode(bool) => ImaxSubwooferMode, "the IMAX subwoofer mode on (`true`) or off (`false`)";
         set_imax_high_pass(u16) => ImaxHighPass, "the IMAX high pass filter in Hz: 40, 60, 70, 80, 90, 100, 110, 120, 150, 180, 200 or 250";
         set_imax_low_pass(u16) => ImaxLowPass, "the IMAX low pass filter in Hz: 70, 80, 90, 100, 110, 120, 150, 180, 200 or 250";
-        set_subwoofer(bool) => Subwoofer, "the subwoofer on (`true`) or off (`false`)";
+        set_subwoofer_level_adjust(bool) => SubwooferLevelAdjust, "subwoofer level adjust on (`true`) or off (`false`). The subwoofer levels apply only when it is on";
         set_lfe_level(u8) => LfeLevel, "the LFE level as dB below 0 dB, from 0 to 10";
         set_center_level(ChannelLevel) => CenterLevel, "the level of the center speaker";
         set_center_spread(bool) => CenterSpread, "center spread on (`true`) or off (`false`)";
@@ -122,7 +121,7 @@ impl<'a> SoundControl<'a> {
         set_dimension(u8) => Dimension, "the dimension, from 0 to 6";
         set_bass_sync(u8) => BassSync, "the bass sync, from 0 to 16";
         set_dialog_control(u8) => DialogControl, "the dialog control in dB, from 0 to 6";
-        set_delay_time(u16) => DelayTime, "the delay time in ms, from 0 to 300";
+        set_delay_time(u16) => DelayTime, "the delay time in ms: 0 to 60 in steps of 3, then 70 to 300 in steps of 10";
         set_audio_delay(u16) => AudioDelay, "the audio delay in ms, from 0 to 500";
         set_lfe_external_input(u8) => LfeExternalInput, "the LFE level of a 7.1 channel input in dB: 0, 5, 10 or 15";
         set_balance(i8) => Balance, "the balance, from -12 (left) to +12 (right)";
@@ -137,6 +136,36 @@ impl<'a> SoundControl<'a> {
         set_front_height(bool) => FrontHeight, "the front height output on (`true`) or off (`false`)";
         set_dynamic_compression(DynamicCompression) => DynamicCompression, "the dynamic compression (D.COMP)";
         set_auto_flag_detect(bool) => AutoFlagDetect, "the auto flag detect mode (AFDM) on (`true`) or off (`false`)";
+    }
+
+    /// Sets MDAX. Which receivers have it: see [`SoundSettingValue::Mdax`].
+    /// Medium is sent as `PSMDAX MID` when the receiver reported it that
+    /// way, see [`SoundSettingValue::MdaxMediumMid`].
+    ///
+    /// # Errors
+    ///
+    /// See [`SoundControl`].
+    pub async fn set_mdax(&self, value: Mdax) -> Result<(), Error> {
+        let value = self.sound_settings(|s| s.mdax_value(value));
+        self.send(value).await
+    }
+
+    /// Turns the subwoofer on (`true`) or off (`false`). Which receivers have
+    /// it: see [`SoundSettingValue::Subwoofer`]. It sends `CVSW` when the
+    /// receiver reported that form, see [`SoundSettingValue::SubwooferCv`].
+    /// Such receivers report the subwoofer in the `CV?` answer (Sound group).
+    ///
+    /// # Errors
+    ///
+    /// See [`SoundControl`].
+    pub async fn set_subwoofer(&self, on: bool) -> Result<(), Error> {
+        let value = self.sound_settings(|s| s.subwoofer_value(on));
+        self.send(value).await
+    }
+
+    /// Reads the sound settings of the state.
+    fn sound_settings<T>(self, read: impl FnOnce(&SoundSettings) -> T) -> T {
+        read(&self.avr.state().borrow().device().sound_settings)
     }
 
     /// Sets the center width, from 0 to 7. Receivers use the name `PSCEN` or
@@ -405,14 +434,7 @@ impl<'a> SoundControl<'a> {
         cen: SoundSettingValue,
         cew: SoundSettingValue,
     ) -> Result<(), Error> {
-        let name = self
-            .avr
-            .state()
-            .borrow()
-            .device()
-            .sound_settings
-            .center_width_name;
-        match name {
+        match self.sound_settings(|s| s.center_width_name) {
             Some(CenterWidthName::Cen) => self.send(cen).await,
             Some(CenterWidthName::Cew) => self.send(cew).await,
             None => {

@@ -102,7 +102,7 @@ impl SpecFeature {
             Self::AutoFlagDetect => 0,
             Self::CenterGain => M13 | D15,
             Self::CenterLevel => CURRENT,
-            Self::DialogLevel => D15,
+            Self::DialogLevel => D15 | CURRENT,
             Self::SevenOneIn => M13 | D15 | CURRENT,
         }
     }
@@ -318,7 +318,7 @@ mod tests {
             (F::SourceMenu, [false, true, false, false]),
             (F::AutoFlagDetect, [false; 4]),
             (F::EffectSpeakersOff, [true, true, false, false]),
-            (F::DialogLevel, [false, false, true, false]),
+            (F::DialogLevel, [false, false, true, true]),
             (F::SevenOneIn, [false, true, true, true]),
             (F::CenterGain, [false, true, true, false]),
             (F::CenterLevel, [false, false, false, true]),

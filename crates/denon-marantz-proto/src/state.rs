@@ -1701,6 +1701,15 @@ impl State {
         if let Some(value) = parameter.strip_prefix("TTR ") {
             return self.sound_change(|s| s.apply_tactile_channel(value));
         }
+        // Some stereo receivers turn the subwoofer on and off with `CVSW`.
+        let subwoofer = match parameter.trim_end() {
+            "SW ON" => Some(true),
+            "SW OFF" => Some(false),
+            _ => None,
+        };
+        if let Some(on) = subwoofer {
+            return self.sound_change(|s| s.apply_subwoofer_cv(on));
+        }
         let changed = if is_end(parameter) {
             let list = std::mem::take(&mut self.pending_channels);
             set_active_channels(&mut self.device.active_channels, list)
@@ -4268,6 +4277,25 @@ mod tests {
         );
         assert_eq!(state.device().channel_volumes.len(), 2);
         assert_eq!(state.device().speaker_levels.len(), 0);
+    }
+
+    #[test]
+    fn cvsw_on_and_off_set_the_subwoofer() {
+        let mut state = State::new(false);
+        let sound_change = || change(None, Setting::SoundSettings);
+        let sound = |state: &State| state.device().sound_settings.clone();
+        assert!(!sound(&state).subwoofer_cv);
+        assert_eq!(apply(&mut state, "CVSW ON"), sound_change());
+        assert_eq!(sound(&state).subwoofer, Some(true));
+        assert!(sound(&state).subwoofer_cv);
+        assert_eq!(apply(&mut state, "CVSW ON"), None);
+        assert_eq!(apply(&mut state, "CVSW OFF"), sound_change());
+        assert_eq!(sound(&state).subwoofer, Some(false));
+        // A level of the subwoofer is still a channel volume.
+        assert_eq!(
+            apply(&mut state, "CVSW 50"),
+            change(Some(Zone::Main), Setting::ChannelVolumes)
+        );
     }
 
     #[test]

@@ -30,7 +30,8 @@ pub enum Toggle {
     Lfc,
     /// Tactile transducer: on or off.
     TactileTransducer,
-    /// Tactile transducer channel: on or off.
+    /// Tactile transducer channel: on or off. The value comes with `CVTTR ?`
+    /// (Sound group).
     TactileChannel,
     /// Graphic EQ: on or off.
     GraphicEq,
@@ -50,14 +51,19 @@ pub enum Toggle {
     LoudnessManagement,
     /// Speaker virtualizer: on or off.
     SpeakerVirtualizer,
-    /// Subwoofer: on or off.
+    /// Subwoofer: on or off. Receivers that use `CVSW` report it in the `CV?`
+    /// answer (Sound group).
     Subwoofer,
     /// Front height: on or off.
     FrontHeight,
     /// Auto flag detect: on or off.
     AutoFlagDetect,
-    /// Dialog level adjust: on or off.
+    /// Dialog level adjust: on or off. The value comes with `PSDIL ?` (Sound
+    /// group).
     DialogLevelAdjust,
+    /// Subwoofer level adjust: on or off. The value comes with `PSSWL ?`
+    /// (Sound group).
+    SubwooferLevelAdjust,
 }
 
 impl Toggle {
@@ -88,6 +94,7 @@ impl Toggle {
         Self::FrontHeight,
         Self::AutoFlagDetect,
         Self::DialogLevelAdjust,
+        Self::SubwooferLevelAdjust,
     ];
 
     /// The zone to send [`Toggle::command`] to: the zone of
@@ -170,7 +177,7 @@ impl Toggle {
                 sound.speaker_virtualizer,
                 SoundSettingValue::SpeakerVirtualizer,
             )?,
-            Self::Subwoofer => flip(sound.subwoofer, SoundSettingValue::Subwoofer)?,
+            Self::Subwoofer => sound_setting(sound.subwoofer_value(!sound.subwoofer?)),
             Self::FrontHeight => flip(sound.front_height, SoundSettingValue::FrontHeight)?,
             Self::AutoFlagDetect => {
                 flip(sound.auto_flag_detect, SoundSettingValue::AutoFlagDetect)?
@@ -178,6 +185,10 @@ impl Toggle {
             Self::DialogLevelAdjust => flip(
                 sound.dialog_level_adjust,
                 SoundSettingValue::DialogLevelAdjust,
+            )?,
+            Self::SubwooferLevelAdjust => flip(
+                sound.subwoofer_level_adjust,
+                SoundSettingValue::SubwooferLevelAdjust,
             )?,
         })
     }
@@ -203,6 +214,13 @@ mod tests {
     fn apply(state: &mut State, line: &str) {
         let applied = state.apply_message(&Message::parse(line).unwrap());
         assert!(applied.is_some(), "{line}");
+    }
+
+    #[test]
+    fn the_subwoofer_toggle_uses_the_reported_form() {
+        let mut state = State::new(false);
+        apply(&mut state, "CVSW OFF");
+        assert_eq!(line(Toggle::Subwoofer, &state).as_deref(), Some("CVSW ON"));
     }
 
     #[test]
@@ -233,6 +251,7 @@ mod tests {
             (Toggle::FrontHeight, "PSFH:ON", "PSFH:OFF"),
             (Toggle::AutoFlagDetect, "PSAFD ON", "PSAFD OFF"),
             (Toggle::DialogLevelAdjust, "PSDIL ON", "PSDIL OFF"),
+            (Toggle::SubwooferLevelAdjust, "PSSWL OFF", "PSSWL ON"),
         ];
         // Each toggle has a case; IMAX has its own test.
         let mut covered: Vec<_> = cases.iter().map(|case| case.0).collect();

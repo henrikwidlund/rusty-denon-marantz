@@ -24,7 +24,7 @@ use denon_marantz_proto::{
     Brand, Channel, ChannelLevel, DabDrc, DabStationOrder, DeviceFeature, DeviceFeatures,
     DigitalCodec, DimmerMode, DiracFilter, DynamicCompression, DynamicVolume, EcoMode,
     FrontSpeakers, HdRadioBand, HdTuningMode, HdmiAudioDecode, HdmiOutput, HdmiUpscaler,
-    Illumination, InputMode, MultiEq, MuteLevel, NoiseReduction, PanelLock, PictureMode,
+    Illumination, InputMode, Mdax, MultiEq, MuteLevel, NoiseReduction, PanelLock, PictureMode,
     PliizHeightGain, Power, PowerOnVolume, PresetForm, ProLogicMode, ReceiverType,
     ReferenceLevelOffset, RemoteKey, RoomSize, Setting, Sleep, SoundSettingValue, SpeakerPreset,
     SpecGeneration, SurroundBackMode, ToneLevel, Trigger, TunerBand, TunerBands, TunerFrequency,
@@ -2621,6 +2621,50 @@ async fn center_width_uses_the_reported_name() {
         wait_until("the commands", || commands_sent(&telnet).len() >= 2).await;
         assert_eq!(commands_sent(&telnet), expected);
     }
+}
+
+#[tokio::test]
+async fn mdax_medium_uses_the_reported_text() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    let sound = avr.sound();
+    sound.set_mdax(Mdax::Medium).await.unwrap();
+    telnet.send(b"PSMDAX MID\r");
+    wait_until("the state", || {
+        avr.snapshot().device().sound_settings.mdax_medium_mid
+    })
+    .await;
+    assert_eq!(
+        avr.snapshot().device().sound_settings.mdax,
+        Some(Mdax::Medium)
+    );
+    sound.set_mdax(Mdax::Medium).await.unwrap();
+    sound.set_mdax(Mdax::Low).await.unwrap();
+    wait_until("the commands", || commands_sent(&telnet).len() >= 3).await;
+    assert_eq!(
+        commands_sent(&telnet),
+        ["PSMDAX MED", "PSMDAX MID", "PSMDAX LOW"]
+    );
+}
+
+#[tokio::test]
+async fn subwoofer_uses_the_reported_form() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    let sound = avr.sound();
+    sound.set_subwoofer(true).await.unwrap();
+    sound.set_subwoofer_level_adjust(false).await.unwrap();
+    telnet.send(b"CVSW ON\r");
+    wait_until("the state", || {
+        avr.snapshot().device().sound_settings.subwoofer_cv
+    })
+    .await;
+    sound.set_subwoofer(false).await.unwrap();
+    wait_until("the commands", || commands_sent(&telnet).len() >= 3).await;
+    assert_eq!(
+        commands_sent(&telnet),
+        ["PSSWR ON", "PSSWL OFF", "CVSW OFF"]
+    );
 }
 
 #[tokio::test]

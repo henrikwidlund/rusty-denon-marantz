@@ -1935,7 +1935,7 @@ impl Avr {
                 if self.info.has_dab() {
                     send_queries(&denon_marantz_proto::DAB_QUERIES, send).await?;
                 }
-                let query = denon_marantz_proto::station_name_query(self.info.brand);
+                let query = denon_marantz_proto::STATION_NAME_QUERY;
                 self.telnet_send(Zone::Main, Command::Raw(query)).await
             }
             _ => Ok(()),

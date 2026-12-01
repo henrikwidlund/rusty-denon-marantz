@@ -641,7 +641,8 @@ async fn sound_extra_command(
     Ok(())
 }
 
-/// Runs a sound command that only older receivers have.
+/// Runs a sound command of older receivers. Dialog Level Adjust is also on
+/// some Denon receivers up to about 2018.
 async fn older_sound_command(
     avr: &Avr,
     name: &str,

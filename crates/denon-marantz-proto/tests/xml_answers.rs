@@ -481,13 +481,13 @@ fn device_info_lists_the_features() {
             "PSIMAXSWM ?",
             "VSASP ?",
             "VSSC ?",
+            "PSDIL ?",
             "PV?",
             "PVCN ?",
             "PVBR ?",
             "PVST ?",
             "PVDNR ?",
-            "PVENH ?",
-            "PSDIL ?"
+            "PVENH ?"
         ]
     );
 

@@ -119,13 +119,13 @@ pub enum VideoSettingValue {
     HdmiOutput(HdmiOutput),
     /// Sets where the HDMI audio is decoded.
     HdmiAudio(HdmiAudioDecode),
-    /// Sets the aspect ratio. Older receivers only.
+    /// Sets the aspect ratio. Receivers up to about 2020 only.
     AspectRatio(AspectRatio),
     /// Turns the vertical stretch on (`true`) or off (`false`). Older receivers
-    /// only.
+    /// and the AVR-X8500H only.
     VerticalStretch(bool),
-    /// Sets the resolution of the analog to HDMI conversion. Older receivers
-    /// only.
+    /// Sets the resolution of the analog to HDMI conversion. Receivers up to
+    /// about 2020 only.
     Resolution(VideoResolution),
     /// Sets the HDMI upscaler.
     HdmiUpscaler(HdmiUpscaler),

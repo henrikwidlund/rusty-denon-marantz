@@ -121,8 +121,8 @@ pub use toggle::Toggle;
 pub use tone::ToneLevel;
 pub use tuner::{
     DAB_QUERIES, DabState, HD_RADIO_QUERIES, HdRadioState, MAX_TUNER_PRESET, PresetForm,
-    TUNER_PRESETS_QUERY, TUNER_QUERIES, TUNER_STATUS_PATH, TunerCommand, TunerFrequency, TunerPage,
-    TunerPreset, TunerState, station_name_query,
+    STATION_NAME_QUERY, TUNER_PRESETS_QUERY, TUNER_QUERIES, TUNER_STATUS_PATH, TunerCommand,
+    TunerFrequency, TunerPage, TunerPreset, TunerState,
 };
 pub use values::{
     AspectRatio, AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, AutoStandby,

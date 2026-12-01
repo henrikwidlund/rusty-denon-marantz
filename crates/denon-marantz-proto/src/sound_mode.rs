@@ -34,7 +34,7 @@ code_enum! {
 }
 
 /// Raw sound modes in upper case with single spaces.
-static RAW_MODES: [(&str, SoundModeGroup); 214] = [
+static RAW_MODES: [(&str, SoundModeGroup); 221] = [
     ("MUSIC", SoundModeGroup::Music),
     ("AAC+NEO:X M", SoundModeGroup::Music),
     ("AAC+PL2X M", SoundModeGroup::Music),
@@ -132,6 +132,7 @@ static RAW_MODES: [(&str, SoundModeGroup); 214] = [
     ("PURE DIRECT", SoundModeGroup::PureDirect),
     ("DSD PURE DIRECT", SoundModeGroup::PureDirect),
     ("AAC+DOLBY EX", SoundModeGroup::DolbyDigital),
+    ("AAC+DS", SoundModeGroup::DolbyDigital),
     ("AAC+DSUR", SoundModeGroup::DolbyDigital),
     ("AAC+PL2Z H", SoundModeGroup::DolbyDigital),
     ("DOLBY ATMOS", SoundModeGroup::DolbyDigital),
@@ -169,6 +170,7 @@ static RAW_MODES: [(&str, SoundModeGroup); 214] = [
     ("DOLBY D+", SoundModeGroup::DolbyDigital),
     ("DOLBY D+ +DS", SoundModeGroup::DolbyDigital),
     ("DOLBY D+ +EX", SoundModeGroup::DolbyDigital),
+    ("DOLBY D+ +NEURAL:X", SoundModeGroup::DolbyDigital),
     ("DOLBY D+ +PL2Z H", SoundModeGroup::DolbyDigital),
     ("DOLBY D+DS", SoundModeGroup::DolbyDigital),
     ("DOLBY D+NEURAL:X", SoundModeGroup::DolbyDigital),
@@ -179,13 +181,16 @@ static RAW_MODES: [(&str, SoundModeGroup); 214] = [
     ("DOLBY DIGITAL + NEURAL:X", SoundModeGroup::DolbyDigital),
     ("DOLBY HD", SoundModeGroup::DolbyDigital),
     ("DOLBY HD + DOLBY SURROUND", SoundModeGroup::DolbyDigital),
+    ("DOLBY HD+DS", SoundModeGroup::DolbyDigital),
     ("DOLBY HD+EX", SoundModeGroup::DolbyDigital),
+    ("DOLBY HD+NEURAL:X", SoundModeGroup::DolbyDigital),
     ("DOLBY HD+PL2Z H", SoundModeGroup::DolbyDigital),
     ("DOLBY PL2Z H", SoundModeGroup::DolbyDigital),
     ("DOLBY PRO LOGIC", SoundModeGroup::DolbyDigital),
     ("DOLBY SURROUND", SoundModeGroup::DolbyDigital),
     ("DOLBY TRUEHD", SoundModeGroup::DolbyDigital),
     ("M CH IN+DOLBY EX", SoundModeGroup::DolbyDigital),
+    ("M CH IN+DS", SoundModeGroup::DolbyDigital),
     ("M CH IN+DSUR", SoundModeGroup::DolbyDigital),
     ("M CH IN+PL2Z H", SoundModeGroup::DolbyDigital),
     ("MPEG-H", SoundModeGroup::DolbyDigital),
@@ -209,6 +214,7 @@ static RAW_MODES: [(&str, SoundModeGroup); 214] = [
     ("DTS EXPRESS", SoundModeGroup::DtsSurround),
     ("DTS HD", SoundModeGroup::DtsSurround),
     ("DTS HD MSTR", SoundModeGroup::DtsSurround),
+    ("DTS HD+DS", SoundModeGroup::DtsSurround),
     ("DTS HD+DSUR", SoundModeGroup::DtsSurround),
     ("DTS HD+NEO:6", SoundModeGroup::DtsSurround),
     ("DTS HD+NEURAL:X", SoundModeGroup::DtsSurround),
@@ -225,6 +231,7 @@ static RAW_MODES: [(&str, SoundModeGroup); 214] = [
     ("DTS:X", SoundModeGroup::DtsSurround),
     ("DTS:X MSTR", SoundModeGroup::DtsSurround),
     ("DTS:X+VIRTUAL:X", SoundModeGroup::DtsSurround),
+    ("DTS+DS", SoundModeGroup::DtsSurround),
     ("DTS+DSUR", SoundModeGroup::DtsSurround),
     ("DTS+NEO:6", SoundModeGroup::DtsSurround),
     ("DTS+NEUR", SoundModeGroup::DtsSurround),
@@ -570,6 +577,9 @@ mod tests {
         assert_eq!(G::from_raw("DSD DIRECT"), Some(G::Direct));
         assert_eq!(G::from_raw("DSD PURE DIRECT"), Some(G::PureDirect));
         assert_eq!(G::from_raw("7.1IN"), Some(G::MultiChIn));
+        assert_eq!(G::from_raw("DOLBY HD+NEURAL:X"), Some(G::DolbyDigital));
+        assert_eq!(G::from_raw("M CH IN+DS"), Some(G::DolbyDigital));
+        assert_eq!(G::from_raw("DTS HD+DS"), Some(G::DtsSurround));
         for group in [G::Movie, G::Music, G::Game, G::Auto, G::Standard] {
             assert_eq!(G::from_raw(group.code()), Some(group));
         }

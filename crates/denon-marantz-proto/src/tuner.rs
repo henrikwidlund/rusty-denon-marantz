@@ -3,7 +3,6 @@
 use core::fmt;
 use core::fmt::Write as _;
 
-use crate::brand::Brand;
 use crate::error::Error;
 use crate::speaker_tables::root;
 use crate::values::{DabDrc, DabStationOrder, HdRadioBand, HdTuningMode, TunerBand, TunerMode};
@@ -22,15 +21,9 @@ pub const HD_RADIO_QUERIES: [&str; 4] = ["HD?", "TFHD?", "TPHD?", "TMHD?"];
 /// the station order. Only DAB models answer them.
 pub const DAB_QUERIES: [&str; 3] = ["DA ?", "DADRC ?", "DAODR ?"];
 
-/// Query for the RDS name of the station. Denon receivers answer
-/// `TFANNAME`, Marantz receivers `TPANNAME`.
-#[must_use]
-pub const fn station_name_query(brand: Brand) -> &'static str {
-    match brand {
-        Brand::Denon => "TFANNAME?",
-        Brand::Marantz => "TPANNAME?",
-    }
-}
+/// Query for the RDS name of the station, for both brands. The receiver
+/// answers `TFANNAME`. Some specs also show `TPANNAME`, which is read too.
+pub const STATION_NAME_QUERY: &str = "TFANNAME?";
 
 /// Query for the names and frequencies of the tuner presets. The answers
 /// fill [`TunerState::presets`].
@@ -446,7 +439,7 @@ impl TunerState {
     /// Applies the text of a `TP` event, for example `AN01`, `ANA1` or
     /// `ANOFF`.
     pub(crate) fn apply_preset(&mut self, parameter: &str) -> Option<bool> {
-        // Marantz receivers send the RDS name as `TPANNAME`.
+        // Some specs show the RDS name as `TPANNAME`.
         if parameter.starts_with("ANNAME") {
             return self.apply_frequency(parameter);
         }

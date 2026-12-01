@@ -346,7 +346,8 @@ const SURROUND_PARAMETER: &[ParamRule] = &[
         TelnetQuery::Subwoofer,
         OFF_ON,
         &["SurroundParameter", "Subwoofer"],
-    ),
+    )
+    .set_by(&["CVSW ON", "CVSW OFF"]),
     setting(
         "panorama",
         "PSPAN ",
@@ -1131,6 +1132,8 @@ mod tests {
             ("MSQUICK1 MEMORY\r", &[][..]),
             ("Z2GAME\r", &[][..]),
             ("PSDEL 030\r", &[SettingsPart::Fast][..]),
+            ("CVSW ON\r", &[SettingsPart::Fast][..]),
+            ("CVSW 50\r", &[][..]),
             ("PSDELAY UP\r", &[SettingsPart::Slow][..]),
             ("PSRSTR HI\r", &[SettingsPart::Slow][..]),
             ("PWON\r", &[][..]),

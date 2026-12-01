@@ -2528,10 +2528,10 @@ mod tests {
     fn queries_follow_the_spec_generation() {
         let all = |version| test_queries(Brand::Denon, Some(3), version).all();
         let current = all("0301");
-        for text in ["PSMODE: ?", "PSFH: ?", "MNPRV?", "PSDIL ?"] {
+        for text in ["PSMODE: ?", "PSFH: ?", "MNPRV?", "PSSB: ?"] {
             assert!(!has(&current, text), "{text}");
         }
-        assert!(has(&current, "MV?"));
+        assert!(has(&current, "MV?") && has(&current, "PSDIL ?"));
         let denon2015 = all("0300");
         assert!(has(&denon2015, "PSMODE: ?") && has(&denon2015, "PSDIL ?"));
         assert!(!has(&denon2015, "PSFH: ?") && !has(&denon2015, "MNPRV?"));

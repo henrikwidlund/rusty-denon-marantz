@@ -1,5 +1,5 @@
 //! Picture settings that the receiver reports on telnet as `PV` events. The
-//! spec lists them for older receivers.
+//! specs list them for receivers up to about 2020.
 
 use core::fmt::Write as _;
 

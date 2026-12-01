@@ -157,8 +157,8 @@ pub enum Command<'a> {
     SetZoneSetting(ZoneSettingValue),
     /// Controls the tuner.
     Tuner(TunerCommand),
-    /// Sets a picture setting, for example the picture mode. Older receivers
-    /// only.
+    /// Sets a picture setting, for example the picture mode. Receivers up to
+    /// about 2020 only.
     SetPictureSetting(PictureSettingValue),
     /// Sets a video setting, for example the video processing mode.
     SetVideoSetting(VideoSettingValue),
