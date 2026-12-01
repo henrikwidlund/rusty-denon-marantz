@@ -1343,7 +1343,11 @@ fn random_wait(min: Duration, max: Duration) -> Duration {
 const ANSWER_SETTLE: Duration = Duration::from_millis(300);
 
 impl Queue {
-    fn new(background: VecDeque<Cow<'static, str>>, brand: Brand) -> Self {
+    fn new(
+        background: VecDeque<Cow<'static, str>>,
+        brand: Brand,
+        follow_up: Option<MissFollowUp>,
+    ) -> Self {
         let now = Instant::now();
         Self {
             waiting_since: (!background.is_empty()).then_some(now),
@@ -1361,7 +1365,7 @@ impl Queue {
             start_missed: Vec::new(),
             check_misses: [0; SIGNAL_CHECK.len()],
             own: Vec::new(),
-            follow_up: None,
+            follow_up,
         }
     }
 
@@ -2031,8 +2035,11 @@ impl Worker {
         let mut filter = DuplicateFilter::new();
         // A new connection has no last values to forget.
         self.forget.store(false, Ordering::Relaxed);
-        let mut queue = Queue::new(background, self.queries.brand());
-        queue.follow_up = self.queries.subwoofer_follow_up();
+        let mut queue = Queue::new(
+            background,
+            self.queries.brand(),
+            self.queries.subwoofer_follow_up(),
+        );
         let mut buffer = [0_u8; READ_BUFFER];
         let mut line = String::new();
         let keep_alive = format!("{DEVICE_POWER_QUERY}\r");
@@ -2851,6 +2858,12 @@ mod tests {
         assert!(requests.try_recv().is_err());
     }
 
+    /// A Denon queue with the background queries `background`.
+    fn denon_queue(background: &[&'static str]) -> Queue {
+        let background = background.iter().copied().map(Cow::Borrowed).collect();
+        Queue::new(background, Brand::Denon, None)
+    }
+
     /// A waiter whose deadline does not come in the test.
     fn waiter(queue: &mut Queue) -> oneshot::Receiver<Result<SyncResult, Error>> {
         waiter_until(queue, Instant::now() + Duration::from_secs(3600))
@@ -2892,7 +2905,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn only_the_queries_of_the_caller_are_reported() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         queue.add_own(["SYSDA ?"]);
         queue.add(["MV?"]);
         write_next(&mut queue);
@@ -2909,7 +2922,7 @@ mod tests {
     async fn an_own_query_stays_own_while_it_waits_for_its_answer() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.add(["MV?"]);
         write_next(&mut queue);
@@ -2931,7 +2944,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_miss_before_the_start_waits_reports_only_the_queries_of_the_caller() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         queue.add(["MV?"]);
         queue.add_own(["SYSDA ?"]);
         write_next(&mut queue);
@@ -2946,7 +2959,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_own_query_written_twice_is_not_reported() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         queue.add_own(["SYSDA ?"]);
         write_next(&mut queue);
         queue.add_own(["SYSDA ?"]);
@@ -2960,7 +2973,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_own_query_that_waits_for_its_second_write_stays_own() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         queue.add_own(["SYSDA ?"]);
         write_next(&mut queue);
         queue.add_own(["SYSDA ?"]);
@@ -2977,7 +2990,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_query_written_twice_is_reported_once() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         queue.add(["PSDYNVOL ?"]);
         write_next(&mut queue);
         // Asked again while the first copy waits for its answer.
@@ -2991,7 +3004,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_query_of_the_caller_stays_the_callers() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         queue.add(["SYSDA ?"]);
         write_next(&mut queue);
         queue.add_own(["SYSDA ?"]);
@@ -3012,7 +3025,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_waiter_at_its_deadline_gets_no_own_queries() {
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         queue.add_own(["SYSDA ?"]);
         write_next(&mut queue);
         queue.add_own(["SYSMI ?"]);
@@ -3028,7 +3041,7 @@ mod tests {
     async fn a_waiter_ends_when_the_answers_are_complete() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("TR?"), Instant::now());
         let mut waiting = waiter(&mut queue);
@@ -3048,7 +3061,7 @@ mod tests {
     async fn late_lines_of_an_answer_do_not_keep_a_wait_going() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("MV?"), Instant::now());
         let mut waiting = waiter(&mut queue);
@@ -3068,7 +3081,7 @@ mod tests {
     async fn a_query_without_an_answer_is_reported_after_the_quiet_time() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
         queue.written(Cow::Borrowed("OPSMLALL ?"), Instant::now());
@@ -3159,12 +3172,14 @@ mod tests {
     }
 
     fn subwoofer_queue() -> Queue {
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
-        queue.follow_up = Some(MissFollowUp {
-            missed: "PSSWR ?",
-            ask: "CV?",
-        });
-        queue
+        Queue::new(
+            VecDeque::new(),
+            Brand::Denon,
+            Some(MissFollowUp {
+                missed: "PSSWR ?",
+                ask: "CV?",
+            }),
+        )
     }
 
     #[tokio::test(start_paused = true)]
@@ -3250,7 +3265,7 @@ mod tests {
     async fn a_query_that_is_not_passed_waits_while_answers_come() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("SI?"), Instant::now());
         tokio::time::advance(ms(1000)).await;
@@ -3271,7 +3286,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_waiter_waits_for_the_queries_that_are_not_written() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("SI?")]), Brand::Denon);
+        let mut queue = denon_queue(&["SI?"]);
         let deadline = Instant::now() + Duration::from_secs(3600);
         let mut waiting = waiter_until(&mut queue, deadline);
         // Only the deadline while the query waits for its write, so the task
@@ -3289,7 +3304,7 @@ mod tests {
     async fn a_waiter_gets_the_open_queries_at_its_deadline() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
         // Queries not written yet, so the wait does not end.
@@ -3349,7 +3364,7 @@ mod tests {
         deadline: Instant,
     ) -> (Queue, oneshot::Receiver<Result<SyncResult, Error>>) {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         queue.written(Cow::Borrowed("PSDYNVOL ?"), Instant::now());
         let mut waiting = asked_waiter(&mut queue, &["PSDYNVOL ?"], deadline);
         queue.check_answers(start + quiet, quiet);
@@ -3364,7 +3379,7 @@ mod tests {
         let queries = test_queries(Brand::Denon, Some(3), "");
         let all = queries.all();
         assert!(has(&all, "MU?"));
-        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("XA ?")]), Brand::Denon);
+        let mut queue = denon_queue(&["XA ?"]);
         let _kept = asked_waiter(
             &mut queue,
             &["XB ?"],
@@ -3413,7 +3428,7 @@ mod tests {
         extra: AskTexts,
         mode: Option<&str>,
     ) -> Vec<Cow<'static, str>> {
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let (waited, mut waited_list) = oneshot::channel();
         let (done, _waiting) = oneshot::channel();
         let request = Request::RefreshWait {
@@ -3432,7 +3447,7 @@ mod tests {
     /// A queue with a probe wait for `MU?`, `PSDEL ?` and `ZM?`, and the
     /// result of its order proof.
     fn probe_queue() -> (Queue, Outcome, oneshot::Receiver<Result<SyncResult, Error>>) {
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let (outcome, waiting) = probe_wait(&mut queue);
         (queue, outcome, waiting)
     }
@@ -3539,7 +3554,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_late_answer_to_a_missed_write_does_not_prove_the_order() {
         // The start wrote `ZM?` and got no answer.
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("ZM?"), start);
         let later = start + Duration::from_secs(10);
@@ -3604,7 +3619,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_asked_wait_skips_only_group_queries() {
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let (waited, mut waited_list) = oneshot::channel();
         let (done, _waiting) = oneshot::channel();
         let mut texts = named_texts(&["PSRSZ ?"]);
@@ -3625,7 +3640,7 @@ mod tests {
     async fn an_asked_wait_ends_when_its_queries_are_answered() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("MV?")]), Brand::Denon);
+        let mut queue = denon_queue(&["MV?"]);
         let start = Instant::now();
         let mut waiting = asked_waiter(&mut queue, &["TR?", "MU?", "TR?"], start + ms(9000));
         let mut all = waiter(&mut queue);
@@ -3653,7 +3668,7 @@ mod tests {
     async fn an_asked_wait_gets_only_its_own_misses() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("PSDYNVOL ?"), Instant::now());
         let mut waiting =
@@ -3677,7 +3692,7 @@ mod tests {
     async fn an_asked_wait_gets_its_open_queries_at_its_deadline() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("MV?")]), Brand::Denon);
+        let mut queue = denon_queue(&["MV?"]);
         let start = Instant::now();
         let mut waiting = asked_waiter(&mut queue, &["SI?", "MU?"], start + ms(1000));
         write_next(&mut queue);
@@ -3693,7 +3708,7 @@ mod tests {
     async fn an_answered_query_asked_again_does_not_keep_an_asked_wait_going() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         let mut waiting = asked_waiter(&mut queue, &["SSINFSIGRES ?"], start + ms(9000));
         write_next(&mut queue);
@@ -3708,7 +3723,7 @@ mod tests {
     async fn lines_of_another_client_do_not_keep_an_asked_wait_going() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         let mut waiting = asked_waiter(&mut queue, &["MV?"], start + ms(9000));
         write_next(&mut queue);
@@ -3729,7 +3744,7 @@ mod tests {
     async fn an_open_query_asked_again_waits_for_both_answers() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("SI?"), Instant::now());
         let mut waiting = asked_waiter(&mut queue, &["SI?"], start + ms(9000));
@@ -3757,7 +3772,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_asked_wait_for_a_query_that_is_not_written_has_only_its_deadline() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let deadline = Instant::now() + Duration::from_secs(3600);
         let mut waiting = asked_waiter(&mut queue, &["SI?"], deadline);
         // Nothing else to check, so the task does not spin.
@@ -3770,7 +3785,7 @@ mod tests {
     async fn a_line_of_a_longer_known_query_does_not_answer_an_asked_wait() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         let mut waiting = asked_waiter(&mut queue, &["MS?"], start + ms(9000));
         write_next(&mut queue);
@@ -3809,7 +3824,7 @@ mod tests {
     async fn a_dropped_asked_wait_is_removed() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         drop(asked_waiter(&mut queue, &["MU?"], start + ms(9000)));
         write_next(&mut queue);
@@ -3821,7 +3836,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_refresh_keeps_the_raw_queries_of_an_asked_wait() {
-        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("MV?")]), Brand::Denon);
+        let mut queue = denon_queue(&["MV?"]);
         let deadline = Instant::now() + Duration::from_secs(3600);
         let _waiting = asked_waiter(&mut queue, &["SSQSN1 ?", "SI?"], deadline);
         queue.add(["PSXYZ ?"]);
@@ -3832,7 +3847,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_query_without_text_is_asked_but_not_given() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         let mut waiting = asked_waiter(&mut queue, &["?"], start + quiet * 9);
         assert_eq!(queue.background, ["?"]);
@@ -3845,7 +3860,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_wait_of_the_start_gets_the_queries_missed_before_it() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
         queue.check_answers(start + quiet, quiet);
@@ -3869,7 +3884,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_late_answer_removes_the_query_from_the_misses() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("MV?")]), Brand::Denon);
+        let mut queue = denon_queue(&["MV?"]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
         queue.written(Cow::Borrowed("MS?"), Instant::now());
@@ -3923,7 +3938,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn the_longest_late_answer_counts_over_all_lists() {
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let _waiting = waiter(&mut queue);
         queue.start_missed.push(Cow::Borrowed("MS?"));
         queue.waiters[0].missed.push(Cow::Borrowed("MSXYZ ?"));
@@ -3954,7 +3969,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn open_queries_expire_without_a_waiter() {
         let quiet = Duration::from_millis(2000);
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.written(Cow::Borrowed("PSIMAXSWM ?"), Instant::now());
         queue.check_answers(start + quiet, quiet);
@@ -3975,7 +3990,7 @@ mod tests {
         };
         let ms = Duration::from_millis;
         let pause = ms(250);
-        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("SI?")]), Brand::Denon);
+        let mut queue = denon_queue(&["SI?"]);
         let start = Instant::now();
         // The first write is due at once.
         assert_eq!(queue.write_time(&config, pause), Some(start));
@@ -4021,7 +4036,7 @@ mod tests {
             ..TelnetConfig::default()
         };
         let hour = Duration::from_secs(3600);
-        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("SI?")]), Brand::Denon);
+        let mut queue = denon_queue(&["SI?"]);
         let start = Instant::now();
         queue.last_write = Some(start);
         queue.last_user_write = Some(start);
@@ -4045,7 +4060,7 @@ mod tests {
             ..TelnetConfig::default()
         };
         let ms = Duration::from_millis;
-        let mut queue = Queue::new(VecDeque::new(), Brand::Denon);
+        let mut queue = denon_queue(&[]);
         let start = Instant::now();
         queue.last_write = Some(start);
         queue.written(Cow::Borrowed("MU?"), Instant::now());
@@ -4076,7 +4091,7 @@ mod tests {
             ..TelnetConfig::default()
         };
         let ms = Duration::from_millis;
-        let mut queue = Queue::new(VecDeque::from([Cow::Borrowed("SI?")]), Brand::Denon);
+        let mut queue = denon_queue(&["SI?"]);
         let start = Instant::now();
         queue.last_write = Some(start);
         queue.written(Cow::Borrowed("TR?"), Instant::now());

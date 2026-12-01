@@ -82,12 +82,8 @@ async fn several_answers_for_one_receiver_give_one_result() {
     // Two answers for each of the three searches.
     assert_eq!(found.len(), 1, "{found:?}");
     // The description and the device information were fetched once.
-    let descriptions = http
-        .requests()
-        .iter()
-        .filter(|seen| seen.path == "/description.xml")
-        .count();
-    assert_eq!(descriptions, 1);
+    assert_eq!(http.count_path("/description.xml"), 1);
+    assert_eq!(http.count_path("/goform/Deviceinfo.xml"), 1);
 }
 
 #[tokio::test]

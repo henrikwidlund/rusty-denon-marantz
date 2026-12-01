@@ -593,8 +593,9 @@ impl Avr {
     /// Opens telnet. After an `AppCommand` read, the first queries are the
     /// ones that it does not answer, and the groups of the settings that are
     /// not in [`QueryGroup::START_ORDER`](crate::QueryGroup::START_ORDER)
-    /// follow. Another receiver gets the groups of the settings. The queries for the signal give the first value. A receiver
-    /// with `AppCommand0300.xml` gives the kind of the audio and the sampling
+    /// follow. Another receiver gets the groups of the settings. The queries
+    /// for the signal give the first value. A receiver with
+    /// `AppCommand0300.xml` gives the kind of the audio and the sampling
     /// rate there, and is asked only if it does not answer. Later changes come
     /// as events if the receiver sends them, see [`Avr::refresh_signal`].
     #[cfg(feature = "telnet")]

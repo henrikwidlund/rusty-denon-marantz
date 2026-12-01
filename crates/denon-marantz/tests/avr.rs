@@ -378,12 +378,7 @@ async fn description_is_tried_again_unless_it_timed_out() {
         })
         .await;
         connect(&fake, ReceiverType::AvrX).await.unwrap();
-        let seen = fake
-            .requests()
-            .iter()
-            .filter(|seen| seen.path == "/description.xml")
-            .count();
-        assert_eq!(seen, tries);
+        assert_eq!(fake.count_path("/description.xml"), tries);
     }
 }
 
@@ -1037,10 +1032,7 @@ async fn speaker_details_and_source_details_have_the_new_pages() {
 }
 
 fn audyssey_requests(fake: &Fake) -> usize {
-    fake.requests()
-        .iter()
-        .filter(|seen| seen.path == "/goform/AppCommand0300.xml")
-        .count()
+    fake.count_path("/goform/AppCommand0300.xml")
 }
 
 #[tokio::test]

@@ -18,8 +18,8 @@ use common::{
     Fake, FakeTelnet, LogBuffer, OLDER_SETTINGS_INFO, Reply, SettingsReplies,
     appcommand0300_requests, avr_x_receiver, avr_x_receiver_that_can_hang,
     avr_x_receiver_with_held_settings, avr_x_receiver_with_info, avr_x_receiver_with_settings,
-    builder, config, fake_group_queries, friendly_name_answer, is_friendly_name_request,
-    receiver_with_info_that_refuses_tone_control, wait_until,
+    builder, config, count_lines, fake_group_queries, friendly_name_answer,
+    is_friendly_name_request, lines, receiver_with_info_that_refuses_tone_control, wait_until,
 };
 use denon_marantz::TelnetStatus;
 use denon_marantz::{
@@ -166,13 +166,6 @@ async fn wait_for_the_queue(avr: &Avr, telnet: &FakeTelnet) {
     .await;
 }
 
-fn lines(received: &str) -> Vec<&str> {
-    received
-        .split('\r')
-        .filter(|line| !line.is_empty())
-        .collect()
-}
-
 /// Answers the queries that the client wrote since the last call, except the
 /// ones in `hold`. Each answer has an end line, as a list has.
 fn answer_new(telnet: &FakeTelnet, answered: &mut usize, hold: &[&str]) {
@@ -226,7 +219,7 @@ async fn the_start_asks_for_the_channel_levels_in_place_of_an_absent_subwoofer_q
     .await;
     let received = telnet.received();
     let sent = lines(&received);
-    assert_eq!(sent.iter().filter(|line| **line == "CV?").count(), 1);
+    assert_eq!(count_lines(&sent, "CV?"), 1);
     assert!(!sent.contains(&"PSSWR ?"));
 }
 
@@ -452,7 +445,7 @@ async fn the_groups_of_the_config_are_asked_at_the_start_after_the_first_queries
     let after = sent.iter().position(|line| *line == last_first).unwrap();
     for query in &device {
         // A group that is in the config twice is asked once.
-        let count = sent.iter().filter(|line| *line == query).count();
+        let count = count_lines(&sent, query);
         assert_eq!(count, 1, "{query}");
         assert!(sent.iter().position(|line| line == query).unwrap() > after);
     }
@@ -466,7 +459,7 @@ async fn the_groups_of_the_config_are_asked_at_the_start_after_the_first_queries
 /// How often the client sent each query of the group.
 fn asked(sent: &[&str], group: QueryGroup) -> Vec<usize> {
     fake_group_queries(group)
-        .map(|query| sent.iter().filter(|line| **line == query).count())
+        .map(|query| count_lines(sent, query))
         .collect()
 }
 
@@ -511,13 +504,12 @@ async fn a_reconnect_asks_the_groups_of_the_config_again_once() {
     avr.start().await.unwrap().basic_synced().await;
     wait_for_the_queue(&avr, &telnet).await;
     let last = fake_group_queries(QueryGroup::Device).last().unwrap();
-    let count = |received: &str| lines(received).iter().filter(|line| **line == last).count();
-    assert_eq!(count(&telnet.received()), 1);
+    assert_eq!(telnet.count_sent(last), 1);
 
     telnet.close();
     // The last query of the group is the end of the second list.
     wait_until("the queries after the reconnect", || {
-        count(&telnet.received()) == 2
+        telnet.count_sent(last) == 2
     })
     .await;
     assert_eq!(telnet.connections(), 2);
@@ -1501,12 +1493,7 @@ async fn refresh_signal_with_telnet_asks_only_telnet() {
     avr.start().await.unwrap().basic_synced().await;
     // The start asks for these too: wait for them, so that a second one
     // comes from the refresh.
-    let count = |text: &str| {
-        lines(&telnet.received())
-            .iter()
-            .filter(|line| **line == text)
-            .count()
-    };
+    let count = |text: &str| telnet.count_sent(text);
     wait_until("the first queries", || {
         count("SSINFSIGECI ?") > 0 && count("SYSDA ?") > 0
     })
@@ -1546,12 +1533,7 @@ async fn quiet_telnet() -> (Fake, FakeTelnet, Arc<Avr>) {
 async fn refresh_signal_pages_with_telnet_reads_only_the_pages() {
     let (web, telnet, avr) = quiet_telnet().await;
     let before = telnet.received().len();
-    let read = |path: &str| {
-        web.requests()
-            .iter()
-            .filter(|seen| seen.path == path)
-            .count()
-    };
+    let read = |path: &str| web.count_path(path);
     avr.refresh_signal_pages().await.unwrap();
     assert_eq!(read(VIDEO_SIGNAL_PATH), 1);
     assert_eq!(read(AUDIO_CHANNELS_PATH), 1);
@@ -1577,10 +1559,7 @@ async fn channels_page_reads(info: &'static [u8], answer: String) -> usize {
         .unwrap();
     avr.refresh_signal_pages().await.unwrap();
     assert!(avr.snapshot().device().signal.channels.input.is_some());
-    web.requests()
-        .iter()
-        .filter(|seen| seen.path == AUDIO_CHANNELS_PATH)
-        .count()
+    web.count_path(AUDIO_CHANNELS_PATH)
 }
 
 #[tokio::test]
@@ -1654,12 +1633,7 @@ async fn refresh_signal_pages_keeps_the_channels_when_an_answer_leaves_them_out(
     started.basic_synced().await;
     let channels = avr.snapshot().device().signal.channels.clone();
     assert!(channels.input.is_some());
-    let asked = || {
-        web.requests()
-            .iter()
-            .filter(|seen| seen.path == AUDIO_CHANNELS_PATH)
-            .count()
-    };
+    let asked = || web.count_path(AUDIO_CHANNELS_PATH);
     mode.store(1, Ordering::Relaxed);
     avr.refresh_signal_pages().await.unwrap();
     assert_eq!(asked(), 0);
@@ -1697,12 +1671,7 @@ async fn a_video_page_that_answers_404_is_not_asked_again_and_leaves_http_reads(
     assert_eq!(avr.http_reads(Query::HdrFormat), HttpReads::SIGNAL_PAGES);
     avr.refresh_signal_pages().await.unwrap();
     avr.refresh_signal_pages().await.unwrap();
-    let asked = |path: &str| {
-        web.requests()
-            .iter()
-            .filter(|seen| seen.path == path)
-            .count()
-    };
+    let asked = |path: &str| web.count_path(path);
     assert_eq!(asked(VIDEO_SIGNAL_PATH), 1);
     // `AppCommand0300.xml` gave the channels, so their page is not asked.
     assert_eq!(asked(AUDIO_CHANNELS_PATH), 0);
@@ -1725,11 +1694,7 @@ async fn a_channels_page_that_answers_404_is_not_asked_again_and_leaves_http_rea
     );
     avr.refresh_signal_pages().await.unwrap();
     avr.refresh_signal_pages().await.unwrap();
-    let channels = web
-        .requests()
-        .iter()
-        .filter(|seen| seen.path == AUDIO_CHANNELS_PATH)
-        .count();
+    let channels = web.count_path(AUDIO_CHANNELS_PATH);
     assert_eq!(channels, 1);
     assert_eq!(avr.http_reads(Query::InputChannels), HttpReads::EMPTY);
     assert_eq!(
@@ -1880,11 +1845,7 @@ async fn a_page_that_does_not_answer_is_only_that_page() {
     assert_eq!(pages.video_signal, PageStatus::NoAnswer);
     assert_eq!(pages.audio_channels, PageStatus::Read);
     // The request was sent, so the video page is not read again.
-    let video_reads = web
-        .requests()
-        .iter()
-        .filter(|seen| seen.path == VIDEO_SIGNAL_PATH)
-        .count();
+    let video_reads = web.count_path(VIDEO_SIGNAL_PATH);
     assert_eq!(video_reads, 1);
     // Telnet is asked for the video values that the page did not give.
     wait_until("the video queries", || {
@@ -2092,12 +2053,7 @@ async fn the_start_reads_the_video_page_first_and_appcommand0300_in_two_requests
         [VIDEO_SIGNAL_PATH, "AppCommand0300 0", "AppCommand0300 1"]
     );
     // The audio signal and the channels are in the first request.
-    let bodies: Vec<String> = receiver
-        .requests()
-        .iter()
-        .filter(|seen| seen.path == "/goform/AppCommand0300.xml")
-        .map(|seen| String::from_utf8_lossy(&seen.body).into_owned())
-        .collect();
+    let bodies = appcommand0300_requests(&receiver);
     assert_eq!(bodies.len(), 2);
     for name in ["GetAudioInfo", "GetInputSignal", "GetActiveSpeaker"] {
         assert!(
@@ -2223,11 +2179,7 @@ async fn a_video_page_that_fails_with_500_is_asked_again() {
         .unwrap();
     avr.refresh_signal_pages().await.unwrap();
     avr.refresh_signal_pages().await.unwrap();
-    let video = web
-        .requests()
-        .iter()
-        .filter(|seen| seen.path == VIDEO_SIGNAL_PATH)
-        .count();
+    let video = web.count_path(VIDEO_SIGNAL_PATH);
     // One more try after each 500.
     assert_eq!(video, 4);
     assert_eq!(avr.http_reads(Query::HdrFormat), HttpReads::SIGNAL_PAGES);

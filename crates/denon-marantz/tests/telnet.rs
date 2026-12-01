@@ -9,9 +9,9 @@ use std::time::Duration;
 use common::{
     AVR_X_DIRAC_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO, FakeTelnet,
     LOOPBACK_V6, LogBuffer, Reply, appcommand0300_answer, avr_x_receiver, avr_x_receiver_on,
-    avr_x_receiver_with_info, avr_x_receiver_with_pages, builder, contains, fake_group_queries,
-    fake_receiver_gets, output_settings_item, quick_follow_up, receiver_with_audyssey,
-    receiver_with_info_and_signal_answers, src, wait_until,
+    avr_x_receiver_with_info, avr_x_receiver_with_pages, builder, contains, count_lines,
+    fake_group_queries, fake_receiver_gets, output_settings_item, quick_follow_up,
+    receiver_with_audyssey, receiver_with_info_and_signal_answers, src, wait_until,
 };
 use denon_marantz::{
     Ask, AskWait, Avr, AvrBuilder, Blocker, Command, Error, Feature, PageStatus, Probe, Query,
@@ -474,10 +474,7 @@ async fn the_connection_is_kept_alive_with_a_query() {
 
     // The receiver answers, so the connection counts as alive.
     telnet.send(b"PWON\r");
-    wait_until("the second query", || {
-        telnet.received().matches("PW?\r").count() == 2
-    })
-    .await;
+    wait_until("the second query", || telnet.count_sent("PW?") == 2).await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(telnet.connections(), 1);
 }
@@ -615,10 +612,8 @@ fn last_current_query(features: DeviceFeatures) -> String {
 
 /// The lines that the client sent.
 fn sent(telnet: &FakeTelnet) -> Vec<String> {
-    telnet
-        .received()
-        .split('\r')
-        .filter(|line| !line.is_empty())
+    common::lines(&telnet.received())
+        .into_iter()
         .map(str::to_owned)
         .collect()
 }
@@ -1011,7 +1006,7 @@ async fn refresh_wait_waits_for_the_last_answer(power_first: bool) {
     let asks = [Query::Mute.into()];
     let mut wait = std::pin::pin!(avr.telnet_refresh_wait(&asks, Duration::from_secs(10)));
     let first_answered = async {
-        wait_until("the power query again", || count_sent(&telnet, &power) == 2).await;
+        wait_until("the power query again", || telnet.count_sent(&power) == 2).await;
         wait_sent(&telnet, &["MU?"]).await;
         telnet.send(first.as_bytes());
         // Longer than the settle time after the last answer.
@@ -1151,15 +1146,13 @@ async fn repeated_asks_do_not_grow_the_queue() {
             .unwrap();
         avr.telnet_ask(&[Ask::Raw("PSDYNEQ ?")]).await.unwrap();
     }
-    wait_until("the raw query", || {
-        sent(&telnet).contains(&"XYZ ?".to_owned())
-    })
-    .await;
+    wait_sent(&telnet, &["XYZ ?"]).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let lines = sent(&telnet);
-    let count = |query: &str| lines.iter().filter(|line| line.as_str() == query).count();
-    assert_eq!(count("PSDYNEQ ?"), 1, "{lines:?}");
-    assert_eq!(count("XYZ ?"), 1, "{lines:?}");
+    let received = telnet.received();
+    let written = common::lines(&received);
+    let count = |query: &str| count_lines(&written, query);
+    assert_eq!(count("PSDYNEQ ?"), 1, "{written:?}");
+    assert_eq!(count("XYZ ?"), 1, "{written:?}");
 }
 
 #[tokio::test]
@@ -1180,22 +1173,19 @@ async fn a_late_answer_is_not_reported_as_missed() {
         .await
         .unwrap();
     avr.telnet_connect().await.unwrap();
-    wait_until("the power query", || count_sent(&telnet, "ZM?") == 1).await;
+    wait_until("the power query", || telnet.count_sent("ZM?") == 1).await;
     telnet.send(b"ZMON\r");
     avr.telnet_ask(&[Ask::Raw("PSIMAXSWM ?"), Ask::Raw("PSDYNEQ ?")])
         .await
         .unwrap();
     let sync = avr.telnet_sync();
     let answers = async {
-        wait_until("the first query", || {
-            count_sent(&telnet, "PSIMAXSWM ?") == 1
-        })
-        .await;
+        wait_until("the first query", || telnet.count_sent("PSIMAXSWM ?") == 1).await;
         // After the quiet time of 200 ms the first query counts as missed.
         // The answer comes long after that.
         tokio::time::sleep(Duration::from_millis(800)).await;
         telnet.send(b"PSIMAXSWM AUTO\r");
-        wait_until("the second query", || count_sent(&telnet, "PSDYNEQ ?") == 1).await;
+        wait_until("the second query", || telnet.count_sent("PSDYNEQ ?") == 1).await;
         telnet.send(b"PSDYNEQ ON\r");
     };
     let (missed, ()) = tokio::join!(sync, answers);
@@ -2704,7 +2694,7 @@ async fn a_silent_subwoofer_query_asks_for_the_channel_levels() {
     avr.sound().set_subwoofer(false).await.unwrap();
     wait_until("the command", || !commands_sent(&telnet).is_empty()).await;
     assert_eq!(commands_sent(&telnet), ["CVSW OFF"]);
-    assert_eq!(count_sent(&telnet, "CV?"), 1);
+    assert_eq!(telnet.count_sent("CV?"), 1);
 }
 
 #[tokio::test]
@@ -2716,7 +2706,7 @@ async fn an_absent_subwoofer_query_asks_for_the_channel_levels_at_each_refresh()
     };
     let absent = QuerySet::EMPTY.with(Query::Subwoofer);
     let (avr, _http) = connected_with(config, |builder| builder.absent(absent)).await;
-    let asked = |text: &str| count_sent(&telnet, text);
+    let asked = |text: &str| telnet.count_sent(text);
     wait_until("the channel levels query", || asked("CV?") == 1).await;
     avr.telnet_refresh().await.unwrap();
     wait_until("the second query", || asked("CV?") == 2).await;
@@ -2740,8 +2730,8 @@ async fn fetched_channel_levels_are_not_asked_again_after_a_subwoofer_miss() {
     // `CV?` is answered before `PSSWR ?` counts as not answered.
     telnet.send(b"CVFL 50\rCVEND\r");
     avr.telnet_sync().await.unwrap();
-    assert_eq!(count_sent(&telnet, "PSSWR ?"), 1);
-    assert_eq!(count_sent(&telnet, "CV?"), 1);
+    assert_eq!(telnet.count_sent("PSSWR ?"), 1);
+    assert_eq!(telnet.count_sent("CV?"), 1);
 }
 
 #[tokio::test]
@@ -3556,7 +3546,6 @@ async fn an_ipv6_host_works_with_and_without_brackets() {
 async fn now_playing_is_requested_for_the_source_that_plays() {
     let telnet = FakeTelnet::start().await;
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
-    let asked = |text: &str| telnet.received().matches(text).count();
     // Nothing plays: nothing is sent.
     telnet.send(b"SICD\r");
     wait_until("the source", || {
@@ -3564,7 +3553,7 @@ async fn now_playing_is_requested_for_the_source_that_plays() {
     })
     .await;
     avr.telnet_refresh_now_playing().await.unwrap();
-    assert_eq!(asked("NSE\r"), 0);
+    assert_eq!(telnet.count_sent("NSE"), 0);
     telnet.send(b"SINET\r");
     wait_until("the source", || {
         avr.snapshot().zone(Zone::Main).source == Some(src("NET"))
@@ -3630,12 +3619,7 @@ async fn refresh_reads_http_and_asks_on_telnet_when_it_is_open() {
         .connect()
         .await
         .unwrap();
-    let appcommand = || {
-        http.requests()
-            .iter()
-            .filter(|seen| seen.path == "/goform/AppCommand.xml")
-            .count()
-    };
+    let appcommand = || http.count_path("/goform/AppCommand.xml");
     // Without telnet only HTTP is read, and the zone names come with it.
     let before = appcommand();
     avr.refresh().await.unwrap();
@@ -3646,7 +3630,7 @@ async fn refresh_reads_http_and_asks_on_telnet_when_it_is_open() {
     // With telnet the queries are sent again too.
     avr.telnet_connect().await.unwrap();
     wait_until("the first query", || telnet.received().contains("SI?\r")).await;
-    let asked = telnet.received().matches("SI?\r").count();
+    let asked = telnet.count_sent("SI?");
     let before = appcommand();
     avr.refresh().await.unwrap();
     assert_eq!(appcommand(), before + 1);
@@ -3661,10 +3645,7 @@ async fn refresh_reads_http_and_asks_on_telnet_when_it_is_open() {
         avr.snapshot().zone(Zone::Zone2).name.as_deref(),
         Some("Kitchen")
     );
-    wait_until("the queries again", || {
-        telnet.received().matches("SI?\r").count() > asked
-    })
-    .await;
+    wait_until("the queries again", || telnet.count_sent("SI?") > asked).await;
 }
 
 #[tokio::test]
@@ -3801,15 +3782,13 @@ async fn repeated_group_requests_do_not_grow_the_queue() {
     for _ in 0..5 {
         avr.telnet_refresh_group(QueryGroup::Signal).await.unwrap();
     }
-    wait_until("the last query of the group", || {
-        sent(&telnet).contains(&"SSINFSIGECI ?".to_owned())
-    })
-    .await;
+    wait_sent(&telnet, &["SSINFSIGECI ?"]).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let lines = sent(&telnet);
-    let count = |query: &str| lines.iter().filter(|line| line.as_str() == query).count();
-    assert_eq!(count("SYSDA ?"), 1, "{lines:?}");
-    assert_eq!(count("SSINFSIGRES ?"), 1, "{lines:?}");
+    let received = telnet.received();
+    let written = common::lines(&received);
+    let count = |query: &str| count_lines(&written, query);
+    assert_eq!(count("SYSDA ?"), 1, "{written:?}");
+    assert_eq!(count("SSINFSIGRES ?"), 1, "{written:?}");
 }
 
 #[tokio::test]
@@ -3827,12 +3806,7 @@ async fn a_signal_change_asks_for_the_colorimetry_again() {
         .unwrap();
     avr.telnet_connect().await.unwrap();
     let bt2020 = || avr.snapshot().device().signal.bt2020.input;
-    let asked = || {
-        sent(&telnet)
-            .iter()
-            .filter(|line| *line == "SSINFSIGECI ?")
-            .count()
-    };
+    let asked = || telnet.count_sent("SSINFSIGECI ?");
     telnet.send(b"SSINFSIGCOS 11\rSSINFSIGECI 55\r");
     wait_until("BT.2020", || bt2020() == Some(true)).await;
     assert_eq!(asked(), 0);
@@ -3867,14 +3841,10 @@ async fn connected_with_signal_wait(telnet: &FakeTelnet, wait: Duration) -> Avr 
     avr
 }
 
-fn count_sent(telnet: &FakeTelnet, query: &str) -> usize {
-    sent(telnet).iter().filter(|line| *line == query).count()
-}
-
 /// Waits until each of `queries` was sent at least once.
 async fn wait_sent(telnet: &FakeTelnet, queries: &[&str]) {
     wait_until("the asked queries", || {
-        queries.iter().all(|query| count_sent(telnet, query) > 0)
+        queries.iter().all(|query| telnet.count_sent(query) > 0)
     })
     .await;
 }
@@ -3887,15 +3857,15 @@ async fn a_signal_hint_asks_for_the_video_signal_and_the_channels_once() {
     telnet.send(b"MSDOLBY ATMOS\rPSLFE 00\rSSINFAISSIG 25\rSYSDA Dolby Atmos\r");
     telnet.send(b"MSDOLBY ATMOS\rSSINFAISSIG 25\r");
     wait_until("the video and channel queries", || {
-        count_sent(&telnet, "SSINFSIGRES ?") == 1
-            && count_sent(&telnet, "SSINFSIGHDR ?") == 1
-            && count_sent(&telnet, "OPINFINS ?") == 1
-            && count_sent(&telnet, "OPINFASP ?") == 1
+        telnet.count_sent("SSINFSIGRES ?") == 1
+            && telnet.count_sent("SSINFSIGHDR ?") == 1
+            && telnet.count_sent("OPINFINS ?") == 1
+            && telnet.count_sent("OPINFASP ?") == 1
     })
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(count_sent(&telnet, "SSINFSIGRES ?"), 1);
-    assert_eq!(count_sent(&telnet, "OPINFINS ?"), 1);
+    assert_eq!(telnet.count_sent("SSINFSIGRES ?"), 1);
+    assert_eq!(telnet.count_sent("OPINFINS ?"), 1);
 }
 
 #[tokio::test]
@@ -3903,9 +3873,9 @@ async fn an_unanswered_hint_read_is_not_reported() {
     let telnet = FakeTelnet::start().await;
     let avr = connected_with_signal_wait(&telnet, Duration::from_millis(100)).await;
     // The answer to the power query of the connect.
-    wait_until("the power query", || count_sent(&telnet, "ZM?") == 1).await;
+    wait_until("the power query", || telnet.count_sent("ZM?") == 1).await;
     telnet.send(b"ZMON\rMSDOLBY ATMOS\r");
-    wait_until("the hint read", || count_sent(&telnet, "OPINFASP ?") == 1).await;
+    wait_until("the hint read", || telnet.count_sent("OPINFASP ?") == 1).await;
     // The read gets no answers. The caller did not ask for it.
     let missed = avr.telnet_sync().await.unwrap();
     assert!(missed.is_empty(), "{missed:?}");
@@ -3918,10 +3888,10 @@ async fn a_new_sample_rate_is_a_signal_hint() {
     telnet.send(b"SSINFAISFSV 48K\r");
     telnet.send(b"SSINFAISFSV 48K\r");
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(count_sent(&telnet, "SSINFSIGRES ?"), 0);
+    assert_eq!(telnet.count_sent("SSINFSIGRES ?"), 0);
     telnet.send(b"SSINFAISFSV 441\r");
     wait_until("the video queries", || {
-        count_sent(&telnet, "SSINFSIGRES ?") == 1
+        telnet.count_sent("SSINFSIGRES ?") == 1
     })
     .await;
 }
@@ -3932,20 +3902,20 @@ async fn a_signal_read_without_values_asks_once_more() {
     let _avr = connected_with_signal_wait(&telnet, Duration::from_millis(100)).await;
     telnet.send(b"MSDOLBY ATMOS\r");
     wait_until("the video queries", || {
-        count_sent(&telnet, "SSINFSIGRES ?") == 1
+        telnet.count_sent("SSINFSIGRES ?") == 1
     })
     .await;
     // Not ready yet.
     telnet.send(b"SSINFSIGRES I--- \rSSINFSIGRES O--- \r");
     wait_until("the second read", || {
-        count_sent(&telnet, "SSINFSIGRES ?") == 2
+        telnet.count_sent("SSINFSIGRES ?") == 2
     })
     .await;
     telnet.send(b"SSINFSIGRES I--- \rSSINFSIGRES O--- \r");
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert_eq!(count_sent(&telnet, "SSINFSIGRES ?"), 2);
+    assert_eq!(telnet.count_sent("SSINFSIGRES ?"), 2);
     // The second read asks only the video signal.
-    assert_eq!(count_sent(&telnet, "OPINFINS ?"), 1);
+    assert_eq!(telnet.count_sent("OPINFINS ?"), 1);
 }
 
 #[tokio::test]
@@ -3957,16 +3927,11 @@ async fn a_video_signal_line_cancels_only_the_video_part_of_the_hint() {
     // Another client asked.
     telnet.send(b"SSINFSIGRES I4K24\r");
     wait_until("the channel queries", || {
-        count_sent(&telnet, "OPINFINS ?") == 1
+        telnet.count_sent("OPINFINS ?") == 1
     })
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(
-        count_sent(&telnet, "SSINFSIGRES ?"),
-        0,
-        "{:?}",
-        sent(&telnet)
-    );
+    assert_eq!(telnet.count_sent("SSINFSIGRES ?"), 0, "{:?}", sent(&telnet));
 }
 
 /// An `Avr` with telnet that asks nothing after the connect and checks the
@@ -4005,8 +3970,8 @@ async fn a_silent_receiver_gets_a_signal_check() {
     // Sent by itself: the first check leaves these queries out.
     telnet.send(b"ZMON\rSSINFSIGRES I4K50\rSSINFSIGHDR I---\r");
     // The last query of the check.
-    wait_until("the first check", || count_sent(&telnet, "OPINFASP ?") == 1).await;
-    assert_eq!(count_sent(&telnet, "SSINFSIGRES ?"), 0);
+    wait_until("the first check", || telnet.count_sent("OPINFASP ?") == 1).await;
+    assert_eq!(telnet.count_sent("SSINFSIGRES ?"), 0);
     telnet.send(AUDIO_CHECK_ANSWERS);
     wait_until("the second check", || {
         [
@@ -4019,23 +3984,23 @@ async fn a_silent_receiver_gets_a_signal_check() {
             "OPINFASP ?",
         ]
         .iter()
-        .all(|query| count_sent(&telnet, query) == usize::from(!query.starts_with("SSINFSIG")) + 1)
+        .all(|query| telnet.count_sent(query) == usize::from(!query.starts_with("SSINFSIG")) + 1)
     })
     .await;
     // The same values ask nothing more.
     telnet.send(b"SSINFSIGRES I4K50\rSSINFSIGRES O4K50\rSSINFSIGHDR I---\rSSINFSIGHDR O---\r");
     telnet.send(AUDIO_CHECK_ANSWERS);
     wait_until("the third check", || {
-        count_sent(&telnet, "SSINFSIGRES ?") == 2
+        telnet.count_sent("SSINFSIGRES ?") == 2
     })
     .await;
-    assert_eq!(count_sent(&telnet, "SSINFSIGPIX ?"), 0);
+    assert_eq!(telnet.count_sent("SSINFSIGPIX ?"), 0);
     // A changed value asks for the whole video signal.
     telnet.send(
         b"SSINFSIGRES I4K24\rSSINFSIGRES O4K24\rSSINFSIGHDR IDolby Vision\rSSINFSIGHDR ODolby Vision\r",
     );
     wait_until("the video queries", || {
-        count_sent(&telnet, "SSINFSIGPIX ?") == 1
+        telnet.count_sent("SSINFSIGPIX ?") == 1
     })
     .await;
 }
@@ -4046,16 +4011,16 @@ async fn a_line_from_another_client_skips_its_check() {
     let _avr = connected_with_signal_check(&telnet).await;
     telnet.send(b"ZMON\r");
     // The last query of the check.
-    wait_until("the first check", || count_sent(&telnet, "OPINFASP ?") == 1).await;
+    wait_until("the first check", || telnet.count_sent("OPINFASP ?") == 1).await;
     telnet.send(b"SSINFSIGRES I4K50\rSSINFSIGRES O4K50\rSSINFSIGHDR I---\rSSINFSIGHDR O---\r");
     telnet.send(AUDIO_CHECK_ANSWERS);
     // After the answers are done, the lines answer another client.
     tokio::time::sleep(Duration::from_millis(500)).await;
     telnet.send(b"SYSDA PCM\rOPINFINS 22111111111111000000\r");
-    wait_until("the second check", || count_sent(&telnet, "SYSMI ?") == 2).await;
+    wait_until("the second check", || telnet.count_sent("SYSMI ?") == 2).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(count_sent(&telnet, "SYSDA ?"), 1, "{:?}", sent(&telnet));
-    assert_eq!(count_sent(&telnet, "OPINFINS ?"), 1);
+    assert_eq!(telnet.count_sent("SYSDA ?"), 1, "{:?}", sent(&telnet));
+    assert_eq!(telnet.count_sent("OPINFINS ?"), 1);
 }
 
 #[tokio::test]
@@ -4067,38 +4032,35 @@ async fn a_check_query_without_answers_is_left_out_after_three_misses() {
     let answers: &[u8] = b"SSINFSIGRES I4K50\rSSINFSIGRES O4K50\rSSINFSIGHDR I---\rSSINFSIGHDR O---\r\
         SSINFAISFSV 441\rSYSDA PCM\rOPINFINS 22111111111111000000\rOPINFASP 22121111011000000000000001100000\r";
     for check in 1..=4 {
-        wait_until("a check", || count_sent(&telnet, "OPINFASP ?") == check).await;
+        wait_until("a check", || telnet.count_sent("OPINFASP ?") == check).await;
         telnet.send(answers);
     }
-    assert_eq!(count_sent(&telnet, "SYSMI ?"), 3, "{:?}", sent(&telnet));
+    assert_eq!(telnet.count_sent("SYSMI ?"), 3, "{:?}", sent(&telnet));
     // An answer brings it back.
     avr.telnet_ask(&[Ask::Raw("SYSMI ?")]).await.unwrap();
-    wait_until("the own query", || count_sent(&telnet, "SYSMI ?") == 4).await;
+    wait_until("the own query", || telnet.count_sent("SYSMI ?") == 4).await;
     telnet.send(b"SYSMI Stereo\r");
-    wait_until("the next check", || count_sent(&telnet, "OPINFASP ?") == 5).await;
+    wait_until("the next check", || telnet.count_sent("OPINFASP ?") == 5).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(count_sent(&telnet, "SYSMI ?"), 5, "{:?}", sent(&telnet));
+    assert_eq!(telnet.count_sent("SYSMI ?"), 5, "{:?}", sent(&telnet));
     // Three misses again, then a line that the receiver sends by itself
     // brings it back too.
     for check in 5..=7 {
-        wait_until("a check", || count_sent(&telnet, "OPINFASP ?") == check).await;
+        wait_until("a check", || telnet.count_sent("OPINFASP ?") == check).await;
         telnet.send(answers);
     }
-    wait_until("a check", || count_sent(&telnet, "OPINFASP ?") == 8).await;
+    wait_until("a check", || telnet.count_sent("OPINFASP ?") == 8).await;
     telnet.send(answers);
-    assert_eq!(count_sent(&telnet, "SYSMI ?"), 7, "{:?}", sent(&telnet));
+    assert_eq!(telnet.count_sent("SYSMI ?"), 7, "{:?}", sent(&telnet));
     tokio::time::sleep(Duration::from_millis(400)).await;
     telnet.send(b"SYSMI Stereo\r");
     // The next check leaves it out, because the line came since the last one.
-    wait_until("the next check", || count_sent(&telnet, "OPINFASP ?") == 9).await;
+    wait_until("the next check", || telnet.count_sent("OPINFASP ?") == 9).await;
     telnet.send(answers);
-    assert_eq!(count_sent(&telnet, "SYSMI ?"), 7, "{:?}", sent(&telnet));
-    wait_until("the check after", || {
-        count_sent(&telnet, "OPINFASP ?") == 10
-    })
-    .await;
+    assert_eq!(telnet.count_sent("SYSMI ?"), 7, "{:?}", sent(&telnet));
+    wait_until("the check after", || telnet.count_sent("OPINFASP ?") == 10).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(count_sent(&telnet, "SYSMI ?"), 8, "{:?}", sent(&telnet));
+    assert_eq!(telnet.count_sent("SYSMI ?"), 8, "{:?}", sent(&telnet));
 }
 
 #[tokio::test]
@@ -4122,25 +4084,17 @@ async fn a_check_does_not_ask_video_while_a_video_read_waits() {
     avr.telnet_connect().await.unwrap();
     // Sent by itself: the first check leaves the video queries out.
     telnet.send(b"ZMON\rSSINFSIGRES I4K50\rSSINFSIGHDR I---\r");
-    wait_until("the first check", || count_sent(&telnet, "OPINFASP ?") == 1).await;
+    wait_until("the first check", || telnet.count_sent("OPINFASP ?") == 1).await;
     telnet.send(AUDIO_CHECK_ANSWERS);
     tokio::time::sleep(Duration::from_millis(400)).await;
     // The video read of the hint is due or waits for its answers when the
     // next check comes, 1 to 1.5 s after the first one.
     telnet.send(b"MSDOLBY ATMOS\r");
-    wait_until("the second check", || count_sent(&telnet, "SYSDA ?") == 2).await;
-    wait_until("the hint read", || {
-        count_sent(&telnet, "SSINFSIGPIX ?") == 1
-    })
-    .await;
+    wait_until("the second check", || telnet.count_sent("SYSDA ?") == 2).await;
+    wait_until("the hint read", || telnet.count_sent("SSINFSIGPIX ?") == 1).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     // Only the hint read.
-    assert_eq!(
-        count_sent(&telnet, "SSINFSIGRES ?"),
-        1,
-        "{:?}",
-        sent(&telnet)
-    );
+    assert_eq!(telnet.count_sent("SSINFSIGRES ?"), 1, "{:?}", sent(&telnet));
 }
 
 #[tokio::test]
@@ -4150,7 +4104,7 @@ async fn a_receiver_before_the_current_specs_gets_no_signal_check() {
     telnet.send(b"ZMON\r");
     // More than one check time with its random wait.
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert_eq!(count_sent(&telnet, "SYSDA ?"), 0, "{:?}", sent(&telnet));
+    assert_eq!(telnet.count_sent("SYSDA ?"), 0, "{:?}", sent(&telnet));
 }
 
 #[tokio::test]
@@ -4158,7 +4112,7 @@ async fn a_missed_check_query_is_reported_only_if_somebody_else_asked() {
     let telnet = FakeTelnet::start().await;
     let avr = connected_with_signal_check(&telnet).await;
     telnet.send(b"ZMON\r");
-    wait_until("the check", || count_sent(&telnet, "OPINFASP ?") == 1).await;
+    wait_until("the check", || telnet.count_sent("OPINFASP ?") == 1).await;
     // All answers but SYSMI.
     telnet.send(
         b"SSINFSIGRES I4K50\rSSINFSIGRES O4K50\rSSINFSIGHDR I---\rSSINFSIGHDR O---\r\
@@ -4179,9 +4133,9 @@ async fn there_is_no_signal_check_while_the_main_zone_is_off() {
     telnet.send(b"ZMOFF\rSSINFSIGRES I---\r");
     // More than one check time with its random wait.
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert_eq!(count_sent(&telnet, "SYSDA ?"), 0, "{:?}", sent(&telnet));
+    assert_eq!(telnet.count_sent("SYSDA ?"), 0, "{:?}", sent(&telnet));
     telnet.send(b"ZMON\r");
-    wait_until("the check", || count_sent(&telnet, "SYSDA ?") == 1).await;
+    wait_until("the check", || telnet.count_sent("SYSDA ?") == 1).await;
 }
 
 #[tokio::test]
@@ -4189,15 +4143,10 @@ async fn the_answer_to_an_own_sound_mode_query_is_not_a_signal_hint() {
     let telnet = FakeTelnet::start().await;
     let avr = connected_with_signal_wait(&telnet, Duration::from_millis(100)).await;
     avr.telnet_ask(&[Ask::Raw("MS?")]).await.unwrap();
-    wait_until("the query", || count_sent(&telnet, "MS?") == 1).await;
+    wait_until("the query", || telnet.count_sent("MS?") == 1).await;
     telnet.send(b"MSSTEREO\r");
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(
-        count_sent(&telnet, "SSINFSIGRES ?"),
-        0,
-        "{:?}",
-        sent(&telnet)
-    );
+    assert_eq!(telnet.count_sent("SSINFSIGRES ?"), 0, "{:?}", sent(&telnet));
 }
 
 #[tokio::test]
@@ -4494,7 +4443,7 @@ async fn a_dab_tuner_is_asked_for_its_status_with_the_tuner() {
     .await;
     avr.telnet_refresh_now_playing().await.unwrap();
     wait_until("the DAB queries again", || {
-        telnet.received().matches("DAODR ?\r").count() == 2
+        telnet.count_sent("DAODR ?") == 2
     })
     .await;
 }
@@ -4509,10 +4458,7 @@ async fn a_group_refresh_skips_the_queries_of_features_that_are_not_listed() {
     let last = last_current_query(DeviceFeatures::default().with(DeviceFeature::Imax));
     wait_until("the start queries", || telnet.received().contains(&last)).await;
     avr.telnet_refresh_group(QueryGroup::Sound).await.unwrap();
-    wait_until("the group", || {
-        telnet.received().matches("PSIMAX ?\r").count() == 2
-    })
-    .await;
+    wait_until("the group", || telnet.count_sent("PSIMAX ?") == 2).await;
     assert!(!telnet.received().contains("PSIMAXSWM ?\r"));
 }
 
@@ -4779,7 +4725,7 @@ async fn absent_values_are_not_offered_and_not_asked_but_probed() {
     avr.telnet_ask(&[QueryGroup::Sound.into()]).await.unwrap();
     wait_until("the sound queries", || sent(&telnet).len() > before + 5).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(count_sent(&telnet, "PSDELAY ?"), 0);
+    assert_eq!(telnet.count_sent("PSDELAY ?"), 0);
     // The probe asks it again.
     main_zone_on_in_stereo(&telnet, &avr).await;
     let (probe, _) = run_probe(&telnet, &avr, &[]).await;

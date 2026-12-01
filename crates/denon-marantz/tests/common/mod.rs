@@ -98,6 +98,16 @@ impl Fake {
         self.seen.lock().unwrap().clone()
     }
 
+    /// How many requests came for `path`.
+    pub(crate) fn count_path(&self, path: &str) -> usize {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| seen.path == path)
+            .count()
+    }
+
     pub(crate) fn connection_count(&self) -> usize {
         self.connections.load(Ordering::SeqCst)
     }
@@ -591,8 +601,10 @@ pub(crate) fn contains(body: &[u8], text: &str) -> bool {
 
 /// The bodies of the requests to `AppCommand0300.xml`.
 pub(crate) fn appcommand0300_requests(fake: &Fake) -> Vec<String> {
-    fake.requests()
-        .into_iter()
+    fake.seen
+        .lock()
+        .unwrap()
+        .iter()
         .filter(|seen| seen.path == "/goform/AppCommand0300.xml")
         .map(|seen| String::from_utf8_lossy(&seen.body).into_owned())
         .collect()
@@ -906,6 +918,24 @@ impl FakeTelnet {
     pub(crate) fn received(&self) -> String {
         String::from_utf8_lossy(&self.received.lock().unwrap()).into_owned()
     }
+
+    /// How often the client sent the line `query`.
+    pub(crate) fn count_sent(&self, query: &str) -> usize {
+        count_lines(&lines(&self.received()), query)
+    }
+}
+
+/// The lines in `received`, without the empty ones.
+pub(crate) fn lines(received: &str) -> Vec<&str> {
+    received
+        .split('\r')
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// How often `query` is in `sent`.
+pub(crate) fn count_lines(sent: &[&str], query: &str) -> usize {
+    sent.iter().filter(|line| **line == query).count()
 }
 
 async fn serve_telnet(
