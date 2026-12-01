@@ -18,8 +18,8 @@ use common::{
     Fake, FakeTelnet, LogBuffer, OLDER_SETTINGS_INFO, Reply, SettingsReplies,
     appcommand0300_requests, avr_x_receiver, avr_x_receiver_that_can_hang,
     avr_x_receiver_with_held_settings, avr_x_receiver_with_info, avr_x_receiver_with_settings,
-    builder, config, count_lines, fake_group_queries, friendly_name_answer,
-    is_friendly_name_request, lines, receiver_with_info_that_refuses_tone_control, wait_until,
+    count_lines, fake_builder, fake_group_queries, friendly_name_answer, is_friendly_name_request,
+    lines, receiver_with_info_that_refuses_tone_control, test_http_config, wait_until,
 };
 use denon_marantz::TelnetStatus;
 use denon_marantz::{
@@ -88,12 +88,12 @@ async fn web_interface() -> Fake {
     .await
 }
 
-async fn started(web: &Fake, telnet: &FakeTelnet) -> Arc<Avr> {
-    started_with(web, telnet_config(telnet.port)).await
+async fn started_avr(web: &Fake, telnet: &FakeTelnet) -> Arc<Avr> {
+    started_avr_with(web, telnet_config(telnet.port)).await
 }
 
-/// Like [`started`], with these telnet settings.
-async fn started_with(web: &Fake, telnet: TelnetConfig) -> Arc<Avr> {
+/// Like [`started_avr`], with these telnet settings.
+async fn started_avr_with(web: &Fake, telnet: TelnetConfig) -> Arc<Avr> {
     let http = avr_x_receiver().await;
     connected_with(&http, ReceiverType::AvrX, web, telnet).await
 }
@@ -119,9 +119,9 @@ async fn connected_with(
     telnet: TelnetConfig,
 ) -> Arc<Avr> {
     Arc::new(
-        builder(http, receiver_type)
+        fake_builder(http, receiver_type)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .telnet_config(telnet)
             .connect()
             .await
@@ -202,9 +202,9 @@ async fn the_start_asks_for_the_channel_levels_in_place_of_an_absent_subwoofer_q
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
     let http = avr_x_receiver().await;
     let avr = Arc::new(
-        builder(&http, ReceiverType::AvrX)
+        fake_builder(&http, ReceiverType::AvrX)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .absent(QuerySet::EMPTY.with(Query::Subwoofer))
             .telnet_config(telnet_config(telnet.port))
             .connect()
@@ -226,7 +226,7 @@ async fn the_start_asks_for_the_channel_levels_in_place_of_an_absent_subwoofer_q
 #[tokio::test]
 async fn all_synced_waits_for_the_end_of_each_list() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr.start().await.unwrap();
     let waiting = tokio::spawn(async move {
         started.all_synced().await;
@@ -262,7 +262,7 @@ async fn all_synced_waits_for_the_end_of_each_list() {
 #[tokio::test]
 async fn all_synced_reports_the_queries_without_an_answer() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started_with(
+    let avr = started_avr_with(
         &web,
         TelnetConfig {
             answer_quiet: Duration::from_millis(300),
@@ -285,7 +285,7 @@ async fn all_synced_reports_the_queries_without_an_answer() {
 #[tokio::test]
 async fn all_synced_with_a_huge_telnet_wait_waits_for_the_answers() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr
         .start_with(StartOptions::new().telnet_wait(Duration::MAX))
         .await
@@ -304,7 +304,7 @@ async fn all_synced_with_a_huge_telnet_wait_waits_for_the_answers() {
 #[tokio::test]
 async fn all_synced_reports_a_query_missed_before_it_was_called() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started_with(
+    let avr = started_avr_with(
         &web,
         TelnetConfig {
             answer_quiet: Duration::from_millis(300),
@@ -336,7 +336,7 @@ async fn all_synced_reports_a_query_missed_before_it_was_called() {
 #[tokio::test]
 async fn a_telnet_sync_that_is_dropped_does_not_stop_the_next_one() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     avr.start().await.unwrap().basic_synced().await;
     let _ = timeout(Duration::from_millis(1), avr.telnet_sync()).await;
     let second = {
@@ -350,7 +350,7 @@ async fn a_telnet_sync_that_is_dropped_does_not_stop_the_next_one() {
 #[tokio::test]
 async fn telnet_syncs_at_the_same_time_end_together() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     avr.start().await.unwrap().basic_synced().await;
     let (first, second) = (avr.clone(), avr.clone());
     let first = tokio::spawn(async move { first.telnet_sync().await });
@@ -366,7 +366,7 @@ async fn telnet_syncs_at_the_same_time_end_together() {
 #[tokio::test]
 async fn all_synced_reports_a_connection_that_ends_before_the_answers() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr.start().await.unwrap();
     let waiting = tokio::spawn(async move {
         started.all_synced().await;
@@ -388,7 +388,7 @@ async fn all_synced_reports_a_connection_that_ends_before_the_answers() {
 #[tokio::test]
 async fn all_synced_ends_with_no_answer_after_the_wait() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr
         .start_with(StartOptions::new().telnet_wait(Duration::from_millis(300)))
         .await
@@ -457,7 +457,7 @@ async fn the_groups_of_the_config_are_asked_at_the_start_after_the_first_queries
 }
 
 /// How often the client sent each query of the group.
-fn asked(sent: &[&str], group: QueryGroup) -> Vec<usize> {
+fn group_counts(sent: &[&str], group: QueryGroup) -> Vec<usize> {
     fake_group_queries(group)
         .map(|query| count_lines(sent, query))
         .collect()
@@ -485,12 +485,12 @@ async fn a_receiver_without_appcommand_asks_the_groups_of_the_config_once() {
     let received = telnet.received();
     let sent = lines(&received);
     assert!(
-        asked(&sent, QueryGroup::Device)
+        group_counts(&sent, QueryGroup::Device)
             .iter()
             .all(|count| *count == 1)
     );
     assert!(
-        asked(&sent, QueryGroup::Picture)
+        group_counts(&sent, QueryGroup::Picture)
             .iter()
             .all(|count| *count == 0)
     );
@@ -516,7 +516,7 @@ async fn a_reconnect_asks_the_groups_of_the_config_again_once() {
     let received = telnet.received();
     let sent = lines(&received);
     assert!(
-        asked(&sent, QueryGroup::Device)
+        group_counts(&sent, QueryGroup::Device)
             .iter()
             .all(|count| *count == 2)
     );
@@ -531,7 +531,7 @@ async fn a_start_with_a_running_connection_does_not_ask_the_groups_again() {
     wait_for_the_queue(&avr, &telnet).await;
     let received = telnet.received();
     assert!(
-        asked(&lines(&received), QueryGroup::Device)
+        group_counts(&lines(&received), QueryGroup::Device)
             .iter()
             .all(|count| *count == 1)
     );
@@ -544,7 +544,7 @@ async fn a_start_with_a_running_connection_does_not_ask_the_groups_again() {
     wait_for_the_queue(&avr, &telnet).await;
     let received = telnet.received();
     assert!(
-        asked(&lines(&received), QueryGroup::Device)
+        group_counts(&lines(&received), QueryGroup::Device)
             .iter()
             .all(|count| *count == 1)
     );
@@ -556,9 +556,9 @@ async fn all_synced_without_telnet_does_not_wait() {
     let web = web_interface().await;
     let http = avr_x_receiver().await;
     let avr = Arc::new(
-        builder(&http, ReceiverType::AvrX)
+        fake_builder(&http, ReceiverType::AvrX)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .connect()
             .await
             .unwrap(),
@@ -574,7 +574,7 @@ async fn all_synced_without_telnet_does_not_wait() {
 #[tokio::test]
 async fn the_start_asks_for_each_query_once() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     avr.start().await.unwrap().basic_synced().await;
     wait_for_the_queue(&avr, &telnet).await;
     let received = telnet.received();
@@ -594,7 +594,7 @@ async fn the_start_asks_for_each_query_once() {
 #[tokio::test]
 async fn the_state_is_ready_when_start_returns() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let started = avr.start().await.unwrap();
     // The AppCommand read is done.
     assert!(avr.snapshot().zone(Zone::Main).power.is_some());
@@ -615,7 +615,7 @@ async fn the_state_is_ready_when_start_returns() {
 #[tokio::test]
 async fn telnet_is_asked_first_for_what_http_does_not_answer() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     avr.start().await.unwrap().basic_synced().await;
     wait_for_the_queue(&avr, &telnet).await;
     let received = telnet.received();
@@ -642,7 +642,7 @@ async fn a_signal_page_that_fails_is_asked_on_telnet() {
     })
     .await;
     let telnet = FakeTelnet::start().await;
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr.start().await.unwrap();
     let report = started.basic_synced().await;
     let pages = report.web_interface.as_ref().unwrap();
@@ -670,7 +670,7 @@ async fn a_page_with_a_server_error_is_asked_once_more() {
         .await
     };
     let telnet = FakeTelnet::start().await;
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr.start().await.unwrap();
     let report = started.basic_synced().await;
     assert_eq!(
@@ -694,7 +694,7 @@ async fn a_missing_page_is_not_asked_again() {
         .await
     };
     let telnet = FakeTelnet::start().await;
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     avr.start().await.unwrap().basic_synced().await;
     assert_eq!(asked.load(Ordering::SeqCst), 1);
 }
@@ -702,7 +702,7 @@ async fn a_missing_page_is_not_asked_again() {
 #[tokio::test]
 async fn the_signal_pages_can_be_turned_off() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr
         .start_with(StartOptions::new().signal_pages(false))
         .await
@@ -731,9 +731,9 @@ async fn a_closed_telnet_port_is_in_the_report() {
     let port = common::CLOSED_PORT;
     let http = avr_x_receiver().await;
     let avr = Arc::new(
-        builder(&http, ReceiverType::AvrX)
+        fake_builder(&http, ReceiverType::AvrX)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .telnet_config(telnet_config(port))
             .connect()
             .await
@@ -763,9 +763,9 @@ async fn a_start_that_is_dropped_leaves_telnet_closed() {
     let http = avr_x_receiver_that_can_hang(hang.clone()).await;
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
     let avr = Arc::new(
-        builder(&http, ReceiverType::AvrX)
+        fake_builder(&http, ReceiverType::AvrX)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .telnet_config(telnet_config(telnet.port))
             .connect()
             .await
@@ -795,9 +795,9 @@ async fn a_second_start_is_refused_while_the_first_runs() {
     let http = avr_x_receiver_that_can_hang(hang.clone()).await;
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
     let avr = Arc::new(
-        builder(&http, ReceiverType::AvrX)
+        fake_builder(&http, ReceiverType::AvrX)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .telnet_config(telnet_config(telnet.port))
             .connect()
             .await
@@ -929,9 +929,9 @@ async fn start_without_telnet(avr: &Arc<Avr>) {
 /// Connects to the fake receiver, with the web interface.
 async fn connect_avr_x(http: &Fake, web: &Fake) -> Arc<Avr> {
     Arc::new(
-        builder(http, ReceiverType::AvrX)
+        fake_builder(http, ReceiverType::AvrX)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .connect()
             .await
             .unwrap(),
@@ -944,7 +944,7 @@ async fn known_avr_x(web: &Fake, info: Info, http: HttpConfig) -> Arc<Avr> {
         Avr::builder("127.0.0.1")
             .http_config(http)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .known(info)
             .connect()
             .await
@@ -1081,7 +1081,7 @@ async fn assert_only_owner(avr: &Arc<Avr>) {
 async fn a_stopped_start_ends_at_once_while_a_page_hangs() {
     let web = Fake::start(|_| Reply::Hang).await;
     let telnet = FakeTelnet::start().await;
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr.start().await.unwrap();
     wait_until("the video page request", || !web.requests().is_empty()).await;
     // The stopper works while another task waits.
@@ -1177,7 +1177,7 @@ async fn a_report_sent_before_the_stop_and_read_after_it_is_kept() {
 #[tokio::test]
 async fn a_stop_does_not_end_the_telnet_wait_of_all_synced() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr
         .start_with(StartOptions::new().telnet_wait(Duration::from_millis(300)))
         .await
@@ -1251,7 +1251,12 @@ async fn a_failed_fast_settings_read_skips_the_slow_one() {
 async fn the_start_logs_in_the_avr_span() {
     let (logs, _guard) = LogBuffer::capture("denon_marantz=trace");
     let http = receiver_with_info_that_refuses_tone_control(AVR_X_INFO).await;
-    let avr = Arc::new(builder(&http, ReceiverType::AvrX).connect().await.unwrap());
+    let avr = Arc::new(
+        fake_builder(&http, ReceiverType::AvrX)
+            .connect()
+            .await
+            .unwrap(),
+    );
     // The update of the start tries again without tone control. That log is
     // not inside an HTTP request, so it shows the span of the update.
     let mut started = avr
@@ -1271,7 +1276,10 @@ async fn the_start_logs_in_the_avr_span() {
 async fn update_logs_in_the_avr_span() {
     let (logs, _guard) = LogBuffer::capture("denon_marantz=trace");
     let http = receiver_with_info_that_refuses_tone_control(AVR_X_INFO).await;
-    let avr = builder(&http, ReceiverType::AvrX).connect().await.unwrap();
+    let avr = fake_builder(&http, ReceiverType::AvrX)
+        .connect()
+        .await
+        .unwrap();
     let span = logs.span_of("request", 0, "avr");
     // The update tries again without tone control. That log is not inside an
     // HTTP request, so it is in the span only if `update` runs in it.
@@ -1287,7 +1295,10 @@ async fn update_logs_in_the_avr_span() {
 async fn refresh_logs_in_the_avr_span() {
     let (logs, _guard) = LogBuffer::capture("denon_marantz=trace");
     let http = avr_x_receiver_with_settings(AVR_X_SETTINGS_INFO, SettingsReplies::SlowFails).await;
-    let avr = builder(&http, ReceiverType::AvrX).connect().await.unwrap();
+    let avr = fake_builder(&http, ReceiverType::AvrX)
+        .connect()
+        .await
+        .unwrap();
     let span = logs.span_of("request", 0, "avr");
     // A refused settings read is only logged, outside an HTTP request, so it
     // is in the span only if `refresh` runs in it.
@@ -1351,7 +1362,7 @@ async fn a_receiver_from_stored_values_reads_the_settings() {
     let web = web_interface().await;
     let http = avr_x_receiver_with_info(AVR_X_SETTINGS_INFO).await;
     let info = connect_avr_x(&http, &web).await.info().clone();
-    let avr = known_avr_x(&web, info, config()).await;
+    let avr = known_avr_x(&web, info, test_http_config()).await;
     start_without_telnet(&avr).await;
     assert_eq!(settings_requests(&http).len(), 2);
     assert_eq!(
@@ -1369,7 +1380,7 @@ async fn stored_values_without_the_settings_queries_read_no_settings_and_are_cha
     let info = connect_avr_x(&http, &web).await.info().clone();
     let mut old = info.clone();
     old.queries.as_mut().unwrap().surround_parameter = false;
-    let avr = known_avr_x(&web, old, config()).await;
+    let avr = known_avr_x(&web, old, test_http_config()).await;
     let before = settings_requests(&http).len();
     let mut started = avr
         .start_with(StartOptions::new().telnet(false))
@@ -1450,7 +1461,7 @@ async fn a_start_while_telnet_connects_again_reads_the_settings_over_http() {
 #[tokio::test]
 async fn telnet_can_be_left_closed() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr
         .start_with(StartOptions::new().telnet(false))
         .await
@@ -1466,9 +1477,9 @@ async fn a_web_interface_that_does_not_answer_is_in_the_report() {
     let telnet = FakeTelnet::start().await;
     let http = avr_x_receiver().await;
     let avr = Arc::new(
-        builder(&http, ReceiverType::AvrX)
+        fake_builder(&http, ReceiverType::AvrX)
             .web_interface_port(port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .telnet_config(telnet_config(telnet.port))
             .connect()
             .await
@@ -1489,7 +1500,7 @@ async fn a_web_interface_that_does_not_answer_is_in_the_report() {
 #[tokio::test]
 async fn refresh_signal_with_telnet_asks_only_telnet() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     avr.start().await.unwrap().basic_synced().await;
     // The start asks for these too: wait for them, so that a second one
     // comes from the refresh.
@@ -1551,9 +1562,9 @@ async fn channels_page_reads(info: &'static [u8], answer: String) -> usize {
         Reply::Body(answer.clone().into_bytes())
     })
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX2016)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX2016)
         .web_interface_port(web.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -1619,9 +1630,9 @@ async fn refresh_signal_pages_keeps_the_channels_when_an_answer_leaves_them_out(
     )
     .await;
     let avr = Arc::new(
-        builder(&receiver, ReceiverType::AvrX2016)
+        fake_builder(&receiver, ReceiverType::AvrX2016)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .connect()
             .await
             .unwrap(),
@@ -1655,9 +1666,9 @@ async fn avr_without_signal_pages(info: &'static [u8]) -> (Fake, Avr) {
         Reply::Body(answer.clone().into_bytes())
     })
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX2016)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX2016)
         .web_interface_port(web.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -1729,11 +1740,11 @@ async fn stored_missing_sources_are_not_asked_again_with_known_values() {
     }
     let info = avr.info().clone();
     drop(avr);
-    // The probes of `builder` are not used with known values.
+    // The probes of `fake_builder` are not used with known values.
     let known = |missing| {
-        builder(&web, info.receiver_type)
+        fake_builder(&web, info.receiver_type)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .known(info.clone())
             .missing(missing)
     };
@@ -1748,11 +1759,11 @@ async fn stored_missing_sources_are_not_asked_again_with_known_values() {
     avr.refresh_signal_pages().await.unwrap();
     assert_eq!(web.requests().len(), before + 2);
     // A connect without known values starts with no missing source.
-    let avr = builder(&web, info.receiver_type)
+    let avr = fake_builder(&web, info.receiver_type)
         .probes(&[(info.receiver_type, info.port)])
         .description_port(info.port)
         .web_interface_port(web.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .missing(missing)
         .connect()
         .await
@@ -1780,7 +1791,7 @@ async fn refresh_signal_pages_asks_telnet_for_bt2020_after_a_change() {
 #[tokio::test]
 async fn refresh_signal_without_telnet_reads_only_the_pages() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     avr.refresh_signal().await.unwrap();
     assert!(avr.snapshot().device().signal.channels.input.is_some());
     assert_eq!(telnet.connections(), 0);
@@ -1790,9 +1801,9 @@ async fn refresh_signal_without_telnet_reads_only_the_pages() {
 async fn refresh_signal_is_an_error_if_nothing_can_be_asked() {
     let port = common::CLOSED_PORT;
     let http = avr_x_receiver().await;
-    let avr = builder(&http, ReceiverType::AvrX)
+    let avr = fake_builder(&http, ReceiverType::AvrX)
         .web_interface_port(port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -1817,7 +1828,7 @@ async fn a_failed_read_ends_the_start_and_telnet_stays_closed() {
     .await;
     let telnet = FakeTelnet::start().await;
     let avr = Arc::new(
-        builder(&http, ReceiverType::AvrX)
+        fake_builder(&http, ReceiverType::AvrX)
             .telnet_config(telnet_config(telnet.port))
             .connect()
             .await
@@ -1836,7 +1847,7 @@ async fn a_page_that_does_not_answer_is_only_that_page() {
     })
     .await;
     let telnet = FakeTelnet::start().await;
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr.start().await.unwrap();
     let report = started.basic_synced().await;
     // The web interface answered, so the report has the pages that were read.
@@ -1867,7 +1878,7 @@ async fn a_failed_start_keeps_a_telnet_connection_that_it_did_not_open() {
     .await;
     let telnet = FakeTelnet::start().await;
     let avr = Arc::new(
-        builder(&http, ReceiverType::AvrX)
+        fake_builder(&http, ReceiverType::AvrX)
             .telnet_config(telnet_config(telnet.port))
             .connect()
             .await
@@ -1895,9 +1906,9 @@ async fn refresh_signal_says_when_nothing_was_read() {
         .await
     };
     let http = avr_x_receiver().await;
-    let avr = builder(&http, ReceiverType::AvrX)
+    let avr = fake_builder(&http, ReceiverType::AvrX)
         .web_interface_port(web.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -1937,9 +1948,9 @@ async fn start_signal_reads(info: &'static [u8]) -> (PageStatus, String) {
     .await;
     let telnet = FakeTelnet::start().await;
     let avr = Arc::new(
-        builder(&receiver, ReceiverType::AvrX2016)
+        fake_builder(&receiver, ReceiverType::AvrX2016)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .telnet_config(telnet_config(telnet.port))
             .connect()
             .await
@@ -1987,9 +1998,9 @@ async fn the_channels_page_is_not_read_when_appcommand_gave_the_channels() {
     let receiver = common::receiver_with_audyssey(Some(answer), true).await;
     let telnet = FakeTelnet::start().await;
     let avr = Arc::new(
-        builder(&receiver, ReceiverType::AvrX2016)
+        fake_builder(&receiver, ReceiverType::AvrX2016)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .telnet_config(telnet_config(telnet.port))
             .connect()
             .await
@@ -2084,7 +2095,7 @@ async fn the_start_reads_the_video_page_first_and_appcommand0300_in_two_requests
 async fn a_web_interface_that_hangs_is_asked_for_two_pages_only() {
     let web = Fake::start(|_| Reply::Hang).await;
     let telnet = FakeTelnet::start().await;
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr.start().await.unwrap();
     let report = started.basic_synced().await;
     // Neither the video page nor the first page after it answered.
@@ -2107,7 +2118,7 @@ async fn a_second_start_after_a_video_page_404_stops_at_a_web_interface_that_han
         .await
     };
     let telnet = FakeTelnet::start().await;
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     {
         let mut started = avr.start().await.unwrap();
         let report = started.basic_synced().await;
@@ -2144,9 +2155,9 @@ async fn refresh_signal_pages_tells_an_unreachable_receiver_after_a_video_page_4
         )
         .await
     };
-    let avr = builder(&receiver, ReceiverType::AvrX2016)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX2016)
         .web_interface_port(web.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -2171,9 +2182,9 @@ async fn a_video_page_that_fails_with_500_is_asked_again() {
         move |_| Reply::Body(answer.clone().into_bytes()),
     )
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX2016)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX2016)
         .web_interface_port(web.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -2264,9 +2275,9 @@ async fn refresh_signal_uses_appcommand_for_the_channels() {
     let answer: &'static str = Box::leak(common::appcommand0300_answer("").into_boxed_str());
     let receiver = common::receiver_with_audyssey(Some(answer), true).await;
     let web = web_interface().await;
-    let avr = builder(&receiver, ReceiverType::AvrX2016)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX2016)
         .web_interface_port(web.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -2298,9 +2309,9 @@ async fn start_2016_receiver(answer: Option<&'static str>) -> FakeTelnet {
     let receiver = common::receiver_with_audyssey(answer, true).await;
     let telnet = FakeTelnet::start().await;
     let avr = Arc::new(
-        builder(&receiver, ReceiverType::AvrX2016)
+        fake_builder(&receiver, ReceiverType::AvrX2016)
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
             .telnet_config(telnet_config(telnet.port))
             .connect()
             .await
@@ -2355,9 +2366,9 @@ async fn the_start_checks_the_known_values() {
     let (http, web) = (avr_x_receiver().await, web_interface().await);
     let builder = || {
         Avr::builder("127.0.0.1")
-            .http_config(config())
+            .http_config(test_http_config())
             .web_interface_port(web.port)
-            .web_interface_config(config())
+            .web_interface_config(test_http_config())
     };
     let options = StartOptions::new().telnet(false);
     let read = Arc::new(
@@ -2372,7 +2383,7 @@ async fn the_start_checks_the_known_values() {
     let mut started = read.start_with(options).await.unwrap();
     assert!(matches!(started.info_check().await, InfoCheck::NotNeeded));
 
-    let same = known_avr_x(&web, info.clone(), config()).await;
+    let same = known_avr_x(&web, info.clone(), test_http_config()).await;
     let mut started = same.start_with(options).await.unwrap();
     assert!(matches!(started.info_check().await, InfoCheck::Same));
     // It keeps the result.
@@ -2380,7 +2391,7 @@ async fn the_start_checks_the_known_values() {
 
     let mut old = info.clone();
     old.friendly_name = "Old name".to_owned();
-    let changed = known_avr_x(&web, old, config()).await;
+    let changed = known_avr_x(&web, old, test_http_config()).await;
     let mut started = changed.start_with(options).await.unwrap();
     match started.info_check().await {
         InfoCheck::Changed(new) => assert_eq!(**new, info),
@@ -2392,13 +2403,13 @@ async fn the_start_checks_the_known_values() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_stop_before_the_check_of_known_values_fails_the_check() {
     let (http, web) = (avr_x_receiver().await, web_interface().await);
-    let info = builder(&http, ReceiverType::AvrX)
+    let info = fake_builder(&http, ReceiverType::AvrX)
         .connect()
         .await
         .unwrap()
         .info()
         .clone();
-    let avr = known_avr_x(&web, info, config()).await;
+    let avr = known_avr_x(&web, info, test_http_config()).await;
     let mut started = avr
         .start_with(StartOptions::new().telnet(false))
         .await
@@ -2420,7 +2431,7 @@ async fn a_stop_before_the_check_of_known_values_fails_the_check() {
 async fn a_stop_during_the_check_of_known_values_fails_the_check() {
     let (hang, web) = (Arc::new(AtomicBool::new(false)), web_interface().await);
     let http = avr_x_receiver_that_can_hang(Arc::clone(&hang)).await;
-    let info = builder(&http, ReceiverType::AvrX)
+    let info = fake_builder(&http, ReceiverType::AvrX)
         .connect()
         .await
         .unwrap()
@@ -2429,7 +2440,7 @@ async fn a_stop_during_the_check_of_known_values_fails_the_check() {
     // A long timeout, so that the stop comes before a timeout error.
     let http_config = HttpConfig {
         request_timeout: Duration::from_secs(10),
-        ..config()
+        ..test_http_config()
     };
     let avr = known_avr_x(&web, info, http_config).await;
     let mut started = avr
@@ -2461,13 +2472,13 @@ async fn a_stop_during_the_check_of_known_values_fails_the_check() {
 async fn the_check_of_known_values_comes_before_the_pages() {
     let http = avr_x_receiver().await;
     let web = Fake::start(|_| Reply::Hang).await;
-    let info = builder(&http, ReceiverType::AvrX)
+    let info = fake_builder(&http, ReceiverType::AvrX)
         .connect()
         .await
         .unwrap()
         .info()
         .clone();
-    let avr = known_avr_x(&web, info, config()).await;
+    let avr = known_avr_x(&web, info, test_http_config()).await;
     let mut started = avr
         .start_with(StartOptions::new().telnet(false))
         .await
@@ -2487,7 +2498,7 @@ async fn the_check_of_known_values_comes_before_the_pages() {
 #[tokio::test]
 async fn the_waits_can_be_called_again() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started(&web, &telnet).await;
+    let avr = started_avr(&web, &telnet).await;
     let mut started = avr
         .start_with(StartOptions::new().telnet_wait(Duration::from_millis(300)))
         .await

@@ -7,11 +7,11 @@ mod common;
 use common::{
     AUDIO_INFO_ONLY_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, Fake, LogBuffer, Reply,
     UPDATE_ANSWER, appcommand0300_answer, appcommand0300_item, appcommand0300_requests,
-    avr_x_receiver, avr_x_receiver_with_info, builder, config, friendly_name_answer,
+    avr_x_receiver, avr_x_receiver_with_info, fake_builder, friendly_name_answer,
     is_friendly_name_request, output_settings_item, receiver_with_audyssey,
     receiver_with_blank_ids, receiver_with_info_and_signal_answers,
     receiver_with_info_that_refuses_tone_control, receiver_with_signal_answers, src,
-    web_interface_with_pages,
+    test_http_config, web_interface_with_pages,
 };
 use denon_marantz::{Avr, Error, ListedQueries, PageStatus, TypeProof, UpdateMethod};
 use denon_marantz_proto::{
@@ -53,7 +53,7 @@ async fn old_receiver() -> Fake {
 }
 
 async fn connect(fake: &Fake, receiver_type: ReceiverType) -> Result<Avr, Error> {
-    builder(fake, receiver_type).connect().await
+    fake_builder(fake, receiver_type).connect().await
 }
 
 #[tokio::test]
@@ -291,7 +291,7 @@ async fn given_brand_is_used_without_a_description() {
         _ => Reply::Status(404),
     })
     .await;
-    let avr = builder(&fake, ReceiverType::AvrX)
+    let avr = fake_builder(&fake, ReceiverType::AvrX)
         .brand(Brand::Marantz)
         .connect()
         .await
@@ -327,7 +327,7 @@ async fn brand_code_is_used_without_a_description() {
 #[tokio::test]
 async fn brand_code_wins_over_the_given_brand() {
     let fake = receiver_with_brand_code("0").await;
-    let avr = builder(&fake, ReceiverType::AvrX)
+    let avr = fake_builder(&fake, ReceiverType::AvrX)
         .brand(Brand::Marantz)
         .connect()
         .await
@@ -348,7 +348,7 @@ async fn description_brand_wins_over_the_brand_code() {
 #[tokio::test]
 async fn unknown_brand_code_is_ignored() {
     let fake = receiver_with_brand_code("7").await;
-    let avr = builder(&fake, ReceiverType::AvrX)
+    let avr = fake_builder(&fake, ReceiverType::AvrX)
         .brand(Brand::Marantz)
         .connect()
         .await
@@ -359,7 +359,7 @@ async fn unknown_brand_code_is_ignored() {
 #[tokio::test]
 async fn description_brand_wins_over_the_given_one() {
     let fake = avr_x_receiver().await;
-    let avr = builder(&fake, ReceiverType::AvrX)
+    let avr = fake_builder(&fake, ReceiverType::AvrX)
         .brand(Brand::Marantz)
         .connect()
         .await
@@ -386,7 +386,7 @@ async fn description_is_tried_again_unless_it_timed_out() {
 async fn nothing_answering_is_an_error() {
     let port = common::CLOSED_PORT;
     let error = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .probes(&[(ReceiverType::AvrX, port)])
         .description_port(port)
         .connect()
@@ -540,9 +540,9 @@ async fn speaker_details_are_read_from_the_web_control_pages() {
         _ => Reply::Status(404),
     })
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web_interface.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -575,9 +575,9 @@ async fn a_missing_speaker_page_is_not_an_error() {
         _ => Reply::Status(404),
     })
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web_interface.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -596,9 +596,9 @@ async fn a_receiver_without_the_port_is_an_error_that_the_client_can_see() {
     let receiver = avr_x_receiver().await;
     // A port that nothing listens on.
     let port = common::CLOSED_PORT;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -623,9 +623,9 @@ async fn source_details_are_read_from_the_web_control_pages() {
         _ => Reply::Status(404),
     })
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web_interface.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -648,9 +648,9 @@ async fn source_details_are_read_from_the_web_control_pages() {
 async fn missing_source_pages_are_skipped_and_a_closed_port_is_an_error() {
     let receiver = avr_x_receiver().await;
     let web_interface = Fake::start(|_| Reply::Status(404)).await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web_interface.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -660,9 +660,9 @@ async fn missing_source_pages_are_skipped_and_a_closed_port_is_an_error() {
     assert!(avr.snapshot().device().sources.get(&src("MPLAY")).is_none());
 
     let port = common::CLOSED_PORT;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -685,9 +685,9 @@ async fn refused_and_unreadable_pages_are_reported_per_page() {
         _ => Reply::Status(404),
     })
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web_interface.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -755,9 +755,9 @@ async fn settings_availability_are_read_from_the_web_control_pages() {
             .map_or(Reply::Status(404), |(_, body)| Reply::Body(body.to_vec()))
     })
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web_interface.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -812,9 +812,9 @@ async fn setting_details_are_read_from_the_detail_pages() {
         _ => Reply::Status(404),
     })
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web_interface.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -865,9 +865,9 @@ async fn system_settings_are_read_from_the_web_control_page() {
         _ => Reply::Status(404),
     })
     .await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web_interface.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -898,9 +898,9 @@ macro_rules! fixture {
 async fn avr_with_web_interface(pages: &'static [(&'static str, &'static [u8])]) -> (Avr, Fake) {
     let receiver = avr_x_receiver().await;
     let web = web_interface_with_pages(pages).await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -1112,9 +1112,9 @@ async fn a_refused_web_interface_page_logs_in_the_avr_span() {
     let (logs, _guard) = LogBuffer::capture("denon_marantz=trace");
     let receiver = avr_x_receiver().await;
     let web_interface = Fake::start(|_| Reply::Status(500)).await;
-    let avr = builder(&receiver, ReceiverType::AvrX)
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
         .web_interface_port(web_interface.port)
-        .web_interface_config(config())
+        .web_interface_config(test_http_config())
         .connect()
         .await
         .unwrap();
@@ -1354,7 +1354,7 @@ async fn an_update_that_is_refused_with_tone_control_drops_it() {
     assert!(avr.missing_sources().tone_control);
     // A new connection with the stored sources does not ask it.
     let avr = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .known(avr.info().clone())
         .missing(avr.missing_sources())
         .connect()
@@ -1446,7 +1446,7 @@ async fn known_values_connect_without_a_request() {
         .clone();
     let before = fake.seen.lock().unwrap().len();
     let avr = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .known(info.clone())
         .connect()
         .await
@@ -1468,7 +1468,7 @@ async fn known_values_keep_the_firmware_and_the_absent_values() {
         .clone();
     info.absent = QuerySet::EMPTY.with(Query::AudioDelay);
     let avr = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .known(info.clone())
         .connect()
         .await
@@ -1481,7 +1481,7 @@ async fn known_values_keep_the_firmware_and_the_absent_values() {
     assert_eq!(avr.verify().await.unwrap(), None);
     // The builder value replaces the known one.
     let avr = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .known(info)
         .absent(QuerySet::EMPTY)
         .connect()
@@ -1500,7 +1500,7 @@ async fn verify_logs_in_the_avr_span() {
         .info()
         .clone();
     let avr = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .known(info)
         .connect()
         .await
@@ -1531,7 +1531,7 @@ async fn verify_gives_the_values_that_changed() {
     old.zone_count = Some(1);
     old.host = "not used".to_owned();
     let avr = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .known(old)
         .connect()
         .await
@@ -1553,7 +1553,7 @@ async fn verify_keeps_what_only_the_description_gives() {
     known.model_name = Some("Stored model".to_owned());
     known.serial_number = None;
     let avr = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .known(known)
         .connect()
         .await
@@ -1572,7 +1572,7 @@ async fn verify_reports_a_receiver_that_does_not_answer() {
     // Nothing listens on this port.
     info.port = 9;
     let avr = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .known(info)
         .connect()
         .await
@@ -1591,7 +1591,7 @@ async fn verify_does_not_report_a_device_information_that_fails() {
     let failing = Fake::start(|_| Reply::Status(500)).await;
     info.port = failing.port;
     let avr = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .known(info)
         .connect()
         .await

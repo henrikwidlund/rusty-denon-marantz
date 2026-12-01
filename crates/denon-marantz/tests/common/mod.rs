@@ -19,7 +19,7 @@ pub(crate) fn src(name: &str) -> Source {
 }
 
 /// Short timeouts and no pacing, so that tests are quick.
-pub(crate) fn config() -> HttpConfig {
+pub(crate) fn test_http_config() -> HttpConfig {
     HttpConfig {
         connect_timeout: Duration::from_millis(500),
         request_timeout: Duration::from_millis(500),
@@ -176,10 +176,10 @@ async fn read_request(socket: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<Se
         buffer.extend_from_slice(&chunk[..read]);
     };
     let head = String::from_utf8_lossy(&buffer[..head_end]).into_owned();
-    let mut lines = head.lines();
-    let mut first = lines.next()?.split(' ');
+    let mut head_lines = head.lines();
+    let mut first = head_lines.next()?.split(' ');
     let (method, path) = (first.next()?.to_owned(), first.next()?.to_owned());
-    let length = lines
+    let length = head_lines
         .filter_map(|line| line.split_once(':'))
         .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
         .and_then(|(_, value)| value.trim().parse::<usize>().ok())
@@ -764,9 +764,9 @@ pub(crate) fn bodies_after(fake: &Fake, known: usize, keep: impl Fn(&Seen) -> bo
 
 /// The settings for an `Avr` that talks to `fake`, with no pause after a
 /// command.
-pub(crate) fn builder(fake: &Fake, receiver_type: ReceiverType) -> AvrBuilder {
+pub(crate) fn fake_builder(fake: &Fake, receiver_type: ReceiverType) -> AvrBuilder {
     let builder = Avr::builder("127.0.0.1")
-        .http_config(config())
+        .http_config(test_http_config())
         .background_pause(Duration::ZERO)
         .probes(&[(receiver_type, fake.port)])
         .description_port(fake.port);

@@ -7,17 +7,17 @@ mod common;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use common::{CLOSED_PORT, Fake, Reply, config};
+use common::{CLOSED_PORT, Fake, Reply, test_http_config};
 use denon_marantz::{Error, HttpClient, HttpConfig, Pacing};
 
-fn client(fake: &Fake, config: HttpConfig) -> HttpClient {
+fn fake_client(fake: &Fake, config: HttpConfig) -> HttpClient {
     HttpClient::new("127.0.0.1", fake.port, config).unwrap()
 }
 
 #[tokio::test]
 async fn get_returns_the_body() {
     let fake = Fake::start(|_| Reply::Body(b"<rx/>".to_vec())).await;
-    let body = client(&fake, config())
+    let body = fake_client(&fake, test_http_config())
         .get("/goform/Deviceinfo.xml")
         .await
         .unwrap();
@@ -34,7 +34,7 @@ async fn get_returns_the_body() {
 async fn post_sends_the_body() {
     let fake = Fake::start(|seen| Reply::Body(seen.body.clone())).await;
     let sent = Bytes::from_static(b"<tx><cmd id=\"1\">GetECO</cmd></tx>");
-    let body = client(&fake, config())
+    let body = fake_client(&fake, test_http_config())
         .post("/goform/AppCommand.xml", sent.clone())
         .await
         .unwrap();
@@ -47,7 +47,7 @@ async fn post_sends_the_body() {
 #[tokio::test]
 async fn query_in_the_path_is_sent() {
     let fake = Fake::start(|_| Reply::Body(Vec::new())).await;
-    client(&fake, config())
+    fake_client(&fake, test_http_config())
         .get("/goform/formMainZone_MainZoneXml.xml?ZoneName=ZONE2")
         .await
         .unwrap();
@@ -60,7 +60,7 @@ async fn query_in_the_path_is_sent() {
 #[tokio::test]
 async fn connections_are_reused() {
     let fake = Fake::start(|_| Reply::Body(b"x".to_vec())).await;
-    let client = client(&fake, config());
+    let client = fake_client(&fake, test_http_config());
     for _ in 0..4 {
         client.get("/a").await.unwrap();
     }
@@ -76,7 +76,7 @@ async fn error_status_is_an_error() {
         _ => Reply::Status(404),
     })
     .await;
-    let client = client(&fake, config());
+    let client = fake_client(&fake, test_http_config());
     let error = client.get("/missing").await.unwrap_err();
     assert!(
         matches!(error, Error::Status { status: 404, .. }),
@@ -104,7 +104,10 @@ async fn error_status_is_an_error() {
 async fn silence_is_a_timeout() {
     let fake = Fake::start(|_| Reply::Hang).await;
     let started = Instant::now();
-    let error = client(&fake, config()).get("/slow").await.unwrap_err();
+    let error = fake_client(&fake, test_http_config())
+        .get("/slow")
+        .await
+        .unwrap_err();
     assert!(error.is_timeout(), "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(3));
     assert!(error.request().unwrap().contains("/slow"));
@@ -113,7 +116,10 @@ async fn silence_is_a_timeout() {
 #[tokio::test]
 async fn a_connection_closed_before_the_answer_is_a_network_error() {
     let fake = Fake::start(|_| Reply::Close).await;
-    let error = client(&fake, config()).get("/x").await.unwrap_err();
+    let error = fake_client(&fake, test_http_config())
+        .get("/x")
+        .await
+        .unwrap_err();
     assert!(error.is_network(), "{error:?}");
     assert!(error.is_unreachable());
 }
@@ -121,7 +127,10 @@ async fn a_connection_closed_before_the_answer_is_a_network_error() {
 #[tokio::test]
 async fn garbage_is_an_invalid_response() {
     let fake = Fake::start(|_| Reply::Raw(b"this is not http\r\n\r\n".to_vec())).await;
-    let error = client(&fake, config()).get("/x").await.unwrap_err();
+    let error = fake_client(&fake, test_http_config())
+        .get("/x")
+        .await
+        .unwrap_err();
     assert!(error.is_invalid_response(), "{error:?}");
 }
 
@@ -132,7 +141,10 @@ async fn a_body_that_ends_early_is_a_network_error() {
         Reply::Raw(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort".to_vec())
     })
     .await;
-    let error = client(&fake, config()).get("/x").await.unwrap_err();
+    let error = fake_client(&fake, test_http_config())
+        .get("/x")
+        .await
+        .unwrap_err();
     assert!(error.is_network(), "{error:?}");
     assert!(error.is_unreachable());
 }
@@ -140,7 +152,10 @@ async fn a_body_that_ends_early_is_a_network_error() {
 #[tokio::test]
 async fn a_forbidden_page_is_its_own_error() {
     let fake = Fake::start(|_| Reply::Status(403)).await;
-    let error = client(&fake, config()).get("/x").await.unwrap_err();
+    let error = fake_client(&fake, test_http_config())
+        .get("/x")
+        .await
+        .unwrap_err();
     assert!(matches!(error, Error::Forbidden { .. }), "{error:?}");
     assert!(error.is_status());
     assert!(!error.is_unreachable());
@@ -148,7 +163,7 @@ async fn a_forbidden_page_is_its_own_error() {
 
 #[tokio::test]
 async fn refused_connection_is_a_network_error() {
-    let client = HttpClient::new("127.0.0.1", CLOSED_PORT, config()).unwrap();
+    let client = HttpClient::new("127.0.0.1", CLOSED_PORT, test_http_config()).unwrap();
     let error = client.get("/x").await.unwrap_err();
     // Windows reports a refused connection after about two seconds, so the
     // short timeout of the test can come first.
@@ -163,9 +178,9 @@ async fn large_answers_are_refused() {
     let fake = Fake::start(|_| Reply::Body(vec![b'a'; 2000])).await;
     let small = HttpConfig {
         max_response_bytes: 1000,
-        ..config()
+        ..test_http_config()
     };
-    let error = client(&fake, small).get("/big").await.unwrap_err();
+    let error = fake_client(&fake, small).get("/big").await.unwrap_err();
     assert!(
         matches!(error, Error::ResponseTooLarge { limit: 1000, .. }),
         "{error:?}"
@@ -174,9 +189,12 @@ async fn large_answers_are_refused() {
 
     let ok = HttpConfig {
         max_response_bytes: 2000,
-        ..config()
+        ..test_http_config()
     };
-    assert_eq!(client(&fake, ok).get("/big").await.unwrap().len(), 2000);
+    assert_eq!(
+        fake_client(&fake, ok).get("/big").await.unwrap().len(),
+        2000
+    );
 }
 
 #[tokio::test]
@@ -186,9 +204,9 @@ async fn requests_are_spaced_by_the_pacer() {
         pacing: Pacing::Fixed {
             interval: Duration::from_millis(100),
         },
-        ..config()
+        ..test_http_config()
     };
-    let client = client(&fake, paced);
+    let client = fake_client(&fake, paced);
     let started = Instant::now();
     for _ in 0..4 {
         client.get("/x").await.unwrap();
@@ -203,11 +221,11 @@ async fn requests_are_spaced_by_the_pacer() {
 #[tokio::test]
 async fn invalid_host_and_path_are_errors() {
     assert!(matches!(
-        HttpClient::new("bad host", 80, config()),
+        HttpClient::new("bad host", 80, test_http_config()),
         Err(Error::InvalidRequest(text)) if text.starts_with(r#"host "bad host": "#)
     ));
     let fake = Fake::start(|_| Reply::Body(Vec::new())).await;
-    let error = client(&fake, config())
+    let error = fake_client(&fake, test_http_config())
         .get("no slash \n")
         .await
         .unwrap_err();
@@ -222,12 +240,12 @@ async fn invalid_host_and_path_are_errors() {
 
 #[tokio::test]
 async fn ipv6_hosts_are_accepted() {
-    let client = HttpClient::new("::1", 8080, config()).unwrap();
+    let client = HttpClient::new("::1", 8080, test_http_config()).unwrap();
     assert_eq!(client.authority(), "[::1]:8080");
-    let client = HttpClient::new("[::1]", 80, config()).unwrap();
+    let client = HttpClient::new("[::1]", 80, test_http_config()).unwrap();
     assert_eq!(client.authority(), "[::1]:80");
     assert_eq!(
-        HttpClient::new("denon.local", 80, config())
+        HttpClient::new("denon.local", 80, test_http_config())
             .unwrap()
             .authority(),
         "denon.local:80"
@@ -243,7 +261,7 @@ async fn parsed_answers() {
         _ => Reply::Body(b"<Device_Info><ModelName>AVR-X1</ModelName></Device_Info>".to_vec()),
     })
     .await;
-    let client = client(&fake, config());
+    let client = fake_client(&fake, test_http_config());
     let parse = |body: &[u8]| {
         DeviceInfo::parse(body).map(|info| info.model_name.map(std::borrow::Cow::into_owned))
     };
@@ -264,7 +282,7 @@ async fn parsed_answers() {
 
     // Errors of the request come before the parser.
     let closed = Fake::start(|_| Reply::Status(404)).await;
-    let error = self::client(&closed, config())
+    let error = fake_client(&closed, test_http_config())
         .get_parsed("/info", parse)
         .await
         .unwrap_err();
@@ -274,7 +292,7 @@ async fn parsed_answers() {
 #[tokio::test]
 async fn parsed_post_answers() {
     let fake = Fake::start(|seen| Reply::Body(seen.body.clone())).await;
-    let length = client(&fake, config())
+    let length = fake_client(&fake, test_http_config())
         .post_parsed(
             "/goform/AppCommand.xml",
             Bytes::from_static(b"<tx/>"),
@@ -283,7 +301,7 @@ async fn parsed_post_answers() {
         .await
         .unwrap();
     assert_eq!(length, 5);
-    let error = client(&fake, config())
+    let error = fake_client(&fake, test_http_config())
         .post_parsed(
             "/goform/AppCommand.xml",
             Bytes::from_static(b"<tx"),
@@ -303,7 +321,7 @@ fn retrying(connect_retry: Duration) -> HttpConfig {
         connect_timeout: Duration::from_millis(100),
         request_timeout: Duration::from_secs(3),
         connect_retry,
-        ..config()
+        ..test_http_config()
     }
 }
 
@@ -369,7 +387,7 @@ async fn connect_retry_ends_at_its_limit() {
 #[tokio::test]
 async fn a_request_that_was_sent_is_not_sent_again() {
     let fake = Fake::start(|_| Reply::Close).await;
-    let error = client(&fake, retrying(Duration::from_secs(2)))
+    let error = fake_client(&fake, retrying(Duration::from_secs(2)))
         .post("/goform/AppCommand.xml", Bytes::from_static(b"<tx/>"))
         .await
         .unwrap_err();
@@ -394,9 +412,15 @@ async fn only_a_connection_that_was_not_opened_is_not_sent() {
         .unwrap_err();
     assert!(refused.is_not_sent(), "{refused:?}");
     let closed = Fake::start(|_| Reply::Close).await;
-    let error = client(&closed, config()).get("/x").await.unwrap_err();
+    let error = fake_client(&closed, test_http_config())
+        .get("/x")
+        .await
+        .unwrap_err();
     assert!(!error.is_not_sent(), "{error:?}");
     let silent = Fake::start(|_| Reply::Hang).await;
-    let error = client(&silent, config()).get("/x").await.unwrap_err();
+    let error = fake_client(&silent, test_http_config())
+        .get("/x")
+        .await
+        .unwrap_err();
     assert!(error.is_timeout() && !error.is_not_sent(), "{error:?}");
 }

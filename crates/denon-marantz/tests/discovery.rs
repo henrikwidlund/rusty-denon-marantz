@@ -17,7 +17,7 @@ use denon_marantz_proto::{Brand, ReceiverType};
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// Settings that search the fake ports and wait a short time.
-fn config(ssdp: &FakeSsdp, http: &Fake) -> DiscoveryConfig {
+fn search_config(ssdp: &FakeSsdp, http: &Fake) -> DiscoveryConfig {
     DiscoveryConfig {
         wait: Duration::from_millis(300),
         interfaces: Some(vec![LOOPBACK]),
@@ -35,7 +35,7 @@ fn location(http: &Fake) -> String {
 async fn a_receiver_that_answers_is_found() {
     let http = avr_x_receiver().await;
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
-    let found = discover(&config(&ssdp, &http)).await.unwrap();
+    let found = discover(&search_config(&ssdp, &http)).await.unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     let receiver = &found[0];
     assert_eq!(receiver.host, "127.0.0.1");
@@ -67,7 +67,7 @@ async fn a_receiver_that_answers_is_found() {
 async fn blank_ids_are_none() {
     let http = receiver_with_blank_ids().await;
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
-    let found = discover(&config(&ssdp, &http)).await.unwrap();
+    let found = discover(&search_config(&ssdp, &http)).await.unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].serial_number, None);
     assert_eq!(found[0].mac_address, None);
@@ -78,7 +78,7 @@ async fn several_answers_for_one_receiver_give_one_result() {
     let http = avr_x_receiver().await;
     let answer = ssdp_answer(&location(&http));
     let ssdp = FakeSsdp::start(vec![answer.clone(), answer]).await;
-    let found = discover(&config(&ssdp, &http)).await.unwrap();
+    let found = discover(&search_config(&ssdp, &http)).await.unwrap();
     // Two answers for each of the three searches.
     assert_eq!(found.len(), 1, "{found:?}");
     // The description and the device information were fetched once.
@@ -90,7 +90,7 @@ async fn several_answers_for_one_receiver_give_one_result() {
 async fn nothing_that_answers_gives_an_empty_list() {
     let http = avr_x_receiver().await;
     let ssdp = FakeSsdp::start(Vec::new()).await;
-    assert_eq!(discover(&config(&ssdp, &http)).await.unwrap(), []);
+    assert_eq!(discover(&search_config(&ssdp, &http)).await.unwrap(), []);
 }
 
 #[tokio::test]
@@ -107,7 +107,7 @@ async fn datagrams_that_are_not_answers_are_ignored() {
         ssdp_answer("not a url"),
     ];
     let ssdp = FakeSsdp::start(answers).await;
-    assert_eq!(discover(&config(&ssdp, &http)).await.unwrap(), []);
+    assert_eq!(discover(&search_config(&ssdp, &http)).await.unwrap(), []);
     assert!(http.requests().is_empty(), "{:?}", http.requests());
 }
 
@@ -119,7 +119,7 @@ async fn a_strict_policy_needs_the_address_of_the_sender() {
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&other)]).await;
     let strict = DiscoveryConfig {
         locations: LocationPolicy::SameHost,
-        ..config(&ssdp, &http)
+        ..search_config(&ssdp, &http)
     };
     assert_eq!(discover(&strict).await.unwrap(), []);
     assert!(http.requests().is_empty(), "{:?}", http.requests());
@@ -127,7 +127,7 @@ async fn a_strict_policy_needs_the_address_of_the_sender() {
     let same = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
     let strict = DiscoveryConfig {
         locations: LocationPolicy::SameHost,
-        ..config(&same, &http)
+        ..search_config(&same, &http)
     };
     assert_eq!(discover(&strict).await.unwrap().len(), 1);
 }
@@ -148,17 +148,20 @@ async fn other_devices_are_left_out() {
     })
     .await;
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&other_maker))]).await;
-    assert_eq!(discover(&config(&ssdp, &other_maker)).await.unwrap(), []);
+    assert_eq!(
+        discover(&search_config(&ssdp, &other_maker)).await.unwrap(),
+        []
+    );
 
     // A Denon device that says that it is not an AV receiver.
     let speaker = avr_x_receiver_with_info(SOUND_BAR_INFO).await;
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&speaker))]).await;
-    assert_eq!(discover(&config(&ssdp, &speaker)).await.unwrap(), []);
+    assert_eq!(discover(&search_config(&ssdp, &speaker)).await.unwrap(), []);
 
     // A page that is not there: nothing to read.
     let missing = Fake::start(|_| Reply::Status(404)).await;
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&missing))]).await;
-    assert_eq!(discover(&config(&ssdp, &missing)).await.unwrap(), []);
+    assert_eq!(discover(&search_config(&ssdp, &missing)).await.unwrap(), []);
 }
 
 #[tokio::test]
@@ -166,7 +169,7 @@ async fn a_receiver_with_a_category_or_without_device_information_is_kept() {
     let with_category = avr_x_receiver_with_info(AV_RECEIVER_INFO).await;
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&with_category))]).await;
     assert_eq!(
-        discover(&config(&ssdp, &with_category))
+        discover(&search_config(&ssdp, &with_category))
             .await
             .unwrap()
             .len(),
@@ -180,7 +183,10 @@ async fn a_receiver_with_a_category_or_without_device_information_is_kept() {
     })
     .await;
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
-    assert_eq!(discover(&config(&ssdp, &http)).await.unwrap().len(), 1);
+    assert_eq!(
+        discover(&search_config(&ssdp, &http)).await.unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -191,13 +197,13 @@ async fn an_address_that_cannot_send_is_skipped() {
     let bad = Ipv4Addr::new(203, 0, 113, 1);
     let mixed = DiscoveryConfig {
         interfaces: Some(vec![bad, LOOPBACK]),
-        ..config(&ssdp, &http)
+        ..search_config(&ssdp, &http)
     };
     assert_eq!(discover(&mixed).await.unwrap().len(), 1);
 
     let only_bad = DiscoveryConfig {
         interfaces: Some(vec![bad]),
-        ..config(&ssdp, &http)
+        ..search_config(&ssdp, &http)
     };
     let error = discover(&only_bad).await.unwrap_err();
     assert!(matches!(error, Error::Network { .. }), "{error:?}");
@@ -210,7 +216,7 @@ async fn no_addresses_to_search_from_is_an_empty_list() {
     let ssdp = FakeSsdp::start(Vec::new()).await;
     let none = DiscoveryConfig {
         interfaces: Some(Vec::new()),
-        ..config(&ssdp, &http)
+        ..search_config(&ssdp, &http)
     };
     assert_eq!(discover(&none).await.unwrap(), []);
     assert_eq!(ssdp.requests(), Vec::<String>::new());
@@ -222,7 +228,7 @@ async fn a_search_until_a_match_ends_when_the_receiver_is_found() {
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
     let long = DiscoveryConfig {
         wait: Duration::from_secs(30),
-        ..config(&ssdp, &http)
+        ..search_config(&ssdp, &http)
     };
     let started = Instant::now();
     let found = discover_until(&long, |r| r.mac_address.as_deref() == Some("0123456789AB"))
@@ -241,7 +247,7 @@ async fn a_search_until_a_match_ends_when_the_receiver_is_found() {
 async fn a_search_until_a_match_without_a_match_is_a_normal_search_with_its_errors() {
     let http = avr_x_receiver().await;
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
-    let config = config(&ssdp, &http);
+    let config = search_config(&ssdp, &http);
     let started = Instant::now();
     let found = discover_until(&config, |r| r.serial_number.as_deref() == Some("other"))
         .await

@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use common::{
     AUDIO_INFO_ONLY_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO, Fake,
-    LogBuffer, Reply, avr_x_receiver_with_pages, bodies_after, builder, config, contains,
+    LogBuffer, Reply, avr_x_receiver_with_pages, bodies_after, contains, fake_builder,
     friendly_name_answer, is_friendly_name_request, output_settings_item, quick_follow_up,
-    update_answer_for, wait_until,
+    test_http_config, update_answer_for, wait_until,
 };
 use denon_marantz::proto::{HdmiOutput, SoundSettingValue, TUNER_STATUS_PATH, TunerCommand};
 use denon_marantz::{
@@ -44,7 +44,7 @@ async fn receiver() -> Fake {
 }
 
 async fn connect(fake: &Fake, follow_up: Option<FollowUpRead>) -> Avr {
-    builder(fake, ReceiverType::AvrX)
+    fake_builder(fake, ReceiverType::AvrX)
         .follow_up_read(follow_up)
         .connect()
         .await
@@ -434,7 +434,7 @@ async fn the_follow_up_settings_are_checked() {
         retry_every: Duration::from_secs(1),
         retries: 1,
     };
-    let error = builder(&fake, ReceiverType::AvrX)
+    let error = fake_builder(&fake, ReceiverType::AvrX)
         .follow_up_read(Some(bad))
         .connect()
         .await
@@ -446,12 +446,12 @@ async fn the_follow_up_settings_are_checked() {
 async fn a_command_goes_before_the_reads_that_wait() {
     let fake = receiver().await;
     let avr = Arc::new(
-        builder(&fake, ReceiverType::AvrX)
+        fake_builder(&fake, ReceiverType::AvrX)
             .http_config(HttpConfig {
                 pacing: Pacing::Fixed {
                     interval: Duration::from_millis(300),
                 },
-                ..config()
+                ..test_http_config()
             })
             .follow_up_read(None)
             .connect()
@@ -487,7 +487,7 @@ async fn a_command_goes_before_the_reads_that_wait() {
 #[tokio::test]
 async fn a_read_waits_for_the_pause_after_a_command() {
     let fake = receiver().await;
-    let avr = builder(&fake, ReceiverType::AvrX)
+    let avr = fake_builder(&fake, ReceiverType::AvrX)
         .background_pause(Duration::from_millis(200))
         .follow_up_read(None)
         .connect()
@@ -506,7 +506,7 @@ async fn a_read_waits_for_the_pause_after_a_command() {
 #[tokio::test]
 async fn a_key_that_is_held_down_is_read_before_it_is_released() {
     let fake = receiver().await;
-    let avr = builder(&fake, ReceiverType::AvrX)
+    let avr = fake_builder(&fake, ReceiverType::AvrX)
         .background_pause(Duration::from_millis(300))
         .follow_up_read(Some(quick_follow_up()))
         .connect()

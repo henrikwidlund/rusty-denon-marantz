@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{CLOSED_PORT, Fake, OTHER_CLOSED_PORT, Reply, config};
+use common::{CLOSED_PORT, Fake, OTHER_CLOSED_PORT, Reply, test_http_config};
 use denon_marantz::{TypeProof, identify_on};
 use denon_marantz_proto::ReceiverType;
 
@@ -27,7 +27,7 @@ async fn first_avr_x_answer_wins() {
         (ReceiverType::AvrX, old.port),
     ];
     let started = std::time::Instant::now();
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::AvrX);
@@ -37,7 +37,7 @@ async fn first_avr_x_answer_wins() {
     assert!(found.device_info.dirac_live);
     assert_eq!(found.type_proof, TypeProof::Read);
     // The silent port is not waited for.
-    assert!(started.elapsed() < config().request_timeout);
+    assert!(started.elapsed() < test_http_config().request_timeout);
 }
 
 #[tokio::test]
@@ -47,7 +47,7 @@ async fn first_type_on_a_port_is_used() {
         (ReceiverType::AvrX2016, fake.port),
         (ReceiverType::AvrX, fake.port),
     ];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::AvrX2016);
@@ -58,7 +58,7 @@ async fn first_type_on_a_port_is_used() {
 async fn one_probe_sends_one_request() {
     let fake = Fake::start(|_| Reply::Body(AVR_X_INFO.to_vec())).await;
     let candidates = [(ReceiverType::AvrX2016, fake.port)];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::AvrX2016);
@@ -73,7 +73,7 @@ async fn old_receiver_on_a_shared_port_keeps_its_device_info() {
         (ReceiverType::AvrX, fake.port),
         (ReceiverType::Avr, fake.port),
     ];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::Avr);
@@ -90,7 +90,7 @@ async fn falls_back_to_the_next_port() {
         (ReceiverType::AvrX2016, CLOSED_PORT),
         (ReceiverType::AvrX, open.port),
     ];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::AvrX);
@@ -104,7 +104,7 @@ async fn old_model_page_means_avr() {
         (ReceiverType::AvrX2016, fake.port),
         (ReceiverType::AvrX, fake.port),
     ];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::Avr);
@@ -119,7 +119,7 @@ async fn old_model_page_means_avr() {
 async fn http_errors_mean_avr() {
     let fake = Fake::start(|_| Reply::Status(404)).await;
     let candidates = [(ReceiverType::AvrX, fake.port)];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::Avr);
@@ -134,7 +134,7 @@ async fn server_errors_prove_nothing() {
         (ReceiverType::AvrX2016, new.port),
         (ReceiverType::AvrX, old.port),
     ];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::Avr);
@@ -145,7 +145,7 @@ async fn server_errors_prove_nothing() {
 async fn other_html_proves_nothing() {
     let fake = Fake::start(|_| Reply::Body(b"<html><body>Login</body></html>".to_vec())).await;
     let candidates = [(ReceiverType::AvrX, fake.port)];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.type_proof, TypeProof::Failed);
@@ -159,7 +159,7 @@ async fn avr_x_on_one_port_is_read_after_a_redirect_on_another() {
         (ReceiverType::AvrX2016, new.port),
         (ReceiverType::AvrX, old.port),
     ];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::AvrX2016);
@@ -174,7 +174,7 @@ async fn old_model_page_on_one_port_wins_over_an_error_on_another() {
         (ReceiverType::AvrX2016, new.port),
         (ReceiverType::AvrX, old.port),
     ];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::Avr);
@@ -188,7 +188,7 @@ async fn old_model_page_wins_over_no_answer_on_another_port() {
         (ReceiverType::AvrX2016, CLOSED_PORT),
         (ReceiverType::AvrX, old.port),
     ];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::Avr);
@@ -202,7 +202,7 @@ async fn no_answer_on_one_port_and_an_error_on_another_proves_nothing() {
         (ReceiverType::AvrX2016, CLOSED_PORT),
         (ReceiverType::AvrX, old.port),
     ];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::Avr);
@@ -213,7 +213,7 @@ async fn no_answer_on_one_port_and_an_error_on_another_proves_nothing() {
 async fn device_info_of_an_old_receiver_is_kept() {
     let fake = Fake::start(|_| Reply::Body(OLD_INFO.to_vec())).await;
     let candidates = [(ReceiverType::AvrX, fake.port)];
-    let found = identify_on("127.0.0.1", &candidates, config())
+    let found = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap();
     assert_eq!(found.receiver_type, ReceiverType::Avr);
@@ -228,7 +228,7 @@ async fn nothing_answering_is_an_error() {
         (ReceiverType::AvrX2016, CLOSED_PORT),
         (ReceiverType::AvrX, OTHER_CLOSED_PORT),
     ];
-    let error = identify_on("127.0.0.1", &candidates, config())
+    let error = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap_err();
     // Windows reports a refused connection after about two seconds, so the
@@ -243,7 +243,7 @@ async fn nothing_answering_is_an_error() {
 async fn silence_is_a_timeout_error() {
     let fake = Fake::start(|_| Reply::Hang).await;
     let candidates = [(ReceiverType::AvrX, fake.port)];
-    let error = identify_on("127.0.0.1", &candidates, config())
+    let error = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap_err();
     assert!(error.is_timeout(), "{error:?}");
