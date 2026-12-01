@@ -122,7 +122,8 @@ pub enum Error {
     NothingRead,
     /// The library does not know the code of this sound mode of the list, so
     /// nothing was sent. Select it with the code, see
-    /// `ZoneControl::select_sound_mode`.
+    /// `ZoneControl::select_sound_mode`. All Zone Stereo has no sound mode
+    /// code: use `Command::AllZoneStereo`.
     #[error("the library has no code for the sound mode {0}")]
     UnknownSoundMode(String),
     /// The task of a start was stopped before it was finished, by
@@ -194,6 +195,11 @@ pub enum Error {
     /// sent.
     #[error("the reference level offset needs Dynamic EQ to be on")]
     DynamicEqOff,
+    /// The Auro settings work only in the Auro-3D and Auro 2D Surround sound
+    /// modes. The receiver ignores them in other modes. Nothing was sent.
+    /// Select an Auro sound mode first.
+    #[error("Auro settings are ignored outside the Auro sound modes")]
+    AuroBlockedBySoundMode,
     /// The Dirac Live slot is not 1, 2 or 3.
     #[error("Dirac slot {0} is not 1, 2 or 3")]
     DiracSlotOutOfRange(u8),
@@ -293,6 +299,7 @@ impl Error {
             | Self::ToneControlBlocked(_)
             | Self::DynamicEqOff
             | Self::AudysseyBlockedByDirac
+            | Self::AuroBlockedBySoundMode
             | Self::DiracSlotOutOfRange(_)
             | Self::UnknownDiracSlot(_)
             | Self::UnknownSoundMode(_)
@@ -363,13 +370,17 @@ impl Error {
     }
 
     /// Returns true if the receiver is in a state that does not allow the
-    /// setting: tone control, Audyssey or the reference level offset. Nothing
-    /// was sent. The error names the reason. Change the other setting first.
+    /// setting: tone control, Audyssey, the reference level offset or the
+    /// Auro settings. Nothing was sent. The error names the reason. Change
+    /// the other setting first.
     #[must_use]
     pub const fn is_blocked(&self) -> bool {
         matches!(
             self,
-            Self::ToneControlBlocked(_) | Self::AudysseyBlockedByDirac | Self::DynamicEqOff
+            Self::ToneControlBlocked(_)
+                | Self::AudysseyBlockedByDirac
+                | Self::DynamicEqOff
+                | Self::AuroBlockedBySoundMode
         )
     }
 
@@ -656,6 +667,7 @@ mod tests {
         assert!(blocked.is_blocked() && !blocked.is_invalid_input());
         assert!(Error::AudysseyBlockedByDirac.is_blocked());
         assert!(Error::DynamicEqOff.is_blocked());
+        assert!(Error::AuroBlockedBySoundMode.is_blocked());
         assert!(Error::PresetFormUnknown.is_state_unknown());
         assert!(Error::ToggleStateUnknown(Toggle::GraphicEq).is_state_unknown());
         assert!(

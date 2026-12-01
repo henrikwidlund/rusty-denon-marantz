@@ -20,15 +20,16 @@ use denon_marantz::{
 };
 use denon_marantz_proto::telnet::{Event, EventZone, group_queries, is_query_line, state_queries};
 use denon_marantz_proto::{
-    AudioRestorer, AudysseyDsx, AutoStandby, BluetoothOutputMode, Brand, Channel, ChannelLevel,
-    DabDrc, DabStationOrder, DeviceFeature, DeviceFeatures, DigitalCodec, DimmerMode, DiracFilter,
-    DynamicCompression, DynamicVolume, EcoMode, FrontSpeakers, HdRadioBand, HdTuningMode,
-    HdmiAudioDecode, HdmiOutput, HdmiUpscaler, Illumination, InputMode, MultiEq, MuteLevel,
-    NoiseReduction, PanelLock, PictureMode, PliizHeightGain, Power, PowerOnVolume, PresetForm,
-    ProLogicMode, ReceiverType, ReferenceLevelOffset, RemoteKey, RoomSize, Setting, Sleep,
-    SoundSettingValue, SpeakerPreset, SpecGeneration, SurroundBackMode, ToneLevel, Trigger,
-    TunerBand, TunerBands, TunerFrequency, TunerInfo, TunerMode, ValueRange, VideoProcessingMode,
-    Volume, VolumeDisplay, VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio,
+    AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, AutoStandby, BluetoothOutputMode,
+    Brand, Channel, ChannelLevel, DabDrc, DabStationOrder, DeviceFeature, DeviceFeatures,
+    DigitalCodec, DimmerMode, DiracFilter, DynamicCompression, DynamicVolume, EcoMode,
+    FrontSpeakers, HdRadioBand, HdTuningMode, HdmiAudioDecode, HdmiOutput, HdmiUpscaler,
+    Illumination, InputMode, MultiEq, MuteLevel, NoiseReduction, PanelLock, PictureMode,
+    PliizHeightGain, Power, PowerOnVolume, PresetForm, ProLogicMode, ReceiverType,
+    ReferenceLevelOffset, RemoteKey, RoomSize, Setting, Sleep, SoundSettingValue, SpeakerPreset,
+    SpecGeneration, SurroundBackMode, ToneLevel, Trigger, TunerBand, TunerBands, TunerFrequency,
+    TunerInfo, TunerMode, ValueRange, VideoProcessingMode, Volume, VolumeDisplay, VolumeMode, Zone,
+    ZoneChannelMode, ZoneHdmiAudio,
 };
 use tokio::time::timeout;
 
@@ -2933,6 +2934,56 @@ async fn setting_status_agrees_with_the_setters() {
 }
 
 #[tokio::test]
+async fn auro_setters_follow_the_sound_mode() {
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver_with_info(AVR_X_INFO).await;
+    let avr = builder(&http, ReceiverType::AvrX)
+        .telnet_config(telnet_config(telnet.port))
+        .connect()
+        .await
+        .unwrap();
+    avr.telnet_connect().await.unwrap();
+    let sound = avr.sound();
+    let mode_is = |mode: &str| avr.snapshot().zone(Zone::Main).sound_mode.as_deref() == Some(mode);
+
+    // The sound mode is not known: the setter sends.
+    assert_eq!(avr.setting_status(Feature::Auro), SettingStatus::Unknown);
+    sound
+        .set_auro_matic_preset(AuroMatic3dPreset::Medium)
+        .await
+        .unwrap();
+    wait_until("the first command", || !commands_sent(&telnet).is_empty()).await;
+
+    // Stereo: every Auro setter is refused and sends nothing.
+    telnet.send(b"MSSTEREO\r");
+    wait_until("stereo", || mode_is("STEREO")).await;
+    assert_eq!(
+        avr.setting_status(Feature::Auro),
+        SettingStatus::Blocked(Blocker::SoundMode)
+    );
+    for result in [
+        sound.set_auro_3d_mode(Auro3dMode::Direct).await,
+        sound.set_auro_matic_preset(AuroMatic3dPreset::Large).await,
+        sound.set_auro_matic_strength(5).await,
+        sound.auro_matic_strength_up().await,
+        sound.auro_matic_strength_down().await,
+    ] {
+        assert!(
+            matches!(result, Err(Error::AuroBlockedBySoundMode)),
+            "{result:?}"
+        );
+    }
+
+    // Auro 2D Surround: the setters send.
+    telnet.send(b"MSAURO2DSURR\r");
+    wait_until("auro 2d surround", || mode_is("AURO2DSURR")).await;
+    assert_eq!(avr.setting_status(Feature::Auro), SettingStatus::Available);
+    sound.set_auro_matic_strength(5).await.unwrap();
+    wait_until("the second command", || commands_sent(&telnet).len() >= 2).await;
+    assert_eq!(commands_sent(&telnet), ["PSAUROPR MED", "PSAUROST 05"]);
+}
+
+#[tokio::test]
 async fn toggle_from_checks_the_dirac_filter_in_the_given_state() {
     let telnet = FakeTelnet::start().await;
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
@@ -4105,6 +4156,31 @@ async fn a_sound_mode_of_the_list_is_selected_with_its_code() {
     );
     wait_until("the command", || !commands_sent(&telnet).is_empty()).await;
     assert_eq!(commands_sent(&telnet), ["MSDOLBY DIGITAL"]);
+}
+
+#[tokio::test]
+async fn auro_is_unsupported_when_the_device_information_lacks_it() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected_known(&telnet, |info| {
+        info.features = Some(DeviceFeatures::default().with(DeviceFeature::Imax));
+    })
+    .await;
+    telnet.send(b"MSSTEREO\r");
+    wait_until("stereo", || {
+        avr.snapshot().zone(Zone::Main).sound_mode.as_deref() == Some("STEREO")
+    })
+    .await;
+    assert_eq!(
+        avr.setting_status(Feature::Auro),
+        SettingStatus::Unsupported
+    );
+    // No sound mode check: the setter sends.
+    avr.sound()
+        .set_auro_matic_preset(AuroMatic3dPreset::Medium)
+        .await
+        .unwrap();
+    wait_until("the command", || !commands_sent(&telnet).is_empty()).await;
+    assert_eq!(commands_sent(&telnet), ["PSAUROPR MED"]);
 }
 
 /// An `Avr` with telnet that uses the stored values `info`, changed by `edit`.

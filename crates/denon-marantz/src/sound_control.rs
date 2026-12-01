@@ -26,6 +26,14 @@ use crate::error::Error;
 /// gives [`Error::NumberOutOfRange`], and nothing is sent. When the receiver
 /// lists a range in its device information ([`Info::ranges`](crate::Info::ranges)),
 /// that range and its step are used.
+///
+/// The Auro settings (the Auro-3D mode, and the Auro-Matic preset and
+/// strength) give [`Error::AuroBlockedBySoundMode`], and send nothing, when
+/// the state shows a known sound mode other than Auro-3D and Auro 2D
+/// Surround. A receiver whose device information does not offer the
+/// Auro-Matic preset is not checked. See
+/// [`Feature::Auro`](crate::Feature::Auro). After a new sound mode is
+/// selected, wait until the state shows it before you call these setters.
 #[derive(Debug, Clone, Copy)]
 pub struct SoundControl<'a> {
     avr: &'a Avr,
@@ -421,8 +429,58 @@ impl<'a> SoundControl<'a> {
     }
 
     async fn send(&self, value: SoundSettingValue) -> Result<(), Error> {
+        if is_auro(value) {
+            self.avr.check_auro_sound_mode()?;
+        }
         self.avr
             .send(Zone::Main, Command::SetSoundSetting(value))
             .await
+    }
+}
+
+/// Returns true if `value` changes one of the Auro settings, see
+/// [`Feature::Auro`](crate::Feature::Auro).
+const fn is_auro(value: SoundSettingValue) -> bool {
+    use SoundSettingValue as S;
+    matches!(
+        value,
+        S::Auro3dMode(_)
+            | S::AuroMaticPreset(_)
+            | S::AuroMaticStrength(_)
+            | S::StepUp(SoundStep::AuroMaticStrength)
+            | S::StepDown(SoundStep::AuroMaticStrength)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use denon_marantz_proto::telnet::{Query, query_for_command};
+    use denon_marantz_proto::{Brand, RoomSize};
+
+    use super::*;
+
+    #[test]
+    fn is_auro_matches_the_settings_of_the_sound_mode_rule() {
+        use SoundSettingValue as S;
+        let values = [
+            S::Auro3dMode(Auro3dMode::Direct),
+            S::AuroMaticPreset(AuroMatic3dPreset::Large),
+            S::AuroMaticStrength(5),
+            S::StepUp(SoundStep::AuroMaticStrength),
+            S::StepDown(SoundStep::AuroMaticStrength),
+            S::RoomSize(RoomSize::Small),
+            S::EffectLevel(3),
+            S::StepUp(SoundStep::EffectLevel),
+            S::Dimension(2),
+        ];
+        for value in values {
+            let mut line = String::new();
+            Command::SetSoundSetting(value)
+                .write_line(Brand::Denon, Zone::Main, &mut line)
+                .unwrap();
+            let query = query_for_command(line.trim_end_matches('\r')).unwrap();
+            let by_sound_mode = query.block_rules().any(|rule| rule.by == Query::SoundMode);
+            assert_eq!(is_auro(value), by_sound_mode, "{line}");
+        }
     }
 }

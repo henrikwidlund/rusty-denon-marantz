@@ -1,9 +1,9 @@
 //! How settings act on other settings: the values that the receiver changes
 //! without sending them, and the settings that stop others from changing.
 
-use crate::state::{DeviceState, Setting};
+use crate::state::{Setting, State};
 use crate::telnet::{Command, Query};
-use crate::{DiracFilter, Zone};
+use crate::{DiracFilter, SoundModeGroup, Zone};
 
 /// Values that a speaker preset change sets again. The values after the
 /// first two are the ones that a Dirac filter change sets again.
@@ -56,35 +56,40 @@ impl Setting {
 }
 
 /// A setting that stops other settings from changing while it does not have
-/// a certain value. The receiver ignores changes of the blocked settings
-/// then. It sends no answer and no error.
+/// a value that lets them change. The receiver ignores changes of the
+/// blocked settings then. It sends no answer and no error.
 ///
 /// A blocked setting can block others in turn: a Dirac filter blocks tone
 /// control, and tone control off blocks bass and treble. The rules are for
 /// the main zone.
+///
+/// The receiver still answers queries of a blocked setting.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct BlockRule {
     /// The setting that blocks.
     pub by: Query,
-    /// The command that sets the value of `by` that lets the blocked settings
+    /// A command that sets a value of `by` that lets the blocked settings
     /// change.
     pub allow: Command<'static>,
-    /// The settings that the receiver ignores while `by` does not have the
-    /// value that `allow` sets.
+    /// The settings that the receiver ignores while `by` does not have a
+    /// value that lets them change. `allow` sets one such value.
     pub blocks: &'static [Query],
-    /// Tells if `by` has the value that `allow` sets. `None` if the state
-    /// does not have the value.
-    allowed: fn(&DeviceState) -> Option<bool>,
+    /// Tells if `by` has a value that lets the blocked settings change.
+    /// `None` if the state does not have the value, or the library does not
+    /// know it.
+    allowed: fn(&State) -> Option<bool>,
 }
 
 impl BlockRule {
     /// Tells if the rule blocks now, as far as the state shows. `None` if the
     /// state does not have the value of `by` yet. A receiver without Dirac
     /// Live never sends a filter, so the Dirac filter rule stays `None` there.
+    /// The sound mode rule is also `None` for a sound mode that
+    /// [`SoundModeGroup::from_raw`] does not know.
     #[must_use]
-    pub fn blocks_now(&self, device: &DeviceState) -> Option<bool> {
-        (self.allowed)(device).map(|allowed| !allowed)
+    pub fn blocks_now(&self, state: &State) -> Option<bool> {
+        (self.allowed)(state).map(|allowed| !allowed)
     }
 }
 
@@ -113,19 +118,37 @@ pub const BLOCK_RULES: &[BlockRule] = &[
             Query::Lfc,
             Query::ContainmentAmount,
         ],
-        allowed: |device| device.dirac_filter.map(|filter| filter == DiracFilter::Off),
+        allowed: |state| {
+            let filter = state.device().dirac_filter;
+            filter.map(|filter| filter == DiracFilter::Off)
+        },
     },
     BlockRule {
         by: Query::DynamicEq,
         allow: Command::DynamicEq(true),
         blocks: &[Query::ReferenceLevel],
-        allowed: |device| device.dynamic_eq,
+        allowed: |state| state.device().dynamic_eq,
     },
     BlockRule {
         by: Query::ToneControl,
         allow: Command::ToneControl(true),
         blocks: &[Query::Bass, Query::Treble],
-        allowed: |device| device.tone_control,
+        allowed: |state| state.device().tone_control,
+    },
+    // The Auro settings work in the Auro-3D and Auro 2D Surround modes.
+    // `allow` selects Auro-3D.
+    BlockRule {
+        by: Query::SoundMode,
+        allow: Command::SelectSoundMode(SoundModeGroup::Auro3d.code()),
+        blocks: &[Query::AuroMode, Query::AuroPreset, Query::AuroStrength],
+        allowed: |state| {
+            let mode = state.zone(Zone::Main).sound_mode.as_deref()?;
+            let group = SoundModeGroup::from_raw(mode)?;
+            Some(matches!(
+                group,
+                SoundModeGroup::Auro3d | SoundModeGroup::Auro2dSurround
+            ))
+        },
     },
 ];
 
@@ -244,7 +267,7 @@ mod tests {
     fn rules_are_unknown_until_the_state_has_the_value() {
         let state = State::new(false);
         for rule in BLOCK_RULES {
-            assert_eq!(rule.blocks_now(state.device()), None, "{:?}", rule.by);
+            assert_eq!(rule.blocks_now(&state), None, "{:?}", rule.by);
         }
     }
 
@@ -258,7 +281,7 @@ mod tests {
                 assert_eq!(query_for_command(line), Some(rule.by), "{line}");
                 let mut state = State::new(false);
                 apply(&mut state, line);
-                assert_eq!(rule.blocks_now(state.device()), Some(false), "{line}");
+                assert_eq!(rule.blocks_now(&state), Some(false), "{line}");
             }
         }
     }
@@ -270,11 +293,36 @@ mod tests {
             ("PSDIRAC 3", Query::DiracFilter),
             ("PSDYNEQ OFF", Query::DynamicEq),
             ("PSTONE CTRL OFF", Query::ToneControl),
+            ("MSSTEREO", Query::SoundMode),
+            ("MSDOLBY AUDIO-DSUR", Query::SoundMode),
         ] {
             let mut state = State::new(false);
             apply(&mut state, line);
             let rule = BLOCK_RULES.iter().find(|rule| rule.by == by).unwrap();
-            assert_eq!(rule.blocks_now(state.device()), Some(true), "{line}");
+            assert_eq!(rule.blocks_now(&state), Some(true), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_auro_modes_allow_the_auro_settings() {
+        let rule = BLOCK_RULES
+            .iter()
+            .find(|rule| rule.by == Query::SoundMode)
+            .unwrap();
+        assert_eq!(
+            rule.blocks,
+            [Query::AuroMode, Query::AuroPreset, Query::AuroStrength]
+        );
+        for (line, expected) in [
+            ("MSAURO3D", Some(false)),
+            ("MSAURO-3D", Some(false)),
+            ("MSAURO2DSURR", Some(false)),
+            ("MSAURO-2D SURROUND", Some(false)),
+            ("MSNEW MODE", None),
+        ] {
+            let mut state = State::new(false);
+            apply(&mut state, line);
+            assert_eq!(rule.blocks_now(&state), expected, "{line}");
         }
     }
 

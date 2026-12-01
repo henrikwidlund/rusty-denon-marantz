@@ -242,7 +242,8 @@ impl<'a> ZoneControl<'a> {
     ///
     /// Returns [`Error::NoSoundMode`], and sends nothing, for a zone other
     /// than the main zone. Returns [`Error::UnknownSoundMode`], and sends
-    /// nothing, if the library has no code for the name of the mode.
+    /// nothing, if the library has no code for the name of the mode, and for
+    /// All Zone Stereo, which has no code.
     pub async fn select_sound_mode_entry(&self, entry: &SoundModeEntry) -> Result<(), Error> {
         self.check_sound_mode_zone()?;
         let code = entry

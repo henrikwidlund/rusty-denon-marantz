@@ -68,7 +68,8 @@ impl SoundModeEntry {
     }
 
     /// The code that selects this mode, for example `DOLBY DIGITAL` for
-    /// `Dolby Surround`. `None` if the library does not know the name.
+    /// `Dolby Surround`. `None` if the library does not know the name, or
+    /// the group has no code, see [`SoundModeGroup::select_code`].
     ///
     /// The code does not say the category: when a name is in more than one
     /// category (Movie, Music and Game), the receiver chooses the one that
@@ -77,7 +78,7 @@ impl SoundModeEntry {
     /// not the code.
     #[must_use]
     pub fn code(&self) -> Option<&'static str> {
-        self.group().map(SoundModeGroup::code)
+        self.group().and_then(SoundModeGroup::select_code)
     }
 }
 
@@ -332,6 +333,10 @@ mod tests {
         assert_eq!(entry(movie, "Something New").code(), None);
         assert_eq!(entry(movie, "").code(), None);
         assert_eq!(entry(movie, "Stereo").group(), Some(SoundModeGroup::Stereo));
+        // A known group without a sound mode code.
+        let all_zone = entry(movie, "All Zone Stereo");
+        assert_eq!(all_zone.group(), Some(SoundModeGroup::AllZoneStereo));
+        assert_eq!(all_zone.code(), None);
     }
 
     /// The list of the AVC-A10H with a multichannel input.

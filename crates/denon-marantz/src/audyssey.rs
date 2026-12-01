@@ -145,7 +145,7 @@ impl<'a> Audyssey<'a> {
     pub(crate) fn check_no_dirac(self) -> Result<(), Error> {
         let state = self.avr.state();
         let state = state.borrow();
-        self.avr.check_no_dirac_in(state.device())
+        self.avr.check_no_dirac_in(&state)
     }
 
     fn containment_amount(self) -> Option<ContainmentAmount> {

@@ -2010,7 +2010,7 @@ impl Avr {
     fn toggle_command(&self, state: &State, toggle: Toggle) -> Result<Command<'static>, Error> {
         self.zone(toggle.zone())?;
         if toggle.is_audyssey() {
-            self.check_no_dirac_in(state.device())?;
+            self.check_no_dirac_in(state)?;
         }
         toggle
             .command(state)

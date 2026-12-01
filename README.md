@@ -587,8 +587,8 @@ have not run on a receiver:
   the AVC-A10H. They are tested with captured files only.
 - The reset of the channel levels with `CVZRL`.
 - Sound settings that the receiver ignores in some modes, for example delay
-  time, dialog control, Auro-Matic strength and effect level. The receiver
-  sends no answer or error, so the state shows no change.
+  time, dialog control and effect level. The receiver sends no answer or
+  error, so the state shows no change.
 - The settings of older receivers: Pro Logic mode (`PSMODE`), surround back
   mode (`PSSB`), dynamic compression (`PSDCO`), auto flag detect (`PSAFD`),
   Dialog Level Adjust (`PSDIL`), Audyssey DSX (`PSDSX`, `PSSTW`, `PSSTH`), the

@@ -3,7 +3,8 @@
 use crate::telnet::Query;
 
 code_enum! {
-    /// Sound mode group. The code is the name sent to select the mode.
+    /// Sound mode group. The code is the name of the group. See
+    /// [`SoundModeGroup::select_code`] for the name that selects it.
     pub enum SoundModeGroup {
         Music = "MUSIC", "MUSIC";
         Movie = "MOVIE", "MOVIE";
@@ -259,6 +260,22 @@ static RAW_MODES: [(&str, SoundModeGroup); 214] = [
 ];
 
 impl SoundModeGroup {
+    /// The name to send with `MS` to select a mode of this group, for
+    /// example `DOLBY DIGITAL`. `None` for [`Self::AllZoneStereo`]: it has no
+    /// `MS` command, see [`Command::AllZoneStereo`](crate::telnet::Command::AllZoneStereo).
+    ///
+    /// The raw sound mode that the receiver reports, for example
+    /// `DOLBY AUDIO-DSUR`, is not a command. Use [`Self::from_raw`] and then
+    /// this method to select its group again. The receiver chooses the mode
+    /// in the group, so the raw sound mode that it reports then can differ.
+    #[must_use]
+    pub const fn select_code(self) -> Option<&'static str> {
+        match self {
+            Self::AllZoneStereo => None,
+            _ => Some(self.code()),
+        }
+    }
+
     /// Finds the group of a raw sound mode reported by the receiver.
     #[must_use]
     pub fn from_raw(raw: &str) -> Option<Self> {
@@ -502,6 +519,24 @@ mod tests {
         for mode in [None, Some(""), Some("NEW MODE"), Some("ROCK ARENA X")] {
             assert_eq!(answered(mode), MODE_QUERIES, "{mode:?}");
         }
+    }
+
+    #[test]
+    fn all_zone_stereo_has_no_select_code() {
+        use SoundModeGroup as G;
+        for &group in G::ALL {
+            let expected = match group {
+                G::AllZoneStereo => None,
+                _ => Some(group.code()),
+            };
+            assert_eq!(group.select_code(), expected, "{group:?}");
+        }
+        let select = |raw| G::from_raw(raw).and_then(G::select_code);
+        assert_eq!(select("DOLBY AUDIO-DSUR"), Some("DOLBY DIGITAL"));
+        assert_eq!(select("NEURAL:X"), Some("DTS SURROUND"));
+        assert_eq!(select("AURO-3D"), Some("AURO3D"));
+        assert_eq!(select("MULTI CH IN 7.1"), Some("MULTI CH IN"));
+        assert_eq!(select("ALL ZONE STEREO"), None);
     }
 
     #[test]
