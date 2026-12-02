@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use crate::error::Error;
+use crate::error::{Argument, Error};
 use crate::message::push_encoded;
 use crate::types::{MAX_VOLUME, PlayState, PlayerId, QueueId, RepeatMode, SourceId};
 
@@ -291,20 +291,26 @@ impl Command<'_> {
             }
             | Self::GetFavorites {
                 range: Some((first, last)),
-            } if first > last => Err(Error::ValueOutOfRange { what: "range" }),
-            Self::RemoveFromQueue { qids: [], .. } => {
-                Err(Error::ValueOutOfRange { what: "queue ids" })
-            }
+            } if first > last => Err(Error::ValueOutOfRange {
+                what: Argument::Range,
+            }),
+            Self::RemoveFromQueue { qids: [], .. } => Err(Error::ValueOutOfRange {
+                what: Argument::QueueIds,
+            }),
             Self::PlayQuickSelect { id, .. } if !(1..=MAX_QUICK_SELECT).contains(&id) => {
                 Err(Error::ValueOutOfRange {
-                    what: "quick select",
+                    what: Argument::QuickSelect,
                 })
             }
-            Self::PlayPreset { preset: 0, .. } => Err(Error::ValueOutOfRange { what: "preset" }),
+            Self::PlayPreset { preset: 0, .. } => Err(Error::ValueOutOfRange {
+                what: Argument::Preset,
+            }),
             Self::SetVolume { level, .. } | Self::SetGroupVolume { level, .. }
                 if level > MAX_VOLUME =>
             {
-                Err(Error::ValueOutOfRange { what: "volume" })
+                Err(Error::ValueOutOfRange {
+                    what: Argument::Volume,
+                })
             }
             Self::VolumeUp {
                 step: Some(step), ..
@@ -318,7 +324,7 @@ impl Command<'_> {
             | Self::GroupVolumeDown {
                 step: Some(step), ..
             } if !(1..=MAX_VOLUME_STEP).contains(&step) => Err(Error::ValueOutOfRange {
-                what: "volume step",
+                what: Argument::VolumeStep,
             }),
             Self::PlayInput { input: text, .. } | Self::PlayStream { url: text, .. }
                 if text.is_empty() || text.chars().any(char::is_control) =>
@@ -632,77 +638,66 @@ mod tests {
     #[test]
     fn rejects_bad_values() {
         let pid = PlayerId(1);
+        let out_of_range = |what| Error::ValueOutOfRange { what };
         let cases = [
             (
                 Command::PlayQuickSelect { pid, id: 0 },
-                Error::ValueOutOfRange {
-                    what: "quick select",
-                },
+                out_of_range(Argument::QuickSelect),
             ),
             (
                 Command::PlayQuickSelect { pid, id: 7 },
-                Error::ValueOutOfRange {
-                    what: "quick select",
-                },
+                out_of_range(Argument::QuickSelect),
             ),
             (
                 Command::PlayPreset { pid, preset: 0 },
-                Error::ValueOutOfRange { what: "preset" },
+                out_of_range(Argument::Preset),
             ),
             (
                 Command::SetVolume { pid, level: 101 },
-                Error::ValueOutOfRange { what: "volume" },
+                out_of_range(Argument::Volume),
             ),
             (
                 Command::SetGroupVolume {
                     gid: pid,
                     level: 101,
                 },
-                Error::ValueOutOfRange { what: "volume" },
+                out_of_range(Argument::Volume),
             ),
             (
                 Command::VolumeUp { pid, step: Some(0) },
-                Error::ValueOutOfRange {
-                    what: "volume step",
-                },
+                out_of_range(Argument::VolumeStep),
             ),
             (
                 Command::VolumeDown {
                     pid,
                     step: Some(11),
                 },
-                Error::ValueOutOfRange {
-                    what: "volume step",
-                },
+                out_of_range(Argument::VolumeStep),
             ),
             (
                 Command::GroupVolumeUp {
                     gid: pid,
                     step: Some(11),
                 },
-                Error::ValueOutOfRange {
-                    what: "volume step",
-                },
+                out_of_range(Argument::VolumeStep),
             ),
             (
                 Command::GroupVolumeDown {
                     gid: pid,
                     step: Some(0),
                 },
-                Error::ValueOutOfRange {
-                    what: "volume step",
-                },
+                out_of_range(Argument::VolumeStep),
             ),
             (
                 Command::GetQueue {
                     pid,
                     range: Some((5, 4)),
                 },
-                Error::ValueOutOfRange { what: "range" },
+                out_of_range(Argument::Range),
             ),
             (
                 Command::RemoveFromQueue { pid, qids: &[] },
-                Error::ValueOutOfRange { what: "queue ids" },
+                out_of_range(Argument::QueueIds),
             ),
             (
                 Command::PlayStream { pid, url: "" },

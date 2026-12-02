@@ -1,5 +1,44 @@
 //! Errors of this crate.
 
+/// The value that [`Error::ValueOutOfRange`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Argument {
+    /// A range of items.
+    Range,
+    /// A list of queue ids.
+    QueueIds,
+    /// The number of a quick select.
+    QuickSelect,
+    /// The number of a preset.
+    Preset,
+    /// A volume level.
+    Volume,
+    /// A volume step.
+    VolumeStep,
+}
+
+impl Argument {
+    /// The name in words, for example `volume step`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Range => "range",
+            Self::QueueIds => "queue ids",
+            Self::QuickSelect => "quick select",
+            Self::Preset => "preset",
+            Self::Volume => "volume",
+            Self::VolumeStep => "volume step",
+        }
+    }
+}
+
+impl std::fmt::Display for Argument {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Error of this crate.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -8,11 +47,13 @@ pub enum Error {
     /// would end the command and start a new one.
     #[error("command text is empty or contains a control character")]
     InvalidCommandText,
-    /// A number for a command is outside the range that the CLI accepts.
+    /// A value for a command is not valid: a number outside the range that
+    /// the CLI accepts, a range that ends before it starts, or an empty list
+    /// of queue ids.
     #[error("{what} is out of range")]
     ValueOutOfRange {
         /// The value.
-        what: &'static str,
+        what: Argument,
     },
     /// A line is not valid JSON or does not have the expected fields.
     #[error("invalid JSON: {what}")]
@@ -59,5 +100,22 @@ impl From<serde_json::Error> for Error {
             line: error.line(),
             column: error.column(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_names_the_value() {
+        assert_eq!(Argument::QueueIds.to_string(), "queue ids");
+        assert_eq!(
+            Error::ValueOutOfRange {
+                what: Argument::VolumeStep
+            }
+            .to_string(),
+            "volume step is out of range"
+        );
     }
 }

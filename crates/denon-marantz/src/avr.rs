@@ -44,7 +44,6 @@ use crate::heos_link::{HeosLink, HeosOwner, HeosPlayer, HeosPlayerStatus};
 use crate::http::{HttpClient, HttpConfig};
 use crate::identify::{Identified, TypeProof, identify, identify_on};
 use crate::ids::{MacAddress, ReceiverIds, StableId, non_blank};
-use crate::pacer::Pacing;
 use crate::priority::Priority;
 use crate::sound_control::SoundControl;
 #[cfg(feature = "telnet")]
@@ -930,19 +929,6 @@ impl std::fmt::Debug for HttpReads {
     }
 }
 
-/// Settings of the requests to the web interface. A receiver without it
-/// should not slow the caller down.
-const WEB_INTERFACE_CONFIG: HttpConfig = HttpConfig {
-    connect_timeout: Duration::from_secs(1),
-    request_timeout: Duration::from_secs(5),
-    max_response_bytes: 256 * 1024,
-    idle_timeout: Duration::from_secs(30),
-    pacing: Pacing::Fixed {
-        interval: Duration::from_millis(50),
-    },
-    connect_retry: Duration::ZERO,
-};
-
 /// Time allowed for one request of the device description. The receiver
 /// sometimes does not answer it, and the description is optional.
 const DESCRIPTION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -1090,7 +1076,7 @@ impl Avr {
         AvrBuilder {
             host: denon_marantz_shared::host::into_bare(host.into()),
             http: HttpConfig::default(),
-            web_interface: WEB_INTERFACE_CONFIG,
+            web_interface: HttpConfig::web_interface(),
             web_interface_port: WEB_INTERFACE_PORT,
             probes: None,
             description_port: None,
@@ -2915,9 +2901,8 @@ impl AvrBuilder {
     }
 
     /// Sets timeouts, pacing and limits of the requests to the web interface
-    /// pages on port 11080. The default waits 1 second to connect and 5
-    /// seconds for an answer, so a receiver without these pages costs little
-    /// time.
+    /// pages on port 11080. The default is [`HttpConfig::web_interface`]:
+    /// start from it to change single fields.
     #[must_use]
     pub const fn web_interface_config(mut self, config: HttpConfig) -> Self {
         self.web_interface = config;
@@ -3056,10 +3041,10 @@ impl AvrBuilder {
     /// # Errors
     ///
     /// Returns an error if the receiver cannot be reached, and
-    /// [`Error::InvalidConfig`] if the telnet or HEOS settings are not valid.
-    /// A missing or unusable device description is not an error: the brand is
-    /// then the one from the device information, [`AvrBuilder::brand`] or
-    /// [`Brand::Denon`], and the model is not known.
+    /// [`Error::InvalidConfig`] if the telnet, HTTP, HEOS or follow-up read
+    /// settings are not valid. A missing or unusable device description is
+    /// not an error: the brand is then the one from the device information,
+    /// [`AvrBuilder::brand`] or [`Brand::Denon`], and the model is not known.
     pub async fn connect(self) -> Result<Avr, Error> {
         let span = crate::log::session(&self.host);
         self.connect_in(span.clone()).instrument(span).await
@@ -3070,9 +3055,16 @@ impl AvrBuilder {
     async fn connect_in(mut self, span: Span) -> Result<Avr, Error> {
         #[cfg(feature = "telnet")]
         self.telnet.check()?;
+        self.http.check()?;
+        self.web_interface.check()?;
+        if let Some(follow_up) = &self.follow_up_read {
+            follow_up.check()?;
+        }
         #[cfg(feature = "heos")]
         self.heos.check().map_err(|error| match error {
-            denon_marantz_heos::Error::InvalidConfig(text) => Error::InvalidConfig(text),
+            denon_marantz_heos::Error::InvalidConfig(rule) => {
+                Error::InvalidConfig(crate::ConfigRule::Heos(rule))
+            }
             other => Error::Heos(other),
         })?;
         let priority = Arc::new(Priority::new(self.background_pause));

@@ -3,7 +3,7 @@
 use core::fmt;
 use core::fmt::Write as _;
 
-use crate::error::Error;
+use crate::error::{Argument, Error};
 use crate::speaker_tables::root;
 use crate::values::{DabDrc, DabStationOrder, HdRadioBand, HdTuningMode, TunerBand, TunerMode};
 use crate::xml::Node;
@@ -712,7 +712,7 @@ impl TunerCommand {
 const fn check_multicast(channel: u8) -> Result<(), Error> {
     if channel > MAX_MULTICAST {
         return Err(Error::ValueOutOfRange {
-            what: "HD Radio multicast channel",
+            what: Argument::HdMulticastChannel,
         });
     }
     Ok(())
@@ -731,7 +731,7 @@ fn write_lettered_preset(out: &mut String, start: &str, number: u8) -> Result<()
 const fn check_preset(number: u8) -> Result<(), Error> {
     if number == 0 || number > MAX_TUNER_PRESET {
         return Err(Error::ValueOutOfRange {
-            what: "tuner preset",
+            what: Argument::TunerPreset,
         });
     }
     Ok(())
@@ -898,7 +898,7 @@ mod tests {
                 assert_eq!(
                     text(command),
                     Err(Error::ValueOutOfRange {
-                        what: "tuner preset"
+                        what: Argument::TunerPreset
                     })
                 );
             }
@@ -977,7 +977,7 @@ mod tests {
                 assert_eq!(
                     text(command),
                     Err(Error::ValueOutOfRange {
-                        what: "HD Radio multicast channel"
+                        what: Argument::HdMulticastChannel
                     })
                 );
             }
@@ -1140,8 +1140,8 @@ mod tests {
     #[test]
     fn a_failed_command_leaves_the_text_unchanged() {
         for (command, what) in [
-            (TunerCommand::Preset(0), "tuner preset"),
-            (TunerCommand::HdMulticast(9), "HD Radio multicast channel"),
+            (TunerCommand::Preset(0), Argument::TunerPreset),
+            (TunerCommand::HdMulticast(9), Argument::HdMulticastChannel),
         ] {
             let mut out = String::from("x");
             assert_eq!(

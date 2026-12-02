@@ -6,7 +6,7 @@
 use core::fmt::Write as _;
 
 use crate::brand::Brand;
-use crate::error::Error;
+use crate::error::{Argument, Error};
 use crate::zone::Zone;
 
 /// A remote key that has no telnet command.
@@ -119,7 +119,11 @@ impl RemoteKey {
             Self::HdmiCecOff => (DenonScope::Main, 827),
             Self::Digit(0) => (DenonScope::Zone, 25),
             Self::Digit(digit @ 1..=9) => (DenonScope::Zone, 15 + u16::from(digit)),
-            Self::Digit(_) => return Err(Error::ValueOutOfRange { what: "digit" }),
+            Self::Digit(_) => {
+                return Err(Error::ValueOutOfRange {
+                    what: Argument::Digit,
+                });
+            }
             Self::MasterVolume0Db => (DenonScope::Zone, 372),
             Self::MasterVolumeMinus20Db => (DenonScope::Zone, 373),
             Self::MasterVolumeMinus40Db => (DenonScope::Zone, 374),
@@ -176,7 +180,9 @@ pub(crate) fn write_denon_code(
         return Err(Error::UnsupportedKey);
     }
     if code > 9999 {
-        return Err(Error::ValueOutOfRange { what: "key code" });
+        return Err(Error::ValueOutOfRange {
+            what: Argument::KeyCode,
+        });
     }
     let category = DenonScope::Zone
         .category(zone)
@@ -274,7 +280,12 @@ mod tests {
         assert_eq!(digit(1).unwrap(), "RCKSK0410016");
         assert_eq!(digit(9).unwrap(), "RCKSK0410024");
         assert_eq!(digit(0).unwrap(), "RCKSK0410025");
-        assert_eq!(digit(10), Err(Error::ValueOutOfRange { what: "digit" }));
+        assert_eq!(
+            digit(10),
+            Err(Error::ValueOutOfRange {
+                what: Argument::Digit
+            })
+        );
     }
 
     #[test]
@@ -333,7 +344,9 @@ mod tests {
         assert_eq!(code(Zone::Zone3, 5).unwrap(), "RCKSK0450005");
         assert_eq!(
             code(Zone::Main, 10000),
-            Err(Error::ValueOutOfRange { what: "key code" })
+            Err(Error::ValueOutOfRange {
+                what: Argument::KeyCode
+            })
         );
         let mut out = String::new();
         assert_eq!(

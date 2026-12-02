@@ -6,12 +6,10 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    Fake, PID, Reply, answer, config, connect, connect_with, echo, event, from_data, name,
-    next_change, under_process, wait_until,
+    Fake, PID, Reply, answer, connect, connect_with, echo, event, from_data, name, next_change,
+    test_heos_config, under_process, wait_until,
 };
-use denon_marantz_heos::{
-    Change, Error, HeosConfig, MediaType, PlayMode, PlayerId, QueueId, RepeatMode,
-};
+use denon_marantz_heos::{Change, Error, MediaType, PlayMode, PlayerId, QueueId, RepeatMode};
 
 /// Answers from the data. Commands without an answer there get [`echo`].
 fn device(line: &str) -> Reply {
@@ -199,12 +197,10 @@ async fn under_process_allows_more_time() {
         _ => from_data(line),
     })
     .await;
-    let heos = connect_with(HeosConfig {
-        command_timeout: Duration::from_millis(900),
-        slow_command_limit: Duration::from_millis(3000),
-        ..config(fake.port)
-    })
-    .await;
+    let mut config = test_heos_config(fake.port);
+    config.command_timeout = Duration::from_millis(900);
+    config.slow_command_limit = Duration::from_millis(3000);
+    let heos = connect_with(config).await;
     assert_eq!(heos.favorites(None).await.unwrap().items.len(), 2);
 }
 

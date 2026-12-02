@@ -4,6 +4,37 @@ use std::time::Duration;
 
 use denon_marantz_heos_proto::Failure;
 
+/// The rule of [`HeosConfig`](crate::HeosConfig) that
+/// [`Error::InvalidConfig`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ConfigRule {
+    /// A time that must be above 0 is 0.
+    ZeroTime,
+    /// `reconnect_min` is above `reconnect_max`.
+    ReconnectMinAboveMax,
+}
+
+impl ConfigRule {
+    /// The rule as text, for example `reconnect_min must not be above
+    /// reconnect_max`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ZeroTime => {
+                "connect_timeout, write_timeout, command_timeout, keep_alive and reconnect_min must be above 0"
+            }
+            Self::ReconnectMinAboveMax => "reconnect_min must not be above reconnect_max",
+        }
+    }
+}
+
+impl std::fmt::Display for ConfigRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Error of the client.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -67,7 +98,7 @@ pub enum Error {
     InvalidCommand(#[source] denon_marantz_heos_proto::Error),
     /// A setting is not valid.
     #[error("invalid setting: {0}")]
-    InvalidConfig(&'static str),
+    InvalidConfig(ConfigRule),
     /// The item that plays does not allow the command, see
     /// `PlayerState::controls`. Nothing was sent. The client does not return
     /// it; `HeosPlayer` of the `denon-marantz` crate does.
@@ -166,7 +197,7 @@ impl Error {
         matches!(self, Self::StateUnknown { .. })
     }
 
-    /// Returns true if the settings are not valid.
+    /// Returns true if a setting is not valid.
     #[must_use]
     pub const fn is_invalid_config(&self) -> bool {
         matches!(self, Self::InvalidConfig(_))
@@ -302,7 +333,7 @@ mod tests {
                 [false, false, false, false, false, false, true, false, false],
             ),
             (
-                Error::InvalidConfig("x"),
+                Error::InvalidConfig(ConfigRule::ZeroTime),
                 [
                     false, false, false, false, false, false, false, false, false,
                 ],
@@ -336,7 +367,19 @@ mod tests {
         }
         assert!(Error::NotConnected.is_not_connected());
         assert!(!Error::QueueFull.is_not_connected());
-        assert!(Error::InvalidConfig("x").is_invalid_config());
+        assert!(Error::InvalidConfig(ConfigRule::ZeroTime).is_invalid_config());
         assert!(!Error::NotConnected.is_invalid_config());
+    }
+
+    #[test]
+    fn a_config_error_tells_the_rule() {
+        assert_eq!(
+            Error::InvalidConfig(ConfigRule::ReconnectMinAboveMax).to_string(),
+            "invalid setting: reconnect_min must not be above reconnect_max"
+        );
+        assert_eq!(
+            ConfigRule::ZeroTime.to_string(),
+            "connect_timeout, write_timeout, command_timeout, keep_alive and reconnect_min must be above 0"
+        );
     }
 }

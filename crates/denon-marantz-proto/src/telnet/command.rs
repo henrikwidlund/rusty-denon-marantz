@@ -6,7 +6,7 @@ use crate::brand::Brand;
 use crate::channel::ChannelVolumeCommand;
 use crate::containment::ContainmentAmount;
 use crate::device_settings::DeviceSettingValue;
-use crate::error::Error;
+use crate::error::{Argument, Error};
 use crate::network_audio::NetworkAudioCommand;
 use crate::picture::PictureSettingValue;
 use crate::remote_key::{RemoteKey, write_denon_code, write_marantz_code};
@@ -328,7 +328,7 @@ fn push_zone(out: &mut String, zone: Zone, main: &'static str, rest: &str) {
 fn push_main_tone(out: &mut String, name: &str, level: ToneLevel) -> Result<(), Error> {
     if !level.is_main_range() {
         return Err(Error::ValueOutOfRange {
-            what: "main zone bass or treble",
+            what: Argument::MainZoneTone,
         });
     }
     let _ = write!(out, "{name} {level}");

@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use common::{
     AUDIO_INFO_ONLY_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO, Fake,
-    LogBuffer, Reply, avr_x_receiver_with_pages, bodies_after, contains, fake_builder,
-    friendly_name_answer, is_friendly_name_request, output_settings_item, quick_follow_up,
-    test_http_config, update_answer_for, wait_until,
+    INVALID_PACING_RULE, LogBuffer, Reply, assert_no_requests, avr_x_receiver_with_pages,
+    bodies_after, contains, fake_builder, friendly_name_answer, invalid_pacing,
+    is_friendly_name_request, output_settings_item, quick_follow_up, test_http_config,
+    update_answer_for, wait_until,
 };
 use denon_marantz::proto::{HdmiOutput, SoundSettingValue, TUNER_STATUS_PATH, TunerCommand};
 use denon_marantz::{
-    Avr, Command, Error, FollowUpRead, HttpConfig, Pacing, ReceiverType, Source, Volume, Zone,
+    Avr, Command, ConfigRule, Error, FollowUpRead, Pacing, ReceiverType, Source, Volume, Zone,
 };
 
 const COMMAND: &str = "/goform/formiPhoneAppDirect.xml?";
@@ -287,11 +288,9 @@ async fn late_values_are_read_again_until_one_changes() {
     // read is not enough. The fake receiver always answers the same.
     let fake = receiver().await;
     // The two commands must come within `quiet`, also on a slow machine.
-    let config = FollowUpRead {
-        quiet: Duration::from_millis(400),
-        longest_wait: Duration::from_secs(2),
-        ..quick_follow_up()
-    };
+    let mut config = quick_follow_up();
+    config.quiet = Duration::from_millis(400);
+    config.longest_wait = Duration::from_secs(2);
     let avr = connect(&fake, Some(config)).await;
     avr.update().await.unwrap();
     let known = fake.requests().len();
@@ -317,10 +316,8 @@ async fn late_values_are_read_again_until_one_changes() {
 #[tokio::test]
 async fn the_retries_are_as_many_as_set() {
     let fake = receiver().await;
-    let config = FollowUpRead {
-        retries: 3,
-        ..quick_follow_up()
-    };
+    let mut config = quick_follow_up();
+    config.retries = 3;
     let avr = connect(&fake, Some(config)).await;
     avr.update().await.unwrap();
     let known = fake.requests().len();
@@ -334,10 +331,8 @@ async fn the_retries_are_as_many_as_set() {
 async fn a_read_that_shows_a_change_ends_the_retries() {
     // The state is empty, so the first read changes it.
     let fake = receiver().await;
-    let config = FollowUpRead {
-        retries: 3,
-        ..quick_follow_up()
-    };
+    let mut config = quick_follow_up();
+    config.retries = 3;
     let avr = connect(&fake, Some(config)).await;
     let known = fake.requests().len();
     avr.zone(Zone::Main).unwrap().power_on().await.unwrap();
@@ -428,31 +423,64 @@ async fn no_read_follows_if_it_is_turned_off() {
 #[tokio::test]
 async fn the_follow_up_settings_are_checked() {
     let fake = receiver().await;
-    let bad = FollowUpRead {
-        quiet: Duration::ZERO,
-        longest_wait: Duration::from_secs(1),
-        retry_every: Duration::from_secs(1),
-        retries: 1,
-    };
+    let mut bad = quick_follow_up();
+    bad.quiet = Duration::ZERO;
     let error = fake_builder(&fake, ReceiverType::AvrX)
         .follow_up_read(Some(bad))
         .connect()
         .await
         .unwrap_err();
-    assert!(error.is_invalid_config(), "{error}");
+    assert!(
+        matches!(error, Error::InvalidConfig(ConfigRule::FollowUpZeroTime)),
+        "{error}"
+    );
+    assert_no_requests(&fake);
+}
+
+#[tokio::test]
+async fn a_zero_request_time_is_checked() {
+    let fake = receiver().await;
+    let mut config = test_http_config();
+    config.request_timeout = Duration::ZERO;
+    let error = fake_builder(&fake, ReceiverType::AvrX)
+        .http_config(config)
+        .connect()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::InvalidConfig(ConfigRule::HttpZeroValue)),
+        "{error}"
+    );
+    assert_no_requests(&fake);
+}
+
+#[tokio::test]
+async fn the_web_interface_pacing_is_checked() {
+    let fake = receiver().await;
+    let mut config = test_http_config();
+    config.pacing = invalid_pacing();
+    let error = fake_builder(&fake, ReceiverType::AvrX)
+        .web_interface_config(config)
+        .connect()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::InvalidConfig(INVALID_PACING_RULE)),
+        "{error}"
+    );
+    assert_no_requests(&fake);
 }
 
 #[tokio::test]
 async fn a_command_goes_before_the_reads_that_wait() {
     let fake = receiver().await;
+    let mut config = test_http_config();
+    config.pacing = Pacing::Fixed {
+        interval: Duration::from_millis(300),
+    };
     let avr = Arc::new(
         fake_builder(&fake, ReceiverType::AvrX)
-            .http_config(HttpConfig {
-                pacing: Pacing::Fixed {
-                    interval: Duration::from_millis(300),
-                },
-                ..test_http_config()
-            })
+            .http_config(config)
             .follow_up_read(None)
             .connect()
             .await

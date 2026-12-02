@@ -10,21 +10,21 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    Fake as FakeReceiver, LogBuffer, avr_x_receiver, avr_x_receiver_with_info, fake_builder,
-    no_heos,
+    Fake as FakeReceiver, LogBuffer, assert_no_requests, avr_x_receiver, avr_x_receiver_with_info,
+    fake_builder, no_heos,
 };
 use denon_marantz::heos::{
-    Change, Error as HeosError, Heos, HeosConfig, HeosStatus, PlayState, PlayerId, PlayerState,
-    RepeatMode,
+    Change, ConfigRule as HeosRule, Error as HeosError, Heos, HeosConfig, HeosStatus, PlayState,
+    PlayerId, PlayerState, RepeatMode,
 };
 use denon_marantz::proto::telnet::Message;
 use denon_marantz::{
-    Avr, Error, HeosFailure, HeosPlayer, HeosPlayerStatus, HeosStart, ReceiverType, StartOptions,
-    State, heos_in_use,
+    Avr, ConfigRule, Error, HeosFailure, HeosPlayer, HeosPlayerStatus, HeosStart, ReceiverType,
+    StartOptions, State, heos_in_use,
 };
 use heos_fake::{
-    Fake, IP, PID, Reply, answer_lines, config, counter, echo, event, from_data, name, now_playing,
-    wait_until,
+    Fake, IP, PID, Reply, answer_lines, counter, echo, event, from_data, name, now_playing,
+    test_heos_config, wait_until,
 };
 use tokio::sync::watch;
 
@@ -70,7 +70,7 @@ fn lines_with_serial(line: &str, serial: &str) -> Vec<String> {
 async fn avr_with(heos: &Fake) -> (Arc<Avr>, FakeReceiver) {
     let http = avr_x_receiver().await;
     let avr = fake_builder(&http, ReceiverType::AvrX)
-        .heos_config(config(heos.port))
+        .heos_config(test_heos_config(heos.port))
         .connect()
         .await
         .unwrap();
@@ -85,10 +85,9 @@ const fn options() -> StartOptions {
 /// HEOS settings with no fake on the port, and a connect limit long enough
 /// for the refusal: Windows refuses only after about 2 s.
 fn refusing_heos() -> HeosConfig {
-    HeosConfig {
-        connect_timeout: Duration::from_secs(5),
-        ..no_heos()
-    }
+    let mut config = no_heos();
+    config.connect_timeout = Duration::from_secs(5);
+    config
 }
 
 /// Waits until the status is `wanted`. Fails the test after five seconds,
@@ -344,20 +343,22 @@ async fn the_start_can_leave_heos_closed() {
 #[tokio::test]
 async fn invalid_heos_settings_are_refused_by_the_builder() {
     let http = avr_x_receiver().await;
-    let invalid = HeosConfig {
-        keep_alive: Duration::ZERO,
-        ..HeosConfig::default()
-    };
+    let mut invalid = HeosConfig::default();
+    invalid.keep_alive = Duration::ZERO;
     let error = fake_builder(&http, ReceiverType::AvrX)
         .heos_config(invalid)
         .connect()
         .await
         .unwrap_err();
     assert!(
-        matches!(error, Error::InvalidConfig(text) if text.contains("keep_alive")),
+        matches!(
+            error,
+            Error::InvalidConfig(ConfigRule::Heos(HeosRule::ZeroTime))
+        ),
         "{error:?}"
     );
     assert!(error.is_invalid_config() && !error.is_invalid_input());
+    assert_no_requests(&http);
 }
 
 #[tokio::test]
@@ -366,7 +367,7 @@ async fn a_receiver_without_heos_is_not_asked() {
     let heos = Fake::start(player_here).await;
     let avr = Arc::new(
         fake_builder(&http, ReceiverType::AvrX)
-            .heos_config(config(heos.port))
+            .heos_config(test_heos_config(heos.port))
             .connect()
             .await
             .unwrap(),
@@ -445,14 +446,13 @@ async fn the_start_does_not_wait_for_heos_that_never_answers() {
     })
     .await;
     let http = avr_x_receiver().await;
+    let mut config = test_heos_config(heos.port);
+    config.command_timeout = Duration::from_secs(3);
     let avr = Arc::new(
         fake_builder(&http, ReceiverType::AvrX)
             // A closed port takes about 2 s to refuse on Windows.
             .web_interface_port(http.port)
-            .heos_config(HeosConfig {
-                command_timeout: Duration::from_secs(3),
-                ..config(heos.port)
-            })
+            .heos_config(config)
             .connect()
             .await
             .unwrap(),
@@ -501,11 +501,10 @@ async fn avr_with_hanging_heos() -> (Arc<Avr>, FakeReceiver, Fake) {
     })
     .await;
     let http = avr_x_receiver().await;
+    let mut config = test_heos_config(heos.port);
+    config.command_timeout = Duration::from_secs(30);
     let avr = fake_builder(&http, ReceiverType::AvrX)
-        .heos_config(HeosConfig {
-            command_timeout: Duration::from_secs(30),
-            ..config(heos.port)
-        })
+        .heos_config(config)
         .connect()
         .await
         .unwrap();
@@ -681,7 +680,7 @@ fn transport_device(station: bool) -> impl Fn(&str) -> Reply + Send + Sync + 'st
 /// A client of `fake` and the player `pid` of it.
 async fn player_of(fake: &Fake, pid: PlayerId) -> (Arc<Heos>, HeosPlayer) {
     let heos = Arc::new(
-        Heos::connect_with("127.0.0.1", config(fake.port))
+        Heos::connect_with("127.0.0.1", test_heos_config(fake.port))
             .await
             .unwrap(),
     );

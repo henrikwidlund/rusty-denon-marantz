@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use denon_marantz::{Avr, AvrBuilder, FollowUpRead, HttpConfig, Pacing, Source};
+use denon_marantz::{
+    Adaptive, Avr, AvrBuilder, ConfigRule, FollowUpRead, HttpConfig, Pacing, Source,
+};
 use denon_marantz_proto::ReceiverType;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -20,14 +22,52 @@ pub(crate) fn src(name: &str) -> Source {
 
 /// Short timeouts and no pacing, so that tests are quick.
 pub(crate) fn test_http_config() -> HttpConfig {
-    HttpConfig {
-        connect_timeout: Duration::from_millis(500),
-        request_timeout: Duration::from_millis(500),
-        pacing: Pacing::Fixed {
-            interval: Duration::ZERO,
-        },
-        ..HttpConfig::default()
-    }
+    let mut config = HttpConfig::default();
+    config.connect_timeout = Duration::from_millis(500);
+    config.request_timeout = Duration::from_millis(500);
+    config.pacing = Pacing::Fixed {
+        interval: Duration::ZERO,
+    };
+    config
+}
+
+/// Adaptive pacing that is not valid: `k` is 0.
+pub(crate) fn invalid_pacing() -> Pacing {
+    let mut adaptive = Adaptive::default();
+    adaptive.k = 0.0;
+    Pacing::Adaptive(adaptive)
+}
+
+/// The rule that [`invalid_pacing`] breaks.
+pub(crate) const INVALID_PACING_RULE: ConfigRule = ConfigRule::AdaptiveRatesOrKNotAboveZero;
+
+/// Fails if the fake receiver got a request. Settings are checked before the
+/// first request.
+pub(crate) fn assert_no_requests(fake: &Fake) {
+    assert_eq!(fake.requests(), [] as [Seen; 0]);
+}
+
+/// Quick reconnects, no spacing between writes, and a keep-alive time that
+/// tests do not reach by chance. Signal checks are off. The power-on hold is off, so
+/// that power-on commands do not slow down the tests. Tests that need them
+/// turn them on. `answer_quiet` and `query_groups` stay at the default.
+#[cfg(feature = "telnet")]
+pub(crate) fn test_telnet_config(port: u16) -> denon_marantz::TelnetConfig {
+    let mut config = denon_marantz::TelnetConfig::default();
+    config.port = port;
+    config.connect_timeout = Duration::from_millis(500);
+    config.write_timeout = Duration::from_millis(500);
+    config.keep_alive = Duration::from_secs(10);
+    config.reconnect_min = Duration::from_millis(50);
+    config.reconnect_max = Duration::from_millis(100);
+    config.command_interval = Duration::ZERO;
+    config.query_interval = Duration::ZERO;
+    config.query_quiet = Duration::ZERO;
+    config.signal_wait_min = Duration::from_millis(300);
+    config.signal_wait_max = Duration::from_millis(1200);
+    config.signal_check = None;
+    config.power_on_hold = Duration::ZERO;
+    config
 }
 
 /// A request that the fake receiver got.
@@ -747,13 +787,13 @@ pub(crate) async fn web_interface_with_pages(
 }
 
 /// A read after commands that comes soon, so that tests are quick.
-pub(crate) const fn quick_follow_up() -> FollowUpRead {
-    FollowUpRead {
-        quiet: Duration::from_millis(60),
-        longest_wait: Duration::from_millis(200),
-        retry_every: Duration::from_millis(100),
-        retries: 1,
-    }
+pub(crate) fn quick_follow_up() -> FollowUpRead {
+    let mut config = FollowUpRead::default();
+    config.quiet = Duration::from_millis(60);
+    config.longest_wait = Duration::from_millis(200);
+    config.retry_every = Duration::from_millis(100);
+    config.retries = 1;
+    config
 }
 
 /// The bodies of the requests after the first `known` requests that `keep`
@@ -784,12 +824,11 @@ pub(crate) fn fake_builder(fake: &Fake, receiver_type: ReceiverType) -> AvrBuild
 /// port refuses connections.
 #[cfg(feature = "heos")]
 pub(crate) fn no_heos() -> denon_marantz::heos::HeosConfig {
-    denon_marantz::heos::HeosConfig {
-        port: CLOSED_PORT,
-        connect_timeout: Duration::from_millis(200),
-        command_timeout: Duration::from_millis(200),
-        ..denon_marantz::heos::HeosConfig::default()
-    }
+    let mut config = denon_marantz::heos::HeosConfig::default();
+    config.port = CLOSED_PORT;
+    config.connect_timeout = Duration::from_millis(200);
+    config.command_timeout = Duration::from_millis(200);
+    config
 }
 
 /// Returns true for a query text that a receiver of [`AVR_X_INFO`] or of

@@ -19,7 +19,8 @@ use common::{
     appcommand0300_requests, avr_x_receiver, avr_x_receiver_that_can_hang,
     avr_x_receiver_with_held_settings, avr_x_receiver_with_info, avr_x_receiver_with_settings,
     count_lines, fake_builder, fake_group_queries, friendly_name_answer, is_friendly_name_request,
-    lines, receiver_with_info_that_refuses_tone_control, test_http_config, wait_until,
+    lines, receiver_with_info_that_refuses_tone_control, test_http_config, test_telnet_config,
+    wait_until,
 };
 use denon_marantz::TelnetStatus;
 use denon_marantz::{
@@ -56,26 +57,13 @@ const WITH_DEVICE: &[QueryGroup] = &[
     QueryGroup::Device,
 ];
 
-const fn telnet_config(port: u16) -> TelnetConfig {
-    TelnetConfig {
-        port,
-        connect_timeout: Duration::from_millis(500),
-        write_timeout: Duration::from_millis(500),
-        keep_alive: Duration::from_secs(10),
-        reconnect_min: Duration::from_millis(50),
-        reconnect_max: Duration::from_millis(100),
-        command_interval: Duration::ZERO,
-        query_interval: Duration::ZERO,
-        query_quiet: Duration::ZERO,
-        // Long, so that a wait does not end while a test answers.
-        answer_quiet: Duration::from_secs(5),
-        signal_wait_min: Duration::from_millis(300),
-        signal_wait_max: Duration::from_millis(1200),
-        signal_check: None,
-        query_groups: QueryGroup::START_ORDER,
-        // Off, so that power-on commands do not slow down the tests.
-        power_on_hold: Duration::ZERO,
-    }
+/// [`test_telnet_config`] with a long `answer_quiet` and the start order.
+fn telnet_config(port: u16) -> TelnetConfig {
+    let mut config = test_telnet_config(port);
+    // Long, so that a wait does not end while a test answers.
+    config.answer_quiet = Duration::from_secs(5);
+    config.query_groups = QueryGroup::START_ORDER;
+    config
 }
 
 /// A web interface that has the signal pages.
@@ -105,10 +93,8 @@ async fn connected(
     telnet: &FakeTelnet,
     query_groups: &'static [QueryGroup],
 ) -> Arc<Avr> {
-    let telnet = TelnetConfig {
-        query_groups,
-        ..telnet_config(telnet.port)
-    };
+    let mut telnet = telnet_config(telnet.port);
+    telnet.query_groups = query_groups;
     connected_with(http, receiver_type, web, telnet).await
 }
 
@@ -261,14 +247,9 @@ async fn all_synced_waits_for_the_end_of_each_list() {
 #[tokio::test]
 async fn all_synced_reports_the_queries_without_an_answer() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started_avr_with(
-        &web,
-        TelnetConfig {
-            answer_quiet: Duration::from_millis(300),
-            ..telnet_config(telnet.port)
-        },
-    )
-    .await;
+    let mut config = telnet_config(telnet.port);
+    config.answer_quiet = Duration::from_millis(300);
+    let avr = started_avr_with(&web, config).await;
     let mut started = avr.start().await.unwrap();
     let waiting = tokio::spawn(async move {
         started.all_synced().await;
@@ -303,14 +284,9 @@ async fn all_synced_with_a_huge_telnet_wait_waits_for_the_answers() {
 #[tokio::test]
 async fn all_synced_reports_a_query_missed_before_it_was_called() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let avr = started_avr_with(
-        &web,
-        TelnetConfig {
-            answer_quiet: Duration::from_millis(300),
-            ..telnet_config(telnet.port)
-        },
-    )
-    .await;
+    let mut config = telnet_config(telnet.port);
+    config.answer_quiet = Duration::from_millis(300);
+    let avr = started_avr_with(&web, config).await;
     let mut started = avr.start().await.unwrap();
     let mut answered = 0;
     wait_until("the queries of the start", || {
@@ -2404,10 +2380,8 @@ async fn a_stop_during_the_check_of_known_values_fails_the_check() {
         .as_ref()
         .clone();
     // A long timeout, so that the stop comes before a timeout error.
-    let http_config = HttpConfig {
-        request_timeout: Duration::from_secs(10),
-        ..test_http_config()
-    };
+    let mut http_config = test_http_config();
+    http_config.request_timeout = Duration::from_secs(10);
     let avr = known_avr_x(&web, info, http_config).await;
     let mut started = avr
         .start_with(StartOptions::new().telnet(false))

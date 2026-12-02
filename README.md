@@ -19,6 +19,7 @@ Contents:
 - [Tested](#tested), [Not tested](#not-tested) and
   [Notes about receivers](#notes-about-receivers)
 - [Details](#details): more options and how the library works inside
+  - [Connection settings](#connection-settings)
   - [Settings without telnet](#settings-without-telnet)
   - [Connect from stored values](#connect-from-stored-values)
   - [Telnet probe](#telnet-probe)
@@ -690,6 +691,25 @@ have not run on a receiver:
 
 This part has more options and explains how the library works inside. Most
 programs do not need it.
+
+### Connection settings
+
+`TelnetConfig`, `HttpConfig`, `Adaptive`, `FollowUpRead`, `HeosConfig` and
+`DiscoveryConfig` can get new fields in later versions. Start from
+`Default::default()` and set the fields you need:
+
+```rust
+use std::time::Duration;
+use denon_marantz::{Avr, TelnetConfig};
+
+let mut telnet = TelnetConfig::default();
+telnet.reconnect_max = Duration::from_secs(10);
+let avr = Avr::builder("192.168.1.20").telnet_config(telnet).connect().await?;
+```
+
+For `AvrBuilder::web_interface_config`, start from
+`HttpConfig::web_interface()`. For `DiscoveryConfig::http`, start from
+`HttpConfig::description()`.
 
 ### Settings without telnet
 

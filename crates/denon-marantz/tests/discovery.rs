@@ -8,8 +8,9 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use common::{
-    AV_RECEIVER_INFO, Fake, FakeSsdp, Reply, SOUND_BAR_INFO, avr_x_receiver,
-    avr_x_receiver_with_info, receiver_with_blank_ids, ssdp_answer,
+    AV_RECEIVER_INFO, Fake, FakeSsdp, INVALID_PACING_RULE, Reply, SOUND_BAR_INFO,
+    assert_no_requests, avr_x_receiver, avr_x_receiver_with_info, invalid_pacing,
+    receiver_with_blank_ids, ssdp_answer,
 };
 use denon_marantz::{DiscoveryConfig, Error, LocationPolicy, TypeProof, discover, discover_until};
 use denon_marantz_proto::{Brand, ReceiverType};
@@ -18,12 +19,43 @@ const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// Settings that search the fake ports and wait a short time.
 fn search_config(ssdp: &FakeSsdp, http: &Fake) -> DiscoveryConfig {
-    DiscoveryConfig {
-        wait: Duration::from_millis(300),
-        interfaces: Some(vec![LOOPBACK]),
-        target: ssdp.addr,
-        probes: Some(vec![(ReceiverType::AvrX, http.port)]),
-        ..DiscoveryConfig::default()
+    let mut config = DiscoveryConfig::default();
+    config.wait = Duration::from_millis(300);
+    config.interfaces = Some(vec![LOOPBACK]);
+    config.target = ssdp.addr;
+    config.probes = Some(vec![(ReceiverType::AvrX, http.port)]);
+    config
+}
+
+/// Settings whose HTTP pacing is not valid.
+fn bad_pacing(mut config: DiscoveryConfig) -> DiscoveryConfig {
+    config.http.pacing = invalid_pacing();
+    config
+}
+
+#[tokio::test]
+async fn bad_pacing_is_refused_before_a_search() {
+    let http = avr_x_receiver().await;
+    let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
+    let error = discover(&bad_pacing(search_config(&ssdp, &http)))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::InvalidConfig(INVALID_PACING_RULE)),
+        "{error}"
+    );
+    assert_eq!(ssdp.requests(), [] as [String; 0]);
+    assert_no_requests(&http);
+    // The mDNS searches return before they open a socket.
+    #[cfg(feature = "mdns")]
+    for result in [
+        denon_marantz::discover_mdns(&bad_pacing(DiscoveryConfig::default())).await,
+        denon_marantz::discover_all(&bad_pacing(DiscoveryConfig::default())).await,
+    ] {
+        assert!(
+            matches!(result, Err(Error::InvalidConfig(INVALID_PACING_RULE))),
+            "{result:?}"
+        );
     }
 }
 
@@ -117,18 +149,14 @@ async fn a_strict_policy_needs_the_address_of_the_sender() {
     // The answer comes from 127.0.0.1, the location is another loopback address.
     let other = format!("http://127.0.0.2:{}/description.xml", http.port);
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&other)]).await;
-    let strict = DiscoveryConfig {
-        locations: LocationPolicy::SameHost,
-        ..search_config(&ssdp, &http)
-    };
+    let mut strict = search_config(&ssdp, &http);
+    strict.locations = LocationPolicy::SameHost;
     assert_eq!(discover(&strict).await.unwrap(), []);
     assert!(http.requests().is_empty(), "{:?}", http.requests());
 
     let same = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
-    let strict = DiscoveryConfig {
-        locations: LocationPolicy::SameHost,
-        ..search_config(&same, &http)
-    };
+    let mut strict = search_config(&same, &http);
+    strict.locations = LocationPolicy::SameHost;
     assert_eq!(discover(&strict).await.unwrap().len(), 1);
 }
 
@@ -195,16 +223,12 @@ async fn an_address_that_cannot_send_is_skipped() {
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
     // 203.0.113.1 is not an address of this computer.
     let bad = Ipv4Addr::new(203, 0, 113, 1);
-    let mixed = DiscoveryConfig {
-        interfaces: Some(vec![bad, LOOPBACK]),
-        ..search_config(&ssdp, &http)
-    };
+    let mut mixed = search_config(&ssdp, &http);
+    mixed.interfaces = Some(vec![bad, LOOPBACK]);
     assert_eq!(discover(&mixed).await.unwrap().len(), 1);
 
-    let only_bad = DiscoveryConfig {
-        interfaces: Some(vec![bad]),
-        ..search_config(&ssdp, &http)
-    };
+    let mut only_bad = search_config(&ssdp, &http);
+    only_bad.interfaces = Some(vec![bad]);
     let error = discover(&only_bad).await.unwrap_err();
     assert!(matches!(error, Error::Network { .. }), "{error:?}");
     assert!(error.is_network());
@@ -214,10 +238,8 @@ async fn an_address_that_cannot_send_is_skipped() {
 async fn no_addresses_to_search_from_is_an_empty_list() {
     let http = avr_x_receiver().await;
     let ssdp = FakeSsdp::start(Vec::new()).await;
-    let none = DiscoveryConfig {
-        interfaces: Some(Vec::new()),
-        ..search_config(&ssdp, &http)
-    };
+    let mut none = search_config(&ssdp, &http);
+    none.interfaces = Some(Vec::new());
     assert_eq!(discover(&none).await.unwrap(), []);
     assert_eq!(ssdp.requests(), Vec::<String>::new());
 }
@@ -226,10 +248,8 @@ async fn no_addresses_to_search_from_is_an_empty_list() {
 async fn a_search_until_a_match_ends_when_the_receiver_is_found() {
     let http = avr_x_receiver().await;
     let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
-    let long = DiscoveryConfig {
-        wait: Duration::from_secs(30),
-        ..search_config(&ssdp, &http)
-    };
+    let mut long = search_config(&ssdp, &http);
+    long.wait = Duration::from_secs(30);
     let started = Instant::now();
     let found = discover_until(&long, |r| r.mac_address.as_deref() == Some("0123456789AB"))
         .await
@@ -256,10 +276,8 @@ async fn a_search_until_a_match_without_a_match_is_a_normal_search_with_its_erro
     assert_eq!(found, discover(&config).await.unwrap());
     assert_eq!(found.len(), 1, "{found:?}");
 
-    let only_bad = DiscoveryConfig {
-        interfaces: Some(vec![Ipv4Addr::new(203, 0, 113, 1)]),
-        ..config
-    };
+    let mut only_bad = config;
+    only_bad.interfaces = Some(vec![Ipv4Addr::new(203, 0, 113, 1)]);
     let error = discover_until(&only_bad, |_| true).await.unwrap_err();
     assert!(error.is_network(), "{error:?}");
 }

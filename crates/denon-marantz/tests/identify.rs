@@ -4,8 +4,11 @@
 
 mod common;
 
-use common::{CLOSED_PORT, Fake, OTHER_CLOSED_PORT, Reply, test_http_config};
-use denon_marantz::{TypeProof, identify_on};
+use common::{
+    CLOSED_PORT, Fake, INVALID_PACING_RULE, OTHER_CLOSED_PORT, Reply, assert_no_requests,
+    invalid_pacing, test_http_config,
+};
+use denon_marantz::{Error, TypeProof, identify_on};
 use denon_marantz_proto::ReceiverType;
 
 const AVR_X_INFO: &[u8] =
@@ -254,4 +257,20 @@ fn proven_types() {
     assert!(TypeProof::Read.is_proven());
     assert!(TypeProof::OldModelPage.is_proven());
     assert!(!TypeProof::Failed.is_proven());
+}
+
+#[tokio::test]
+async fn bad_settings_are_refused_before_a_request() {
+    let fake = Fake::start(|_| Reply::Body(AVR_X_INFO.to_vec())).await;
+    let mut config = test_http_config();
+    config.pacing = invalid_pacing();
+    let candidates = [(ReceiverType::AvrX, fake.port)];
+    for list in [&candidates[..], &[]] {
+        let result = identify_on("127.0.0.1", list, config).await;
+        assert!(
+            matches!(result, Err(Error::InvalidConfig(INVALID_PACING_RULE))),
+            "{result:?}"
+        );
+    }
+    assert_no_requests(&fake);
 }

@@ -76,5 +76,5 @@ pub use denon_marantz_heos_proto::{
     BrowseItem, Command, Controls, Event, MediaType, NowPlaying, PlayMode, PlayState, Player,
     PlayerId, Progress, QueueId, QueueItem, QuickSelect, RepeatMode, SourceId,
 };
-pub use error::Error;
+pub use error::{ConfigRule, Error};
 pub use state::{Change, HeosStatus, PlayerState};

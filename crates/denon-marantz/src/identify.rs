@@ -68,8 +68,9 @@ const CANDIDATES: [(ReceiverType, u16); 3] = [
 ///
 /// # Errors
 ///
-/// Returns the error of the port that failed last if the receiver does not
-/// answer on any port.
+/// Returns [`Error::InvalidConfig`] if `config` is not valid; nothing is sent
+/// then. Returns the error of the port that failed last if the receiver does
+/// not answer on any port.
 pub async fn identify(host: &str, config: HttpConfig) -> Result<Identified, Error> {
     identify_on(host, &CANDIDATES, config).await
 }
@@ -84,9 +85,18 @@ type Answer = (u16, Result<Page, Error>);
 ///
 /// # Errors
 ///
-/// Returns the error of the port that failed last if the receiver does not
-/// answer on any port.
+/// As [`identify`].
 pub async fn identify_on(
+    host: &str,
+    candidates: &[(ReceiverType, u16)],
+    config: HttpConfig,
+) -> Result<Identified, Error> {
+    config.check()?;
+    ask_ports(host, candidates, config).await
+}
+
+/// Does the work of [`identify_on`] with a checked `config`.
+async fn ask_ports(
     host: &str,
     candidates: &[(ReceiverType, u16)],
     config: HttpConfig,

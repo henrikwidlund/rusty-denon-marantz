@@ -5,13 +5,13 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{
-    Fake, IP, LOOPBACK_V6, LogBuffer, PID, REGISTER, Reply, answer, answer_lines, config, connect,
+    Fake, IP, LOOPBACK_V6, LogBuffer, PID, REGISTER, Reply, answer, answer_lines, connect,
     connect_with, counter, event, failure, from_data, name, next_change, now_playing,
-    under_process, wait_for_registers, wait_until,
+    test_heos_config, under_process, wait_for_registers, wait_until,
 };
 use denon_marantz_heos::proto::ErrorCode;
 use denon_marantz_heos::{
-    Change, Command, Error, Event, Heos, HeosConfig, HeosStatus, PlayState, PlayerId, PlayerState,
+    Change, Command, ConfigRule, Error, Event, Heos, HeosStatus, PlayState, PlayerId, PlayerState,
     Progress, RepeatMode,
 };
 use tokio::sync::broadcast;
@@ -199,14 +199,12 @@ async fn huge_times_in_the_config_keep_the_connection_working() {
             _ => from_data(line),
         })
         .await;
-        let heos = connect_with(HeosConfig {
-            command_timeout: Duration::MAX,
-            slow_command_limit: Duration::MAX,
-            keep_alive: Duration::MAX,
-            now_playing_delay: delay,
-            ..config(fake.port)
-        })
-        .await;
+        let mut config = test_heos_config(fake.port);
+        config.command_timeout = Duration::MAX;
+        config.slow_command_limit = Duration::MAX;
+        config.keep_alive = Duration::MAX;
+        config.now_playing_delay = delay;
+        let heos = connect_with(config).await;
         let reads = fake.count("player/get_now_playing_media");
         let mut events = heos.events();
         fake.push(event("player_now_playing_changed", "pid=1234567"));
@@ -412,7 +410,7 @@ async fn a_refused_register_fails_the_connect() {
     })
     .await;
     fake.refuse_registers(1);
-    let error = Heos::connect_with("127.0.0.1", config(fake.port))
+    let error = Heos::connect_with("127.0.0.1", test_heos_config(fake.port))
         .await
         .err()
         .unwrap();
@@ -451,11 +449,9 @@ async fn a_sent_command_is_not_failed_by_a_refused_register() {
         _ => from_data(line),
     })
     .await;
-    let heos = connect_with(HeosConfig {
-        command_timeout: Duration::from_secs(2),
-        ..config(fake.port)
-    })
-    .await;
+    let mut config = test_heos_config(fake.port);
+    config.command_timeout = Duration::from_secs(2);
+    let heos = connect_with(config).await;
     wait_for_registers(&fake, 1).await;
     let mut status = heos.watch_status();
     // The refusal comes late, so that the command is written first.
@@ -488,12 +484,10 @@ async fn a_sent_command_is_not_failed_by_a_refused_register() {
 #[tokio::test]
 async fn the_wait_doubles_with_each_refused_register_in_a_row() {
     let fake = Fake::start(from_data).await;
-    let heos = connect_with(HeosConfig {
-        reconnect_min: Duration::from_millis(100),
-        reconnect_max: Duration::from_secs(2),
-        ..config(fake.port)
-    })
-    .await;
+    let mut config = test_heos_config(fake.port);
+    config.reconnect_min = Duration::from_millis(100);
+    config.reconnect_max = Duration::from_secs(2);
+    let heos = connect_with(config).await;
     wait_for_registers(&fake, 1).await;
     let mut status = heos.watch_status();
     let mut reconnect = async |refusals: usize| {
@@ -520,11 +514,9 @@ async fn the_wait_doubles_with_each_refused_register_in_a_row() {
 #[tokio::test]
 async fn idle_connections_send_heartbeats() {
     let fake = Fake::start(from_data).await;
-    let heos = connect_with(HeosConfig {
-        keep_alive: Duration::from_millis(100),
-        ..config(fake.port)
-    })
-    .await;
+    let mut config = test_heos_config(fake.port);
+    config.keep_alive = Duration::from_millis(100);
+    let heos = connect_with(config).await;
     // One on each connection.
     wait_until(|| fake.count("system/heart_beat") >= 2).await;
     assert_eq!(heos.status(), HeosStatus::Connected);
@@ -537,12 +529,10 @@ async fn a_silent_device_counts_as_lost() {
         _ => from_data(line),
     })
     .await;
-    let heos = connect_with(HeosConfig {
-        keep_alive: Duration::from_millis(100),
-        command_timeout: Duration::from_secs(5),
-        ..config(fake.port)
-    })
-    .await;
+    let mut config = test_heos_config(fake.port);
+    config.keep_alive = Duration::from_millis(100);
+    config.command_timeout = Duration::from_secs(5);
+    let heos = connect_with(config).await;
     let mut status = heos.watch_status();
     status
         .wait_for(|status| *status == HeosStatus::Disconnected)
@@ -637,14 +627,28 @@ async fn receivers_close_after_close() {
 async fn an_ipv6_host_works_with_and_without_brackets() {
     let fake = Fake::start_on(LOOPBACK_V6, from_data).await;
     for host in ["[::1]", "::1"] {
-        let heos = Heos::connect_with(host, config(fake.port)).await.unwrap();
+        let heos = Heos::connect_with(host, test_heos_config(fake.port))
+            .await
+            .unwrap();
         assert_eq!(heos.status(), HeosStatus::Connected);
     }
 }
 
 #[tokio::test]
+async fn bad_settings_are_refused_before_a_connect() {
+    // The port is closed, so a connect attempt would give a network error.
+    let mut config = test_heos_config(common::CLOSED_PORT);
+    config.keep_alive = Duration::ZERO;
+    let error = Heos::connect_with("127.0.0.1", config).await.unwrap_err();
+    assert!(
+        matches!(error, Error::InvalidConfig(ConfigRule::ZeroTime)),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn connect_fails_without_a_device() {
-    let error = Heos::connect_with("127.0.0.1", config(common::CLOSED_PORT))
+    let error = Heos::connect_with("127.0.0.1", test_heos_config(common::CLOSED_PORT))
         .await
         .unwrap_err();
     // Windows reports a refused connection after about two seconds, so the
@@ -663,7 +667,7 @@ async fn connect_fails_if_the_players_are_not_read() {
         _ => from_data(line),
     })
     .await;
-    let error = Heos::connect_with("127.0.0.1", config(fake.port))
+    let error = Heos::connect_with("127.0.0.1", test_heos_config(fake.port))
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Timeout { .. }), "{error:?}");
@@ -679,7 +683,7 @@ async fn connect_fails_if_the_device_refuses_the_players() {
         _ => from_data(line),
     })
     .await;
-    let error = Heos::connect_with("127.0.0.1", config(fake.port))
+    let error = Heos::connect_with("127.0.0.1", test_heos_config(fake.port))
         .await
         .unwrap_err();
     let Error::Failed { command, failure } = error else {

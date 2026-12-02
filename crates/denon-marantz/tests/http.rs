@@ -176,10 +176,8 @@ async fn refused_connection_is_a_network_error() {
 #[tokio::test]
 async fn large_answers_are_refused() {
     let fake = Fake::start(|_| Reply::Body(vec![b'a'; 2000])).await;
-    let small = HttpConfig {
-        max_response_bytes: 1000,
-        ..test_http_config()
-    };
+    let mut small = test_http_config();
+    small.max_response_bytes = 1000;
     let error = fake_client(&fake, small).get("/big").await.unwrap_err();
     assert!(
         matches!(error, Error::ResponseTooLarge { limit: 1000, .. }),
@@ -187,10 +185,8 @@ async fn large_answers_are_refused() {
     );
     assert!(error.is_invalid_response());
 
-    let ok = HttpConfig {
-        max_response_bytes: 2000,
-        ..test_http_config()
-    };
+    let mut ok = test_http_config();
+    ok.max_response_bytes = 2000;
     assert_eq!(
         fake_client(&fake, ok).get("/big").await.unwrap().len(),
         2000
@@ -200,11 +196,9 @@ async fn large_answers_are_refused() {
 #[tokio::test]
 async fn requests_are_spaced_by_the_pacer() {
     let fake = Fake::start(|_| Reply::Body(Vec::new())).await;
-    let paced = HttpConfig {
-        pacing: Pacing::Fixed {
-            interval: Duration::from_millis(100),
-        },
-        ..test_http_config()
+    let mut paced = test_http_config();
+    paced.pacing = Pacing::Fixed {
+        interval: Duration::from_millis(100),
     };
     let client = fake_client(&fake, paced);
     let started = Instant::now();
@@ -317,12 +311,11 @@ async fn parsed_post_answers() {
 /// refused connection is reported after about two seconds, so a short
 /// connect timeout ends each try sooner there.
 fn retrying(connect_retry: Duration) -> HttpConfig {
-    HttpConfig {
-        connect_timeout: Duration::from_millis(100),
-        request_timeout: Duration::from_secs(3),
-        connect_retry,
-        ..test_http_config()
-    }
+    let mut config = test_http_config();
+    config.connect_timeout = Duration::from_millis(100);
+    config.request_timeout = Duration::from_secs(3);
+    config.connect_retry = connect_retry;
+    config
 }
 
 /// Returns a port that accepts no connection until `delay` has passed, then

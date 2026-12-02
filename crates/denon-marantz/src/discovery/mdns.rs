@@ -96,8 +96,11 @@ fn network_error(request: &str, source: mdns_sd::Error) -> Error {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Network`] if the mDNS service cannot be created.
+/// Returns [`Error::InvalidConfig`] if [`DiscoveryConfig::check`] fails;
+/// nothing is sent then. Returns [`Error::Network`] if the mDNS service
+/// cannot be created.
 pub async fn discover_mdns(config: &DiscoveryConfig) -> Result<Vec<DiscoveredReceiver>, Error> {
+    config.check()?;
     let mut receivers = Vec::new();
     search_mdns(config, &|_| false, &mut receivers).await?;
     // Two addresses of one receiver have the same serial number.
@@ -112,9 +115,10 @@ pub async fn discover_mdns(config: &DiscoveryConfig) -> Result<Vec<DiscoveredRec
 ///
 /// # Errors
 ///
-/// Returns the error of [`discover`](super::discover) if it failed and the
-/// result is empty, so that a missing permission is not hidden by an empty
-/// mDNS answer.
+/// Returns [`Error::InvalidConfig`] if [`DiscoveryConfig::check`] fails;
+/// nothing is sent then. Returns the error of [`discover`](super::discover)
+/// if it failed and the result is empty, so that a missing permission is not
+/// hidden by an empty mDNS answer.
 pub async fn discover_all(config: &DiscoveryConfig) -> Result<Vec<DiscoveredReceiver>, Error> {
     discover_all_until(config, |_| false).await
 }
@@ -153,6 +157,7 @@ pub async fn discover_all_until(
     config: &DiscoveryConfig,
     until: impl Fn(&DiscoveredReceiver) -> bool + Sync,
 ) -> Result<Vec<DiscoveredReceiver>, Error> {
+    config.check()?;
     let (mut from_ssdp, mut from_mdns) = (Vec::new(), Vec::new());
     let ended = {
         let ssdp = search_ssdp(config, &until, &mut from_ssdp);

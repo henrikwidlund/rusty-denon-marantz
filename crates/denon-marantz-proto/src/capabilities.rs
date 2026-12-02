@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use crate::error::Error;
+use crate::error::{Argument, Error};
 use crate::sorted::{self, Keyed};
 use crate::sound_settings::SoundSettingValue;
 use crate::telnet::{Command, Query, query_for_text};
@@ -213,13 +213,15 @@ impl DeviceRanges {
         use ZoneSettingValue as Z;
         let zone_ranges = self.zone(zone);
         let volume = match *command {
-            Command::SetVolume(volume) => Some((volume, "volume")),
-            Command::SetZoneSetting(Z::VolumeLimit(Some(volume))) => Some((volume, "volume limit")),
+            Command::SetVolume(volume) => Some((volume, Argument::Volume)),
+            Command::SetZoneSetting(Z::VolumeLimit(Some(volume))) => {
+                Some((volume, Argument::VolumeLimit))
+            }
             Command::SetZoneSetting(Z::PowerOnVolume(PowerOnVolume::Level(volume))) => {
-                Some((volume, "power on volume"))
+                Some((volume, Argument::PowerOnVolume))
             }
             Command::SetZoneSetting(Z::VolumeMode(VolumeMode::Fixed(volume))) => {
-                Some((volume, "fixed volume"))
+                Some((volume, Argument::FixedVolume))
             }
             _ => None,
         };
@@ -236,33 +238,33 @@ impl DeviceRanges {
             Command::SetContainmentAmount(amount) => (
                 self.containment_amount,
                 i32::from(amount.get()),
-                "containment amount",
+                Argument::ContainmentAmount,
             ),
             Command::SetSoundSetting(setting) => match setting {
                 S::AuroMaticStrength(v) => (
                     self.auro_matic_strength,
                     i32::from(v),
-                    "Auro-Matic strength",
+                    Argument::AuroMaticStrength,
                 ),
-                S::BassSync(v) => (self.bass_sync, i32::from(v), "bass sync"),
-                S::DialogControl(v) => (self.dialog_control, i32::from(v), "dialog control"),
+                S::BassSync(v) => (self.bass_sync, i32::from(v), Argument::BassSync),
+                S::DialogControl(v) => (self.dialog_control, i32::from(v), Argument::DialogControl),
                 // The setter takes dB below 0 dB, the range is negative.
-                S::LfeLevel(v) => (self.lfe, -i32::from(v), "LFE level"),
-                S::DelayTime(v) => (self.delay_time, i32::from(v), "delay time"),
-                S::EffectLevel(v) => (self.effect_level, i32::from(v), "effect level"),
-                S::AudioDelay(v) => (self.audio_delay, i32::from(v), "audio delay"),
+                S::LfeLevel(v) => (self.lfe, -i32::from(v), Argument::LfeLevel),
+                S::DelayTime(v) => (self.delay_time, i32::from(v), Argument::DelayTime),
+                S::EffectLevel(v) => (self.effect_level, i32::from(v), Argument::EffectLevel),
+                S::AudioDelay(v) => (self.audio_delay, i32::from(v), Argument::AudioDelay),
                 S::LfeExternalInput(v) => (
                     self.lfe_external_input,
                     i32::from(v),
-                    "LFE level of a 7.1 input",
+                    Argument::LfeExternalInput,
                 ),
                 _ => return Ok(()),
             },
             Command::SetZoneSetting(setting) => match setting {
-                Z::Bass(level) => (zone_ranges.bass, i32::from(level.db()), "bass"),
-                Z::Treble(level) => (zone_ranges.treble, i32::from(level.db()), "treble"),
-                Z::LeftLevel(db) => (zone_ranges.left_level, i32::from(db), "left level"),
-                Z::RightLevel(db) => (zone_ranges.right_level, i32::from(db), "right level"),
+                Z::Bass(level) => (zone_ranges.bass, i32::from(level.db()), Argument::Bass),
+                Z::Treble(level) => (zone_ranges.treble, i32::from(level.db()), Argument::Treble),
+                Z::LeftLevel(db) => (zone_ranges.left_level, i32::from(db), Argument::LeftLevel),
+                Z::RightLevel(db) => (zone_ranges.right_level, i32::from(db), Argument::RightLevel),
                 _ => return Ok(()),
             },
             _ => return Ok(()),
@@ -844,7 +846,9 @@ mod tests {
         assert!(ranges.check(Zone::Zone2, &volume(-20.0)).is_ok());
         assert_eq!(
             ranges.check(Zone::Zone2, &volume(-19.5)),
-            Err(Error::ValueOutOfRange { what: "volume" })
+            Err(Error::ValueOutOfRange {
+                what: Argument::Volume
+            })
         );
         assert!(ranges.check(Zone::Main, &volume(18.0)).is_ok());
         let zone2 = |setting| ranges.check(Zone::Zone2, &Command::SetZoneSetting(setting));
@@ -853,7 +857,7 @@ mod tests {
         assert_eq!(
             zone2(ZoneSettingValue::VolumeLimit(Some(db(-10.0)))),
             Err(Error::ValueOutOfRange {
-                what: "volume limit"
+                what: Argument::VolumeLimit
             })
         );
         assert_eq!(
@@ -861,13 +865,13 @@ mod tests {
                 -19.0
             )))),
             Err(Error::ValueOutOfRange {
-                what: "power on volume"
+                what: Argument::PowerOnVolume
             })
         );
         assert_eq!(
             zone2(ZoneSettingValue::VolumeMode(VolumeMode::Fixed(db(-19.0)))),
             Err(Error::ValueOutOfRange {
-                what: "fixed volume"
+                what: Argument::FixedVolume
             })
         );
         assert!(zone2(ZoneSettingValue::VolumeLimit(None)).is_ok());
@@ -881,7 +885,9 @@ mod tests {
         assert!(ranges.check(Zone::Main, &sound(200)).is_ok());
         assert_eq!(
             ranges.check(Zone::Main, &sound(201)),
-            Err(Error::ValueOutOfRange { what: "delay time" })
+            Err(Error::ValueOutOfRange {
+                what: Argument::DelayTime
+            })
         );
         assert!(ranges.check(Zone::Main, &Command::Raw("PSDEL 999")).is_ok());
         let lfe_input =
@@ -896,7 +902,7 @@ mod tests {
         assert_eq!(
             ranges.check(Zone::Main, &lfe_input(15)),
             Err(Error::ValueOutOfRange {
-                what: "LFE level of a 7.1 input"
+                what: Argument::LfeExternalInput
             })
         );
     }

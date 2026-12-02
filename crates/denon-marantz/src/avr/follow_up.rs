@@ -24,7 +24,7 @@ use super::{
 };
 use crate::channels::Channels;
 use crate::command::{ReadBits, Reads};
-use crate::error::Error;
+use crate::error::{ConfigRule, Error};
 use crate::http::HttpClient;
 #[cfg(feature = "telnet")]
 use crate::telnet::{Telnet, TelnetStatus};
@@ -40,7 +40,18 @@ use crate::telnet::{Telnet, TelnetStatus};
 /// The receiver shows a new power state, source or sound mode late in its
 /// answers, up to a few seconds. So these are read again every `retry_every`,
 /// until a read shows a change, but not more than `retries` times.
+///
+/// Start from `FollowUpRead::default()` and set the fields you need:
+///
+/// ```
+/// use denon_marantz::FollowUpRead;
+///
+/// let mut config = FollowUpRead::default();
+/// config.retries = 1;
+/// assert!(config.check().is_ok());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FollowUpRead {
     /// Time without a command before the read.
     pub quiet: Duration,
@@ -65,11 +76,16 @@ impl Default for FollowUpRead {
 }
 
 impl FollowUpRead {
-    pub(super) const fn check(&self) -> Result<(), Error> {
+    /// Checks the settings. [`AvrBuilder::connect`](crate::AvrBuilder::connect)
+    /// does this too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] if a setting is not valid. The
+    /// [`ConfigRule`](crate::ConfigRule) in it names the broken rule.
+    pub const fn check(&self) -> Result<(), Error> {
         if self.quiet.is_zero() || self.longest_wait.is_zero() || self.retry_every.is_zero() {
-            return Err(Error::InvalidConfig(
-                "quiet, longest_wait and retry_every must be above 0",
-            ));
+            return Err(Error::InvalidConfig(ConfigRule::FollowUpZeroTime));
         }
         Ok(())
     }
@@ -236,7 +252,6 @@ impl FollowUp {
     }
 
     fn spawn(config: FollowUpRead, reader: Reader) -> Result<Self, Error> {
-        config.check()?;
         let requests = match reader.method {
             UpdateMethod::AppCommand => {
                 let mut requests = vec![
@@ -502,6 +517,31 @@ async fn read_tuner_page(reader: &Reader) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zero_time_is_rejected() {
+        let default = FollowUpRead::default();
+        assert!(default.check().is_ok());
+        for config in [
+            FollowUpRead {
+                quiet: Duration::ZERO,
+                ..default
+            },
+            FollowUpRead {
+                longest_wait: Duration::ZERO,
+                ..default
+            },
+            FollowUpRead {
+                retry_every: Duration::ZERO,
+                ..default
+            },
+        ] {
+            assert!(matches!(
+                config.check(),
+                Err(Error::InvalidConfig(ConfigRule::FollowUpZeroTime))
+            ));
+        }
+    }
 
     #[test]
     fn a_value_that_a_read_showed_is_not_looked_for_again() {

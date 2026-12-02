@@ -13,7 +13,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
-use crate::error::Error;
+use crate::error::{ConfigRule, Error};
 use crate::state::{Change, HeosStatus, PlayerState, Shared, View};
 use crate::worker::{Connections, Request, Worker};
 
@@ -21,7 +21,18 @@ use crate::worker::{Connections, Request, Worker};
 const REQUEST_CAPACITY: usize = 64;
 
 /// Settings of the connections.
+///
+/// Start from `HeosConfig::default()` and set the fields you need:
+///
+/// ```
+/// use denon_marantz_heos::HeosConfig;
+///
+/// let mut config = HeosConfig::default();
+/// config.port = 1256;
+/// assert!(config.check().is_ok());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HeosConfig {
     /// Port of the device.
     pub port: u16,
@@ -79,7 +90,8 @@ impl HeosConfig {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidConfig`] if a setting is not valid.
+    /// [`Error::InvalidConfig`] if a setting is not valid. The
+    /// [`ConfigRule`](crate::ConfigRule) in it names the broken rule.
     pub fn check(&self) -> Result<(), Error> {
         let times = [
             self.connect_timeout,
@@ -89,14 +101,10 @@ impl HeosConfig {
             self.reconnect_min,
         ];
         if times.iter().any(Duration::is_zero) {
-            return Err(Error::InvalidConfig(
-                "connect_timeout, write_timeout, command_timeout, keep_alive and reconnect_min must be above 0",
-            ));
+            return Err(Error::InvalidConfig(ConfigRule::ZeroTime));
         }
         if self.reconnect_min > self.reconnect_max {
-            return Err(Error::InvalidConfig(
-                "reconnect_min must not be above reconnect_max",
-            ));
+            return Err(Error::InvalidConfig(ConfigRule::ReconnectMinAboveMax));
         }
         Ok(())
     }
@@ -156,6 +164,10 @@ pub struct Heos {
 
 impl Heos {
     /// Connects with the default settings. See [`Heos::connect_with`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Heos::connect_with`].
     pub async fn connect(host: impl Into<String>) -> Result<Self, Error> {
         Self::connect_with(host, HeosConfig::default()).await
     }
@@ -168,6 +180,12 @@ impl Heos {
     /// `host` is a host name or an IP address. An IPv6 address can have
     /// brackets. Link-local IPv6 addresses with a zone, for example
     /// `fe80::1%en0`, are not supported.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidConfig`] if a setting is not valid; nothing is
+    /// sent then. Returns an error if the device cannot be reached or the
+    /// players cannot be read.
     pub async fn connect_with(host: impl Into<String>, config: HeosConfig) -> Result<Self, Error> {
         config.check()?;
         let host = denon_marantz_shared::host::into_bare(host.into());
@@ -539,35 +557,54 @@ mod tests {
     #[test]
     fn settings_are_checked() {
         let default = HeosConfig::default();
+        let zero = ConfigRule::ZeroTime;
         let bad = [
-            HeosConfig {
-                connect_timeout: Duration::ZERO,
-                ..default
-            },
-            HeosConfig {
-                write_timeout: Duration::ZERO,
-                ..default
-            },
-            HeosConfig {
-                command_timeout: Duration::ZERO,
-                ..default
-            },
-            HeosConfig {
-                keep_alive: Duration::ZERO,
-                ..default
-            },
-            HeosConfig {
-                reconnect_min: Duration::ZERO,
-                ..default
-            },
-            HeosConfig {
-                reconnect_min: Duration::from_secs(700),
-                ..default
-            },
+            (
+                HeosConfig {
+                    connect_timeout: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                HeosConfig {
+                    write_timeout: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                HeosConfig {
+                    command_timeout: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                HeosConfig {
+                    keep_alive: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                HeosConfig {
+                    reconnect_min: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                HeosConfig {
+                    reconnect_min: Duration::from_secs(700),
+                    ..default
+                },
+                ConfigRule::ReconnectMinAboveMax,
+            ),
         ];
-        for config in bad {
+        for (config, rule) in bad {
             assert!(
-                matches!(config.check(), Err(Error::InvalidConfig(_))),
+                matches!(config.check(), Err(Error::InvalidConfig(found)) if found == rule),
                 "{config:?}"
             );
         }

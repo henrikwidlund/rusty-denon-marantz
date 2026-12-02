@@ -53,7 +53,7 @@ mod types;
 pub use command::Command;
 pub use controls::Controls;
 pub use decoder::LineDecoder;
-pub use error::Error;
+pub use error::{Argument, Error};
 pub use event::Event;
 pub use message::{Message, decode};
 pub use response::{ErrorCode, Failure, Response, Status};

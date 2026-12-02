@@ -3,7 +3,7 @@
 use core::fmt::Write as _;
 
 use crate::brand::Brand;
-use crate::error::Error;
+use crate::error::{Argument, Error};
 use crate::values::{
     BluetoothOutputMode, DigitalCodec, DimmerMode, EcoMode, Illumination, PanelLock,
 };
@@ -96,13 +96,15 @@ impl DeviceSettingValue {
             && !BLUETOOTH_LEVELS.contains(&level)
         {
             return Err(Error::ValueOutOfRange {
-                what: "Bluetooth level",
+                what: Argument::BluetoothLevel,
             });
         }
         if let Self::Favorite(number) | Self::StoreFavorite(number) = self
             && !(1..=4).contains(&number)
         {
-            return Err(Error::ValueOutOfRange { what: "favorite" });
+            return Err(Error::ValueOutOfRange {
+                what: Argument::Favorite,
+            });
         }
         // Writing to a `String` cannot fail.
         let _ = match self {
@@ -218,7 +220,7 @@ mod tests {
             assert_eq!(
                 DeviceSettingValue::BluetoothLevel(level).write(Brand::Denon, &mut out),
                 Err(Error::ValueOutOfRange {
-                    what: "Bluetooth level"
+                    what: Argument::BluetoothLevel
                 })
             );
         }
@@ -234,7 +236,9 @@ mod tests {
                 let mut out = String::new();
                 assert_eq!(
                     value.write(Brand::Denon, &mut out),
-                    Err(Error::ValueOutOfRange { what: "favorite" })
+                    Err(Error::ValueOutOfRange {
+                        what: Argument::Favorite
+                    })
                 );
                 assert_eq!(out, "");
             }

@@ -133,13 +133,13 @@ mod zone_control;
 pub use denon_marantz_heos as heos;
 pub use denon_marantz_proto as proto;
 pub use denon_marantz_proto::{
-    Brand, Change, Channel, ChannelLayout, ChannelLevel, DeviceFeature, DeviceFeatures,
+    Argument, Brand, Change, Channel, ChannelLayout, ChannelLevel, DeviceFeature, DeviceFeatures,
     DeviceRanges, DeviceState, InOut, KhzText, ListedQueries, ListedQuery, MAX_QUICK_SELECT,
     MAX_TUNER_PRESET, NowPlaying, PlayingKind, PresetForm, ReceiverType, SamplingRate, Setting,
     SignalState, SoundModeEntry, Source, SpecFeature, SpecGeneration, State, Toggle, ToneLevel,
     TunerBands, TunerInfo, ValueRange, VideoColor, Volume, Zone, ZoneRanges, ZoneState,
 };
-pub use error::{Error, ToneBlocker};
+pub use error::{ConfigRule, Error, ToneBlocker};
 #[cfg(feature = "heos")]
 pub use heos_link::{HeosFailure, HeosPlayer, HeosPlayerStatus, heos_in_use};
 pub use ids::{InvalidMacAddress, MacAddress, ReceiverIds, StableId};

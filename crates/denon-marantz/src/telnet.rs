@@ -36,7 +36,7 @@ use tracing::{Instrument, Span};
 
 use crate::avr::{Info, Offered};
 use crate::channels::Channels;
-use crate::error::Error;
+use crate::error::{ConfigRule, Error};
 
 /// Events that a slow subscriber can fall behind before it loses some.
 const EVENT_CAPACITY: usize = 256;
@@ -55,7 +55,18 @@ const MAX_QUEUED: usize = 256;
 pub(crate) const TELNET_PORT: u16 = 23;
 
 /// Settings of the telnet connection.
+///
+/// Start from `TelnetConfig::default()` and set the fields you need:
+///
+/// ```
+/// use denon_marantz::TelnetConfig;
+///
+/// let mut config = TelnetConfig::default();
+/// config.port = 2323;
+/// assert!(config.check().is_ok());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TelnetConfig {
     /// Port of the receiver.
     pub port: u16,
@@ -189,7 +200,14 @@ impl Default for TelnetConfig {
 }
 
 impl TelnetConfig {
-    pub(crate) fn check(&self) -> Result<(), Error> {
+    /// Checks the settings. [`AvrBuilder::connect`](crate::AvrBuilder::connect)
+    /// does this too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] if a setting is not valid. The
+    /// [`ConfigRule`](crate::ConfigRule) in it names the broken rule.
+    pub fn check(&self) -> Result<(), Error> {
         let times = [
             self.connect_timeout,
             self.write_timeout,
@@ -198,23 +216,19 @@ impl TelnetConfig {
             self.answer_quiet,
         ];
         if times.iter().any(Duration::is_zero) {
-            return Err(Error::InvalidConfig(
-                "connect_timeout, write_timeout, keep_alive, reconnect_min and answer_quiet must be above 0",
-            ));
+            return Err(Error::InvalidConfig(ConfigRule::TelnetZeroTime));
         }
         if self.reconnect_min > self.reconnect_max {
-            return Err(Error::InvalidConfig(
-                "reconnect_min must not be above reconnect_max",
-            ));
+            return Err(Error::InvalidConfig(ConfigRule::TelnetReconnectMinAboveMax));
         }
         if self.power_on_hold > self.keep_alive {
             return Err(Error::InvalidConfig(
-                "power_on_hold must not be above keep_alive",
+                ConfigRule::TelnetPowerOnHoldAboveKeepAlive,
             ));
         }
         if self.signal_wait_min > self.signal_wait_max {
             return Err(Error::InvalidConfig(
-                "signal_wait_min must not be above signal_wait_max",
+                ConfigRule::TelnetSignalWaitMinAboveMax,
             ));
         }
         if self
@@ -222,7 +236,7 @@ impl TelnetConfig {
             .is_some_and(|every| every <= self.answer_quiet)
         {
             return Err(Error::InvalidConfig(
-                "signal_check must be above answer_quiet",
+                ConfigRule::TelnetSignalCheckNotAboveAnswerQuiet,
             ));
         }
         Ok(())
@@ -2335,52 +2349,84 @@ mod tests {
     #[test]
     fn settings_are_checked() {
         let default = TelnetConfig::default();
+        let zero = ConfigRule::TelnetZeroTime;
+        let signal_check = ConfigRule::TelnetSignalCheckNotAboveAnswerQuiet;
         let bad = [
-            TelnetConfig {
-                connect_timeout: Duration::ZERO,
-                ..default
-            },
-            TelnetConfig {
-                write_timeout: Duration::ZERO,
-                ..default
-            },
-            TelnetConfig {
-                keep_alive: Duration::ZERO,
-                power_on_hold: Duration::ZERO,
-                ..default
-            },
-            TelnetConfig {
-                power_on_hold: default.keep_alive + Duration::from_millis(1),
-                ..default
-            },
-            TelnetConfig {
-                reconnect_min: Duration::ZERO,
-                ..default
-            },
-            TelnetConfig {
-                reconnect_min: Duration::from_secs(60),
-                ..default
-            },
-            TelnetConfig {
-                answer_quiet: Duration::ZERO,
-                ..default
-            },
-            TelnetConfig {
-                signal_wait_min: Duration::from_secs(3),
-                ..default
-            },
-            TelnetConfig {
-                signal_check: Some(Duration::ZERO),
-                ..default
-            },
-            TelnetConfig {
-                signal_check: Some(default.answer_quiet),
-                ..default
-            },
+            (
+                TelnetConfig {
+                    connect_timeout: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                TelnetConfig {
+                    write_timeout: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                TelnetConfig {
+                    keep_alive: Duration::ZERO,
+                    power_on_hold: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                TelnetConfig {
+                    power_on_hold: default.keep_alive + Duration::from_millis(1),
+                    ..default
+                },
+                ConfigRule::TelnetPowerOnHoldAboveKeepAlive,
+            ),
+            (
+                TelnetConfig {
+                    reconnect_min: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                TelnetConfig {
+                    reconnect_min: Duration::from_secs(60),
+                    ..default
+                },
+                ConfigRule::TelnetReconnectMinAboveMax,
+            ),
+            (
+                TelnetConfig {
+                    answer_quiet: Duration::ZERO,
+                    ..default
+                },
+                zero,
+            ),
+            (
+                TelnetConfig {
+                    signal_wait_min: Duration::from_secs(3),
+                    ..default
+                },
+                ConfigRule::TelnetSignalWaitMinAboveMax,
+            ),
+            (
+                TelnetConfig {
+                    signal_check: Some(Duration::ZERO),
+                    ..default
+                },
+                signal_check,
+            ),
+            (
+                TelnetConfig {
+                    signal_check: Some(default.answer_quiet),
+                    ..default
+                },
+                signal_check,
+            ),
         ];
-        for config in bad {
+        for (config, rule) in bad {
             assert!(
-                matches!(config.check(), Err(Error::InvalidConfig(_))),
+                matches!(config.check(), Err(Error::InvalidConfig(found)) if found == rule),
                 "{config:?}"
             );
         }

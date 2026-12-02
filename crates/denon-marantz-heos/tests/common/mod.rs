@@ -34,18 +34,18 @@ pub(crate) const LOOPBACK: &str = "127.0.0.1:0";
 pub(crate) const LOOPBACK_V6: &str = "[::1]:0";
 
 /// Short times, so that tests are quick.
-pub(crate) const fn config(port: u16) -> HeosConfig {
-    HeosConfig {
-        port,
-        connect_timeout: Duration::from_millis(500),
-        write_timeout: Duration::from_millis(500),
-        command_timeout: Duration::from_millis(500),
-        slow_command_limit: Duration::from_millis(1200),
-        keep_alive: Duration::from_secs(10),
-        reconnect_min: Duration::from_millis(50),
-        reconnect_max: Duration::from_millis(200),
-        now_playing_delay: Duration::from_millis(50),
-    }
+pub(crate) fn test_heos_config(port: u16) -> HeosConfig {
+    let mut config = HeosConfig::default();
+    config.port = port;
+    config.connect_timeout = Duration::from_millis(500);
+    config.write_timeout = Duration::from_millis(500);
+    config.command_timeout = Duration::from_millis(500);
+    config.slow_command_limit = Duration::from_millis(1200);
+    config.keep_alive = Duration::from_secs(10);
+    config.reconnect_min = Duration::from_millis(50);
+    config.reconnect_max = Duration::from_millis(200);
+    config.now_playing_delay = Duration::from_millis(50);
+    config
 }
 
 /// The first answer in [`DATA`] to a command, for example
@@ -350,9 +350,9 @@ async fn close_gracefully(
 /// How long [`close_gracefully`] waits for the client to close.
 const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
-/// Connects to the fake device with [`config`].
+/// Connects to the fake device with [`test_heos_config`].
 pub(crate) async fn connect(fake: &Fake) -> Heos {
-    connect_with(config(fake.port)).await
+    connect_with(test_heos_config(fake.port)).await
 }
 
 /// Connects to the fake device at the port of `config`.

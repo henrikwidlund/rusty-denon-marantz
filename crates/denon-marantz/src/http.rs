@@ -21,12 +21,29 @@ use hyper_util::rt::TokioExecutor;
 use tokio::time::Instant;
 use tracing::{Instrument, Span};
 
-use crate::error::Error;
+use crate::error::{ConfigRule, Error};
 use crate::pacer::{Adaptive, Pacer, Pacing};
 use crate::priority::Priority;
 
 /// Settings of an [`HttpClient`].
+///
+/// For [`AvrBuilder::web_interface_config`], start from
+/// [`HttpConfig::web_interface`]. For `DiscoveryConfig::http`, start from
+/// [`HttpConfig::description`]. Otherwise start from `HttpConfig::default()`
+/// and set the fields you need:
+///
+/// ```
+/// use std::time::Duration;
+/// use denon_marantz::HttpConfig;
+///
+/// let mut config = HttpConfig::default();
+/// config.connect_retry = Duration::from_secs(5);
+/// assert!(config.check().is_ok());
+/// ```
+///
+/// [`AvrBuilder::web_interface_config`]: crate::AvrBuilder::web_interface_config
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct HttpConfig {
     /// Time allowed to open a connection.
     pub connect_timeout: Duration,
@@ -58,8 +75,57 @@ const FIRST_CONNECT_PAUSE: Duration = Duration::from_millis(50);
 const LAST_CONNECT_PAUSE: Duration = Duration::from_millis(250);
 
 impl HttpConfig {
+    /// The default settings of the requests to the web interface pages on
+    /// port 11080, see [`AvrBuilder::web_interface_config`]. These settings
+    /// wait 1 second to connect and 5 seconds for an answer, so a receiver
+    /// without these pages costs little time.
+    ///
+    /// [`AvrBuilder::web_interface_config`]: crate::AvrBuilder::web_interface_config
+    #[must_use]
+    pub const fn web_interface() -> Self {
+        Self {
+            connect_timeout: Duration::from_secs(1),
+            request_timeout: Duration::from_secs(5),
+            max_response_bytes: 256 * 1024,
+            idle_timeout: Duration::from_secs(30),
+            pacing: Pacing::Fixed {
+                interval: Duration::from_millis(50),
+            },
+            connect_retry: Duration::ZERO,
+        }
+    }
+
+    /// The default settings of the requests that fetch the device
+    /// descriptions in discovery, see `DiscoveryConfig::http`. These settings
+    /// wait 5 seconds for an answer and read at most 256 KiB.
+    #[must_use]
+    pub fn description() -> Self {
+        Self {
+            request_timeout: Duration::from_secs(5),
+            max_response_bytes: 256 * 1024,
+            ..Self::default()
+        }
+    }
+
+    /// Checks the settings. [`HttpClient::new`] does this too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] if a setting is not valid. The
+    /// [`ConfigRule`](crate::ConfigRule) in it names the broken rule.
+    pub fn check(&self) -> Result<(), Error> {
+        if self.connect_timeout.is_zero()
+            || self.request_timeout.is_zero()
+            || self.max_response_bytes == 0
+        {
+            return Err(Error::InvalidConfig(ConfigRule::HttpZeroValue));
+        }
+        self.pacing.check()
+    }
+
     /// The same settings with another time for a whole request, but not more
-    /// than the current one.
+    /// than the current one. A zero time gives settings that
+    /// [`HttpConfig::check`] refuses.
     #[must_use]
     pub const fn with_request_timeout(mut self, timeout: Duration) -> Self {
         if timeout.as_nanos() < self.request_timeout.as_nanos() {
@@ -104,8 +170,10 @@ impl HttpClient {
     ///
     /// # Errors
     ///
-    /// Returns an error if the host is not valid or a setting is out of range.
+    /// Returns [`Error::InvalidConfig`] if a setting is not valid, and
+    /// [`Error::InvalidRequest`] if the host is not valid.
     pub fn new(host: &str, port: u16, config: HttpConfig) -> Result<Self, Error> {
+        config.check()?;
         let authority = format!("{}:{port}", UrlHost(bare(host)))
             .parse()
             .map_err(|e| Error::InvalidRequest(format!("host {host:?}: {e}")))?;
@@ -433,4 +501,41 @@ impl HttpClient {
 
 fn invalid_path(path: &str, error: &dyn std::fmt::Display) -> Error {
     Error::InvalidRequest(format!("path {path:?}: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_defaults_are_valid() {
+        assert!(HttpConfig::default().check().is_ok());
+        assert!(HttpConfig::web_interface().check().is_ok());
+        assert!(HttpConfig::description().check().is_ok());
+    }
+
+    #[test]
+    fn zero_values_are_refused() {
+        let changes: [fn(&mut HttpConfig); 3] = [
+            |c| c.connect_timeout = Duration::ZERO,
+            |c| c.request_timeout = Duration::ZERO,
+            |c| c.max_response_bytes = 0,
+        ];
+        for change in changes {
+            let mut config = HttpConfig::default();
+            change(&mut config);
+            assert!(matches!(
+                config.check(),
+                Err(Error::InvalidConfig(ConfigRule::HttpZeroValue))
+            ));
+        }
+        let config = HttpConfig {
+            request_timeout: Duration::ZERO,
+            ..HttpConfig::default()
+        };
+        assert!(matches!(
+            HttpClient::new("127.0.0.1", 80, config),
+            Err(Error::InvalidConfig(ConfigRule::HttpZeroValue))
+        ));
+    }
 }

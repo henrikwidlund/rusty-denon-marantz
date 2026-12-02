@@ -29,18 +29,98 @@ impl std::fmt::Display for Chain<'_> {
 }
 
 /// What stops tone control from turning on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ToneBlocker {
     /// A Dirac Live filter is selected.
     DiracFilter,
 }
 
+impl ToneBlocker {
+    /// The reason as text, for example `a Dirac filter is selected`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DiracFilter => "a Dirac filter is selected",
+        }
+    }
+}
+
 impl std::fmt::Display for ToneBlocker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::DiracFilter => "a Dirac filter is selected",
-        })
+        f.write_str(self.as_str())
+    }
+}
+
+/// The settings rule that [`Error::InvalidConfig`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ConfigRule {
+    /// `TelnetConfig`: a time that must be above 0 is 0.
+    TelnetZeroTime,
+    /// `TelnetConfig`: `reconnect_min` is above `reconnect_max`.
+    TelnetReconnectMinAboveMax,
+    /// `TelnetConfig`: `power_on_hold` is above `keep_alive`.
+    TelnetPowerOnHoldAboveKeepAlive,
+    /// `TelnetConfig`: `signal_wait_min` is above `signal_wait_max`.
+    TelnetSignalWaitMinAboveMax,
+    /// `TelnetConfig`: `signal_check` is not above `answer_quiet`.
+    TelnetSignalCheckNotAboveAnswerQuiet,
+    /// `HttpConfig`: `connect_timeout`, `request_timeout` or
+    /// `max_response_bytes` is 0.
+    HttpZeroValue,
+    /// `Adaptive` pacing: a rate or `k` is not above 0.
+    AdaptiveRatesOrKNotAboveZero,
+    /// `Adaptive` pacing: `min_rate` is above `max_rate`.
+    AdaptiveMinRateAboveMax,
+    /// `Adaptive` pacing: `initial_rate` is below `min_rate` or above
+    /// `max_rate`.
+    AdaptiveInitialRateOutOfRange,
+    /// `Adaptive` pacing: `alpha` is not above 0, or is above 1.
+    AdaptiveAlphaOutOfRange,
+    /// `Adaptive` pacing: `threshold` or `adjust_interval` is not above 0.
+    AdaptiveThresholdOrIntervalNotAboveZero,
+    /// `FollowUpRead`: a time that must be above 0 is 0.
+    FollowUpZeroTime,
+    /// A rule of the HEOS settings.
+    #[cfg(feature = "heos")]
+    Heos(denon_marantz_heos::ConfigRule),
+}
+
+impl ConfigRule {
+    /// The rule as text, for example `min_rate must not be above max_rate`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TelnetZeroTime => {
+                "connect_timeout, write_timeout, keep_alive, reconnect_min and answer_quiet must be above 0"
+            }
+            Self::TelnetReconnectMinAboveMax => "reconnect_min must not be above reconnect_max",
+            Self::TelnetPowerOnHoldAboveKeepAlive => "power_on_hold must not be above keep_alive",
+            Self::TelnetSignalWaitMinAboveMax => {
+                "signal_wait_min must not be above signal_wait_max"
+            }
+            Self::TelnetSignalCheckNotAboveAnswerQuiet => "signal_check must be above answer_quiet",
+            Self::HttpZeroValue => {
+                "connect_timeout, request_timeout and max_response_bytes must be above 0"
+            }
+            Self::AdaptiveRatesOrKNotAboveZero => "rates and k must be above 0",
+            Self::AdaptiveMinRateAboveMax => "min_rate must not be above max_rate",
+            Self::AdaptiveInitialRateOutOfRange => "initial_rate must be from min_rate to max_rate",
+            Self::AdaptiveAlphaOutOfRange => "alpha must be above 0 and up to 1",
+            Self::AdaptiveThresholdOrIntervalNotAboveZero => {
+                "threshold and adjust_interval must be above 0"
+            }
+            Self::FollowUpZeroTime => "quiet, longest_wait and retry_every must be above 0",
+            #[cfg(feature = "heos")]
+            Self::Heos(rule) => rule.as_str(),
+        }
+    }
+}
+
+impl std::fmt::Display for ConfigRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -152,12 +232,13 @@ pub enum Error {
     /// character.
     #[error("invalid command: {0}")]
     InvalidCommand(#[source] denon_marantz_proto::Error),
-    /// A number for a command is outside the range that the receiver
-    /// accepts. Nothing was sent.
+    /// A value for a command is not valid: a number outside the range that
+    /// the receiver accepts or between its steps, or a volume with a half dB
+    /// step where the receiver takes whole dB. Nothing was sent.
     #[error("{what} is out of range")]
     NumberOutOfRange {
-        /// The setting.
-        what: &'static str,
+        /// The value, see [`Argument`](crate::Argument).
+        what: denon_marantz_proto::Argument,
     },
     /// The receiver or the zone does not have this: a remote key of another
     /// brand, or a setting that only zone 2 and zone 3 have. Nothing was sent.
@@ -228,7 +309,7 @@ pub enum Error {
     PresetFormUnknown,
     /// A setting is not valid.
     #[error("invalid setting: {0}")]
-    InvalidConfig(&'static str),
+    InvalidConfig(ConfigRule),
     /// The key for a factory reset is not the last one from `reset_key`, it
     /// was used, or it is older than 60 seconds.
     #[error("the reset key is not valid")]
@@ -428,7 +509,7 @@ impl Error {
         )
     }
 
-    /// Returns true if the settings of the builder are not valid.
+    /// Returns true if a setting is not valid.
     #[must_use]
     pub const fn is_invalid_config(&self) -> bool {
         matches!(self, Self::InvalidConfig(_))
@@ -552,6 +633,8 @@ impl Error {
 
 #[cfg(test)]
 mod tests {
+    use denon_marantz_proto::Argument;
+
     use super::*;
 
     /// An error with a cause, like the ones of the HTTP client.
@@ -659,12 +742,36 @@ mod tests {
     }
 
     #[test]
+    fn typed_names_give_the_texts() {
+        assert_eq!(
+            Error::NumberOutOfRange {
+                what: Argument::DelayTime
+            }
+            .to_string(),
+            "delay time is out of range"
+        );
+        assert_eq!(
+            Error::InvalidConfig(ConfigRule::TelnetSignalCheckNotAboveAnswerQuiet).to_string(),
+            "invalid setting: signal_check must be above answer_quiet"
+        );
+        assert_eq!(
+            ConfigRule::AdaptiveAlphaOutOfRange.to_string(),
+            "alpha must be above 0 and up to 1"
+        );
+        #[cfg(feature = "heos")]
+        assert_eq!(
+            ConfigRule::Heos(denon_marantz_heos::ConfigRule::ReconnectMinAboveMax).to_string(),
+            "reconnect_min must not be above reconnect_max"
+        );
+    }
+
+    #[test]
     fn input_errors_are_told_apart() {
         for error in [
             Error::DiracSlotOutOfRange(4),
             Error::UnknownDiracSlot("x".to_owned()),
             Error::NumberOutOfRange {
-                what: "quick select",
+                what: Argument::QuickSelect,
             },
         ] {
             assert!(error.is_invalid_input(), "{error}");
@@ -691,8 +798,8 @@ mod tests {
                 "{error}"
             );
         }
-        assert!(Error::InvalidConfig("x").is_invalid_config());
-        assert!(!Error::InvalidConfig("x").is_invalid_input());
+        assert!(Error::InvalidConfig(ConfigRule::FollowUpZeroTime).is_invalid_config());
+        assert!(!Error::InvalidConfig(ConfigRule::FollowUpZeroTime).is_invalid_input());
         assert_eq!(
             ToneBlocker::DiracFilter.to_string(),
             "a Dirac filter is selected"
@@ -705,8 +812,12 @@ mod tests {
     fn a_command_error_has_the_variant_of_its_reason() {
         use denon_marantz_proto::Error as Proto;
         assert!(matches!(
-            Error::from_command(Proto::ValueOutOfRange { what: "level" }),
-            Error::NumberOutOfRange { what: "level" }
+            Error::from_command(Proto::ValueOutOfRange {
+                what: Argument::Balance
+            }),
+            Error::NumberOutOfRange {
+                what: Argument::Balance
+            }
         ));
         assert!(Error::from_command(Proto::UnsupportedKey).is_unsupported());
         assert!(Error::from_command(Proto::UnsupportedZone).is_unsupported());
@@ -794,7 +905,9 @@ mod tests {
                 command: "player/get_players",
                 source: HeosProto::NoPayload,
             },
-            HeosError::InvalidCommand(HeosProto::ValueOutOfRange { what: "preset" }),
+            HeosError::InvalidCommand(HeosProto::ValueOutOfRange {
+                what: denon_marantz_heos::proto::Argument::Preset,
+            }),
             HeosError::NotPossible {
                 command: "player/play_next",
             },

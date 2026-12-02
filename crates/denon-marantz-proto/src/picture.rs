@@ -3,7 +3,7 @@
 
 use core::fmt::Write as _;
 
-use crate::error::Error;
+use crate::error::{Argument, Error};
 use crate::values::{NoiseReduction, PictureMode};
 
 /// Highest enhancer level.
@@ -119,19 +119,21 @@ impl PictureSettingValue {
         // Writing to a `String` cannot fail.
         let _ = match self {
             Self::Mode(mode) => write!(out, "PV{}", mode.telnet_code()),
-            Self::Contrast(db) => return write_adjust(out, "CN", db, "contrast"),
+            Self::Contrast(db) => return write_adjust(out, "CN", db, Argument::Contrast),
             Self::ContrastUp => write!(out, "PVCN UP"),
             Self::ContrastDown => write!(out, "PVCN DOWN"),
-            Self::Brightness(db) => return write_adjust(out, "BR", db, "brightness"),
+            Self::Brightness(db) => return write_adjust(out, "BR", db, Argument::Brightness),
             Self::BrightnessUp => write!(out, "PVBR UP"),
             Self::BrightnessDown => write!(out, "PVBR DOWN"),
-            Self::Saturation(db) => return write_adjust(out, "ST", db, "saturation"),
+            Self::Saturation(db) => return write_adjust(out, "ST", db, Argument::Saturation),
             Self::SaturationUp => write!(out, "PVST UP"),
             Self::SaturationDown => write!(out, "PVST DOWN"),
             Self::NoiseReduction(level) => write!(out, "PVDNR {}", level.code()),
             Self::Enhancer(level) if level <= MAX_ENHANCER => write!(out, "PVENH {level:02}"),
             Self::Enhancer(_) => {
-                return Err(Error::ValueOutOfRange { what: "enhancer" });
+                return Err(Error::ValueOutOfRange {
+                    what: Argument::Enhancer,
+                });
             }
             Self::EnhancerUp => write!(out, "PVENH UP"),
             Self::EnhancerDown => write!(out, "PVENH DOWN"),
@@ -140,7 +142,7 @@ impl PictureSettingValue {
     }
 }
 
-fn write_adjust(out: &mut String, name: &str, db: i8, what: &'static str) -> Result<(), Error> {
+fn write_adjust(out: &mut String, name: &str, db: i8, what: Argument) -> Result<(), Error> {
     if !(-MAX_ADJUST..=MAX_ADJUST).contains(&db) {
         return Err(Error::ValueOutOfRange { what });
     }
@@ -193,10 +195,13 @@ mod tests {
     #[test]
     fn values_outside_the_range_are_refused() {
         for (value, what) in [
-            (PictureSettingValue::Contrast(51), "contrast"),
-            (PictureSettingValue::Brightness(-51), "brightness"),
-            (PictureSettingValue::Saturation(i8::MAX), "saturation"),
-            (PictureSettingValue::Enhancer(13), "enhancer"),
+            (PictureSettingValue::Contrast(51), Argument::Contrast),
+            (PictureSettingValue::Brightness(-51), Argument::Brightness),
+            (
+                PictureSettingValue::Saturation(i8::MAX),
+                Argument::Saturation,
+            ),
+            (PictureSettingValue::Enhancer(13), Argument::Enhancer),
         ] {
             assert_eq!(
                 text(value),

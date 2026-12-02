@@ -3,7 +3,7 @@
 use core::fmt::Write as _;
 
 use crate::brand::Brand;
-use crate::error::Error;
+use crate::error::{Argument, Error};
 use crate::sleep::Sleep;
 use crate::tone::ToneLevel;
 use crate::values::{AutoStandby, MuteLevel, VolumeDisplay, ZoneChannelMode, ZoneHdmiAudio};
@@ -163,20 +163,28 @@ impl ZoneSettingValue {
         match self {
             Self::VolumeLimit(None) => push_setup(out, setup, "LIM", "OFF"),
             Self::VolumeLimit(Some(limit)) => {
-                let db = whole_db(limit, "volume limit")?;
+                let db = whole_db(limit, Argument::VolumeLimit)?;
                 let _ = write!(out, "{setup}LIM {db:0limit_width$}");
             }
             Self::PowerOnVolume(PowerOnVolume::Muted) => push_setup(out, setup, "PON", "MUT"),
             Self::PowerOnVolume(PowerOnVolume::Last) => push_setup(out, setup, "PON", "LAS"),
             Self::PowerOnVolume(PowerOnVolume::Level(level)) => {
-                let _ = write!(out, "{setup}PON {:02}", whole_db(level, "power on volume")?);
+                let _ = write!(
+                    out,
+                    "{setup}PON {:02}",
+                    whole_db(level, Argument::PowerOnVolume)?
+                );
             }
             Self::MuteLevel(level) => push_setup(out, setup, "MLV", level.code()),
             Self::VolumeMode(VolumeMode::Variable) if !main => {
                 push_setup(out, setup, "LEV", "VAR");
             }
             Self::VolumeMode(VolumeMode::Fixed(level)) if !main => {
-                let _ = write!(out, "{setup}LEV {:02}", whole_db(level, "fixed volume")?);
+                let _ = write!(
+                    out,
+                    "{setup}LEV {:02}",
+                    whole_db(level, Argument::FixedVolume)?
+                );
             }
             Self::VolumeDisplay(display) if main => {
                 push_setup(out, setup, "DIS", display.code());
@@ -207,7 +215,7 @@ fn write_quick_select(
 ) -> Result<(), Error> {
     if !(1..=MAX_QUICK_SELECT).contains(&number) {
         return Err(Error::ValueOutOfRange {
-            what: "quick select",
+            what: Argument::QuickSelect,
         });
     }
     let (main, name) = match brand {
@@ -243,7 +251,7 @@ fn write_auto_standby(zone: Zone, standby: AutoStandby, out: &mut String) -> Res
     };
     if !allowed {
         return Err(Error::ValueOutOfRange {
-            what: "auto standby",
+            what: Argument::AutoStandby,
         });
     }
     let _ = write!(out, "{}STBY{}", zone_start(zone), standby.telnet_code());
@@ -263,7 +271,7 @@ fn push_level(out: &mut String, z: &str, name: &str, level: ToneLevel) {
 fn push_channel(out: &mut String, z: &str, name: &str, db: i8) -> Result<(), Error> {
     if !(-MAX_CHANNEL_DB..=MAX_CHANNEL_DB).contains(&db) {
         return Err(Error::ValueOutOfRange {
-            what: "channel level",
+            what: Argument::ChannelLevel,
         });
     }
     let code = 50_i16 + i16::from(db);
@@ -276,7 +284,7 @@ fn push_setup(out: &mut String, setup: &str, kind: &str, value: &str) {
 }
 
 /// The volume in whole dB above -80 dB. The receiver takes no half steps.
-const fn whole_db(volume: Volume, what: &'static str) -> Result<u8, Error> {
+const fn whole_db(volume: Volume, what: Argument) -> Result<u8, Error> {
     let half = volume.half_db_above_min();
     if half & 1 == 1 {
         Err(Error::ValueOutOfRange { what })
@@ -498,7 +506,7 @@ mod tests {
             assert_eq!(
                 text(ZoneSettingValue::AutoStandby(value), zone),
                 Err(Error::ValueOutOfRange {
-                    what: "auto standby"
+                    what: Argument::AutoStandby
                 })
             );
         }
@@ -575,7 +583,7 @@ mod tests {
                     ZoneSettingValue::QuickSelect(number)
                 ),
                 Err(Error::ValueOutOfRange {
-                    what: "quick select"
+                    what: Argument::QuickSelect
                 })
             );
         }
@@ -591,19 +599,19 @@ mod tests {
     #[test]
     fn values_the_receiver_does_not_take() {
         for (value, what) in [
-            (ZoneSettingValue::LeftLevel(13), "channel level"),
-            (ZoneSettingValue::RightLevel(-13), "channel level"),
+            (ZoneSettingValue::LeftLevel(13), Argument::ChannelLevel),
+            (ZoneSettingValue::RightLevel(-13), Argument::ChannelLevel),
             (
                 ZoneSettingValue::VolumeLimit(Some(volume(-9.5))),
-                "volume limit",
+                Argument::VolumeLimit,
             ),
             (
                 ZoneSettingValue::PowerOnVolume(PowerOnVolume::Level(volume(-39.5))),
-                "power on volume",
+                Argument::PowerOnVolume,
             ),
             (
                 ZoneSettingValue::VolumeMode(VolumeMode::Fixed(volume(-69.5))),
-                "fixed volume",
+                Argument::FixedVolume,
             ),
         ] {
             assert_eq!(
@@ -616,7 +624,7 @@ mod tests {
         assert_eq!(
             ZoneSettingValue::LeftLevel(13).write(Brand::Denon, Zone::Zone2, &mut out),
             Err(Error::ValueOutOfRange {
-                what: "channel level"
+                what: Argument::ChannelLevel
             })
         );
         assert_eq!(out, "x");

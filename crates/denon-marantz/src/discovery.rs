@@ -29,9 +29,6 @@ const DATAGRAM_BYTES: usize = 4096;
 /// SSDP answers that can wait to be read.
 const ANSWER_QUEUE: usize = 32;
 
-/// Largest device description that is read, in bytes.
-const DESCRIPTION_BYTES: usize = 256 * 1024;
-
 /// Which location addresses in the answers of a search are used.
 ///
 /// The location is where the client fetches the device description. A device
@@ -72,7 +69,19 @@ const fn is_local(address: IpAddr) -> bool {
 }
 
 /// Settings of [`discover`].
+///
+/// Start from `DiscoveryConfig::default()` and set the fields you need:
+///
+/// ```
+/// use std::time::Duration;
+/// use denon_marantz::DiscoveryConfig;
+///
+/// let mut config = DiscoveryConfig::default();
+/// config.wait = Duration::from_secs(2);
+/// assert!(config.check().is_ok());
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct DiscoveryConfig {
     /// Time to wait for answers after the searches are sent. Devices answer
     /// within [`ssdp::MAX_WAIT_SECONDS`].
@@ -85,11 +94,24 @@ pub struct DiscoveryConfig {
     pub target: SocketAddrV4,
     /// Which locations in the answers are used.
     pub locations: LocationPolicy,
-    /// Settings for the requests that fetch the descriptions.
+    /// Settings for the requests that fetch the descriptions. The default is
+    /// [`HttpConfig::description`]: start from it to change single fields.
     pub http: HttpConfig,
     /// Types and ports to ask for `Deviceinfo.xml` with, to see that a device is
     /// an AV receiver. `None` uses the same list as [`identify`].
     pub probes: Option<Vec<(ReceiverType, u16)>>,
+}
+
+impl DiscoveryConfig {
+    /// Checks the settings. The discovery functions do this too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] if a setting is not valid. The
+    /// [`ConfigRule`](crate::ConfigRule) in it names the broken rule.
+    pub fn check(&self) -> Result<(), Error> {
+        self.http.check()
+    }
 }
 
 impl Default for DiscoveryConfig {
@@ -99,11 +121,7 @@ impl Default for DiscoveryConfig {
             interfaces: None,
             target: ssdp::MULTICAST,
             locations: LocationPolicy::default(),
-            http: HttpConfig {
-                request_timeout: Duration::from_secs(5),
-                max_response_bytes: DESCRIPTION_BYTES,
-                ..HttpConfig::default()
-            },
+            http: HttpConfig::description(),
             probes: None,
         }
     }
@@ -186,8 +204,9 @@ impl DiscoveredReceiver {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Network`] if the local addresses cannot be read, or if no
-/// search could be sent from any of them.
+/// Returns [`Error::InvalidConfig`] if [`DiscoveryConfig::check`] fails;
+/// nothing is sent then. Returns [`Error::Network`] if the local addresses
+/// cannot be read, or if no search could be sent from any of them.
 pub async fn discover(config: &DiscoveryConfig) -> Result<Vec<DiscoveredReceiver>, Error> {
     discover_until(config, |_| false).await
 }
@@ -225,6 +244,7 @@ pub async fn discover_until(
     config: &DiscoveryConfig,
     until: impl Fn(&DiscoveredReceiver) -> bool + Sync,
 ) -> Result<Vec<DiscoveredReceiver>, Error> {
+    config.check()?;
     let mut receivers = Vec::new();
     search_ssdp(config, &until, &mut receivers).await?;
     sort_by_address(&mut receivers);

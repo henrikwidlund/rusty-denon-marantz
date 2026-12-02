@@ -6,7 +6,7 @@ use std::time::Duration;
 use denon_marantz_shared::time;
 use tokio::time::Instant;
 
-use crate::error::Error;
+use crate::error::{ConfigRule, Error};
 
 /// Answers slower than this say nothing about the speed of the receiver.
 const SLOW_ANSWER: Duration = Duration::from_secs(2);
@@ -30,13 +30,40 @@ pub enum Pacing {
     Adaptive(Adaptive),
 }
 
+impl Pacing {
+    /// Checks the settings of [`Pacing::Adaptive`]. [`Pacer::new`] does this
+    /// too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] if a setting is not valid. The
+    /// [`ConfigRule`](crate::ConfigRule) in it names the broken rule.
+    pub fn check(&self) -> Result<(), Error> {
+        match self {
+            Self::Fixed { .. } => Ok(()),
+            Self::Adaptive(adaptive) => adaptive.check(),
+        }
+    }
+}
+
 /// Settings of [`Pacing::Adaptive`].
 ///
 /// The rate is `k` divided by the average answer time, kept between the
 /// minimum and the maximum rate.
+///
+/// Start from `Adaptive::default()` and set the fields you need:
+///
+/// ```
+/// use denon_marantz::Adaptive;
+///
+/// let mut config = Adaptive::default();
+/// config.max_rate = 50.0;
+/// assert!(config.check().is_ok());
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Adaptive {
-    /// Requests per second at the start.
+    /// Requests per second at the start, from `min_rate` to `max_rate`.
     pub initial_rate: f64,
     /// Lowest requests per second.
     pub min_rate: f64,
@@ -67,20 +94,33 @@ impl Default for Adaptive {
 }
 
 impl Adaptive {
-    fn check(&self) -> Result<(), Error> {
+    /// Checks the settings. [`Pacer::new`] does this too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] if a setting is not valid. The
+    /// [`ConfigRule`](crate::ConfigRule) in it names the broken rule.
+    pub fn check(&self) -> Result<(), Error> {
         if !(self.initial_rate > 0.0 && self.min_rate > 0.0 && self.max_rate > 0.0 && self.k > 0.0)
         {
-            return Err(Error::InvalidConfig("rates and k must be above 0"));
+            return Err(Error::InvalidConfig(
+                ConfigRule::AdaptiveRatesOrKNotAboveZero,
+            ));
         }
         if self.min_rate > self.max_rate {
-            return Err(Error::InvalidConfig("min_rate must not be above max_rate"));
+            return Err(Error::InvalidConfig(ConfigRule::AdaptiveMinRateAboveMax));
+        }
+        if !(self.min_rate..=self.max_rate).contains(&self.initial_rate) {
+            return Err(Error::InvalidConfig(
+                ConfigRule::AdaptiveInitialRateOutOfRange,
+            ));
         }
         if !(self.alpha > 0.0 && self.alpha <= 1.0) {
-            return Err(Error::InvalidConfig("alpha must be above 0 and up to 1"));
+            return Err(Error::InvalidConfig(ConfigRule::AdaptiveAlphaOutOfRange));
         }
-        if self.threshold <= 0.0 || self.adjust_interval.is_zero() {
+        if self.threshold.is_nan() || self.threshold <= 0.0 || self.adjust_interval.is_zero() {
             return Err(Error::InvalidConfig(
-                "threshold and adjust_interval must be above 0",
+                ConfigRule::AdaptiveThresholdOrIntervalNotAboveZero,
             ));
         }
         Ok(())
@@ -121,8 +161,9 @@ impl Pacer {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidConfig`] if a setting is out of range.
+    /// Returns [`Error::InvalidConfig`] if a setting is not valid.
     pub fn new(pacing: Pacing) -> Result<Self, Error> {
+        pacing.check()?;
         let now = Instant::now();
         let (adaptive, rate, interval) = match pacing {
             Pacing::Fixed { interval } => (
@@ -130,14 +171,11 @@ impl Pacer {
                 1.0 / interval.as_secs_f64().max(f64::MIN_POSITIVE),
                 interval,
             ),
-            Pacing::Adaptive(settings) => {
-                settings.check()?;
-                (
-                    Some(settings),
-                    settings.initial_rate,
-                    interval_of(settings.initial_rate),
-                )
-            }
+            Pacing::Adaptive(settings) => (
+                Some(settings),
+                settings.initial_rate,
+                interval_of(settings.initial_rate),
+            ),
         };
         Ok(Self {
             adaptive,
@@ -366,26 +404,27 @@ mod tests {
             change(&mut settings);
             Pacer::new(Pacing::Adaptive(settings)).unwrap_err()
         };
-        let rates = "rates and k must be above 0";
-        let alpha = "alpha must be above 0 and up to 1";
-        let times = "threshold and adjust_interval must be above 0";
-        let cases: [(Change, &str); 8] = [
+        let rates = ConfigRule::AdaptiveRatesOrKNotAboveZero;
+        let alpha = ConfigRule::AdaptiveAlphaOutOfRange;
+        let times = ConfigRule::AdaptiveThresholdOrIntervalNotAboveZero;
+        let initial = ConfigRule::AdaptiveInitialRateOutOfRange;
+        let cases: [(Change, ConfigRule); 11] = [
             (|a| a.initial_rate = 0.0, rates),
             (|a| a.k = -1.0, rates),
-            (
-                |a| a.min_rate = 200.0,
-                "min_rate must not be above max_rate",
-            ),
+            (|a| a.min_rate = 200.0, ConfigRule::AdaptiveMinRateAboveMax),
             (|a| a.alpha = 0.0, alpha),
             (|a| a.alpha = 1.5, alpha),
             (|a| a.threshold = 0.0, times),
             (|a| a.adjust_interval = Duration::ZERO, times),
             (|a| a.initial_rate = f64::NAN, rates),
+            (|a| a.threshold = f64::NAN, times),
+            (|a| a.initial_rate = 200.0, initial),
+            (|a| a.min_rate = 50.0, initial),
         ];
-        for (change, what) in cases {
+        for (change, rule) in cases {
             let error = adaptive(change);
             assert!(
-                matches!(error, Error::InvalidConfig(text) if text == what),
+                matches!(error, Error::InvalidConfig(found) if found == rule),
                 "{error:?}"
             );
         }

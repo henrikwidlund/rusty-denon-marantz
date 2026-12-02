@@ -71,7 +71,7 @@ pub use device_info::{
 };
 pub use device_settings::{DeviceSettingValue, bluetooth_level_db};
 pub use effects::{BLOCK_RULES, BlockRule};
-pub use error::Error;
+pub use error::{Argument, Error};
 pub use general_menu::{
     GeneralPage, GeneralPart, GeneralSettings, Language, TriggerAssignment, TriggerItem,
     TriggerItemKind,

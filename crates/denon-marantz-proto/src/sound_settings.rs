@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::error::Error;
+use crate::error::{Argument, Error};
 use crate::{
     AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, ChannelLevel, DacFilter,
     DialogEnhancerLevel, Drc, DynamicCompression, EffectSpeakerSelection, FrontSpeakers, ImaxAudio,
@@ -634,7 +634,7 @@ impl SoundSettingValue {
             Self::AuroMaticStrength(v) => digits(
                 out,
                 "PSAUROST ",
-                "Auro-Matic strength",
+                Argument::AuroMaticStrength,
                 u16::from(v),
                 MAX_AURO_STRENGTH,
                 2,
@@ -650,14 +650,14 @@ impl SoundSettingValue {
             Self::ImaxHighPass(hz) => hertz(
                 out,
                 "PSIMAXHPF ",
-                "IMAX high pass filter",
+                Argument::ImaxHighPass,
                 hz,
                 &IMAX_HIGH_PASS_HZ,
             ),
             Self::ImaxLowPass(hz) => hertz(
                 out,
                 "PSIMAXLPF ",
-                "IMAX low pass filter",
+                Argument::ImaxLowPass,
                 hz,
                 &IMAX_LOW_PASS_HZ,
             ),
@@ -672,7 +672,7 @@ impl SoundSettingValue {
                     4 => "PSSWL4 ",
                     _ => {
                         return Err(Error::ValueOutOfRange {
-                            what: "subwoofer number",
+                            what: Argument::SubwooferNumber,
                         });
                     }
                 };
@@ -687,7 +687,7 @@ impl SoundSettingValue {
             Self::TactileLowPass(hz) => hertz(
                 out,
                 "SSTTRLPF ",
-                "tactile transducer low pass filter",
+                Argument::TactileLowPass,
                 hz,
                 &TACTILE_LOW_PASS_HZ,
             ),
@@ -698,13 +698,13 @@ impl SoundSettingValue {
             Self::LfeExternalInput(db) => {
                 if !LFE_EXTERNAL_INPUT_DB.contains(&u16::from(db)) {
                     return Err(Error::ValueOutOfRange {
-                        what: "LFE level of a 7.1 input",
+                        what: Argument::LfeExternalInput,
                     });
                 }
                 digits(
                     out,
                     "PSLFL ",
-                    "LFE level of a 7.1 input",
+                    Argument::LfeExternalInput,
                     u16::from(db),
                     15,
                     2,
@@ -712,7 +712,9 @@ impl SoundSettingValue {
             }
             Self::Balance(step) => {
                 if step.unsigned_abs() > MAX_BALANCE.unsigned_abs() {
-                    return Err(Error::ValueOutOfRange { what: "balance" });
+                    return Err(Error::ValueOutOfRange {
+                        what: Argument::Balance,
+                    });
                 }
                 out.push_str("BL");
                 // The spec writes the center as `0`. Writing to a `String`
@@ -730,29 +732,46 @@ impl SoundSettingValue {
             Self::EffectLevel(level) if (1..=15).contains(&level) => digits(
                 out,
                 "PSEFF ",
-                "effect level",
+                Argument::EffectLevel,
                 u16::from(level),
                 MAX_EFFECT_LEVEL,
                 2,
             ),
             Self::EffectLevel(_) => Err(Error::ValueOutOfRange {
-                what: "effect level",
+                what: Argument::EffectLevel,
             }),
-            Self::CenterImage(v) => {
-                digits(out, "PSCEI ", "center image", u16::from(v), MAX_TENTHS, 2)
-            }
-            Self::CenterGain(v) => {
-                digits(out, "PSCEG ", "center gain", u16::from(v), MAX_TENTHS, 2)
-            }
+            Self::CenterImage(v) => digits(
+                out,
+                "PSCEI ",
+                Argument::CenterImage,
+                u16::from(v),
+                MAX_TENTHS,
+                2,
+            ),
+            Self::CenterGain(v) => digits(
+                out,
+                "PSCEG ",
+                Argument::CenterGain,
+                u16::from(v),
+                MAX_TENTHS,
+                2,
+            ),
             Self::StepUp(step) => write_step(out, step, "UP"),
             Self::StepDown(step) => write_step(out, step, "DOWN"),
-            Self::LfeLevel(v) => digits(out, "PSLFE ", "LFE level", u16::from(v), MAX_LFE_LEVEL, 2),
+            Self::LfeLevel(v) => digits(
+                out,
+                "PSLFE ",
+                Argument::LfeLevel,
+                u16::from(v),
+                MAX_LFE_LEVEL,
+                2,
+            ),
             Self::CenterLevel(level) => code(out, "PSCLV ", level.code()),
             Self::CenterSpread(on) => code(out, "PSCES ", on_off_code(on)),
             Self::CenterWidth(v) => digits(
                 out,
                 "PSCEN ",
-                "center width",
+                Argument::CenterWidth,
                 u16::from(v),
                 MAX_CENTER_WIDTH,
                 2,
@@ -760,7 +779,7 @@ impl SoundSettingValue {
             Self::CenterWidthCew(v) => digits(
                 out,
                 "PSCEW ",
-                "center width",
+                Argument::CenterWidth,
                 u16::from(v),
                 MAX_CENTER_WIDTH,
                 2,
@@ -772,30 +791,50 @@ impl SoundSettingValue {
             // No space before the value.
             Self::CinemaEq(on) => code(out, "PSCINEMA EQ.", on_off_code(on)),
             Self::NeuralX(on) => code(out, "PSNEURAL ", on_off_code(on)),
-            Self::Dimension(v) => {
-                digits(out, "PSDIM ", "dimension", u16::from(v), MAX_DIMENSION, 2)
-            }
-            Self::BassSync(v) => digits(out, "PSBSC ", "bass sync", u16::from(v), MAX_BASS_SYNC, 2),
+            Self::Dimension(v) => digits(
+                out,
+                "PSDIM ",
+                Argument::Dimension,
+                u16::from(v),
+                MAX_DIMENSION,
+                2,
+            ),
+            Self::BassSync(v) => digits(
+                out,
+                "PSBSC ",
+                Argument::BassSync,
+                u16::from(v),
+                MAX_BASS_SYNC,
+                2,
+            ),
             Self::DialogControl(v) => digits(
                 out,
                 "PSDIC ",
-                "dialog control",
+                Argument::DialogControl,
                 u16::from(v),
                 MAX_DIALOG_CONTROL,
                 2,
             ),
-            Self::DelayTime(v) if !is_delay_time_step(v) => {
-                Err(Error::ValueOutOfRange { what: "delay time" })
+            Self::DelayTime(v) if !is_delay_time_step(v) => Err(Error::ValueOutOfRange {
+                what: Argument::DelayTime,
+            }),
+            Self::DelayTime(v) => digits(out, "PSDEL ", Argument::DelayTime, v, MAX_DELAY_TIME, 3),
+            Self::AudioDelay(v) => {
+                digits(out, "PSDELAY ", Argument::AudioDelay, v, MAX_AUDIO_DELAY, 3)
             }
-            Self::DelayTime(v) => digits(out, "PSDEL ", "delay time", v, MAX_DELAY_TIME, 3),
-            Self::AudioDelay(v) => digits(out, "PSDELAY ", "audio delay", v, MAX_AUDIO_DELAY, 3),
             Self::DialogLevelAdjust(on) => code(out, "PSDIL ", on_off_code(on)),
-            Self::DialogLevel(db) => {
-                decibels(out, "PSDIL ", "dialog level", db, MAX_DIALOG_LEVEL_DB)
-            }
+            Self::DialogLevel(db) => decibels(
+                out,
+                "PSDIL ",
+                Argument::DialogLevel,
+                db,
+                MAX_DIALOG_LEVEL_DB,
+            ),
             Self::AudysseyDsx(v) => code(out, "PSDSX ", v.code()),
-            Self::StageWidth(db) => decibels(out, "PSSTW ", "stage width", db, MAX_STAGE_DB),
-            Self::StageHeight(db) => decibels(out, "PSSTH ", "stage height", db, MAX_STAGE_DB),
+            Self::StageWidth(db) => decibels(out, "PSSTW ", Argument::StageWidth, db, MAX_STAGE_DB),
+            Self::StageHeight(db) => {
+                decibels(out, "PSSTH ", Argument::StageHeight, db, MAX_STAGE_DB)
+            }
             Self::HeightGain(v) => code(out, "PSPHG ", v.code()),
             Self::ProLogicMode(v) => code(out, "PSMODE:", v.code()),
             Self::SurroundBackMode(v) => code(out, "PSSB:", v.code()),
@@ -868,7 +907,7 @@ fn write_step(out: &mut String, step: SoundStep, direction: &str) -> Result<(), 
         SoundStep::SubwooferLevel(4) => "PSSWL4",
         SoundStep::SubwooferLevel(_) => {
             return Err(Error::ValueOutOfRange {
-                what: "subwoofer number",
+                what: Argument::SubwooferNumber,
             });
         }
         SoundStep::EffectLevel => "PSEFF",
@@ -909,7 +948,7 @@ const fn is_delay_time_step(ms: u16) -> bool {
 fn digits(
     out: &mut String,
     start: &str,
-    what: &'static str,
+    what: Argument,
     value: u16,
     max: u16,
     width: usize,
@@ -925,13 +964,7 @@ fn digits(
 
 /// Writes a level in dB from `-max` to `max`, with 50 for 0 dB. `max` is
 /// below 40, so the number has two digits.
-fn decibels(
-    out: &mut String,
-    start: &str,
-    what: &'static str,
-    db: i8,
-    max: i8,
-) -> Result<(), Error> {
+fn decibels(out: &mut String, start: &str, what: Argument, db: i8, max: i8) -> Result<(), Error> {
     if !(-max..=max).contains(&db) {
         return Err(Error::ValueOutOfRange { what });
     }
@@ -946,7 +979,7 @@ fn decibels(
 fn hertz(
     out: &mut String,
     start: &str,
-    what: &'static str,
+    what: Argument,
     hz: u16,
     allowed: &[u16],
 ) -> Result<(), Error> {
@@ -1251,17 +1284,17 @@ mod tests {
             assert_eq!(text(value).as_deref(), Ok(expected), "{value:?}");
         }
         for (value, what) in [
-            (SoundSettingValue::EffectLevel(0), "effect level"),
-            (SoundSettingValue::EffectLevel(16), "effect level"),
-            (SoundSettingValue::CenterImage(11), "center image"),
-            (SoundSettingValue::CenterGain(11), "center gain"),
+            (SoundSettingValue::EffectLevel(0), Argument::EffectLevel),
+            (SoundSettingValue::EffectLevel(16), Argument::EffectLevel),
+            (SoundSettingValue::CenterImage(11), Argument::CenterImage),
+            (SoundSettingValue::CenterGain(11), Argument::CenterGain),
             (
                 SoundSettingValue::StepUp(SoundStep::SubwooferLevel(0)),
-                "subwoofer number",
+                Argument::SubwooferNumber,
             ),
             (
                 SoundSettingValue::StepDown(SoundStep::SubwooferLevel(5)),
-                "subwoofer number",
+                Argument::SubwooferNumber,
             ),
         ] {
             assert_eq!(
@@ -1552,48 +1585,48 @@ mod tests {
         for (value, what) in [
             (
                 SoundSettingValue::AuroMaticStrength(17),
-                "Auro-Matic strength",
+                Argument::AuroMaticStrength,
             ),
             (
                 SoundSettingValue::LfeExternalInput(3),
-                "LFE level of a 7.1 input",
+                Argument::LfeExternalInput,
             ),
             (
                 SoundSettingValue::LfeExternalInput(20),
-                "LFE level of a 7.1 input",
+                Argument::LfeExternalInput,
             ),
-            (SoundSettingValue::Balance(13), "balance"),
-            (SoundSettingValue::Balance(-13), "balance"),
-            (SoundSettingValue::Balance(i8::MIN), "balance"),
-            (SoundSettingValue::ImaxHighPass(65), "IMAX high pass filter"),
-            (SoundSettingValue::ImaxLowPass(40), "IMAX low pass filter"),
+            (SoundSettingValue::Balance(13), Argument::Balance),
+            (SoundSettingValue::Balance(-13), Argument::Balance),
+            (SoundSettingValue::Balance(i8::MIN), Argument::Balance),
+            (SoundSettingValue::ImaxHighPass(65), Argument::ImaxHighPass),
+            (SoundSettingValue::ImaxLowPass(40), Argument::ImaxLowPass),
             (
                 SoundSettingValue::SubwooferLevel { number: 0, level },
-                "subwoofer number",
+                Argument::SubwooferNumber,
             ),
             (
                 SoundSettingValue::SubwooferLevel { number: 5, level },
-                "subwoofer number",
+                Argument::SubwooferNumber,
             ),
-            (SoundSettingValue::LfeLevel(11), "LFE level"),
+            (SoundSettingValue::LfeLevel(11), Argument::LfeLevel),
             (
                 SoundSettingValue::TactileLowPass(70),
-                "tactile transducer low pass filter",
+                Argument::TactileLowPass,
             ),
             (
                 SoundSettingValue::TactileLowPass(0),
-                "tactile transducer low pass filter",
+                Argument::TactileLowPass,
             ),
-            (SoundSettingValue::CenterWidth(8), "center width"),
-            (SoundSettingValue::Dimension(7), "dimension"),
-            (SoundSettingValue::BassSync(17), "bass sync"),
-            (SoundSettingValue::DialogControl(7), "dialog control"),
-            (SoundSettingValue::DelayTime(301), "delay time"),
-            (SoundSettingValue::DelayTime(5), "delay time"),
-            (SoundSettingValue::DelayTime(61), "delay time"),
-            (SoundSettingValue::DelayTime(65), "delay time"),
-            (SoundSettingValue::DelayTime(310), "delay time"),
-            (SoundSettingValue::AudioDelay(501), "audio delay"),
+            (SoundSettingValue::CenterWidth(8), Argument::CenterWidth),
+            (SoundSettingValue::Dimension(7), Argument::Dimension),
+            (SoundSettingValue::BassSync(17), Argument::BassSync),
+            (SoundSettingValue::DialogControl(7), Argument::DialogControl),
+            (SoundSettingValue::DelayTime(301), Argument::DelayTime),
+            (SoundSettingValue::DelayTime(5), Argument::DelayTime),
+            (SoundSettingValue::DelayTime(61), Argument::DelayTime),
+            (SoundSettingValue::DelayTime(65), Argument::DelayTime),
+            (SoundSettingValue::DelayTime(310), Argument::DelayTime),
+            (SoundSettingValue::AudioDelay(501), Argument::AudioDelay),
         ] {
             let mut out = String::new();
             assert_eq!(
@@ -1674,13 +1707,19 @@ mod tests {
             assert_eq!(text(value).as_deref(), Ok(expected), "{value:?}");
         }
         for (value, what) in [
-            (SoundSettingValue::DialogLevel(-13), "dialog level"),
-            (SoundSettingValue::DialogLevel(13), "dialog level"),
-            (SoundSettingValue::DialogLevel(i8::MIN), "dialog level"),
-            (SoundSettingValue::StageWidth(-11), "stage width"),
-            (SoundSettingValue::StageWidth(11), "stage width"),
-            (SoundSettingValue::StageHeight(-11), "stage height"),
-            (SoundSettingValue::StageHeight(i8::MAX), "stage height"),
+            (SoundSettingValue::DialogLevel(-13), Argument::DialogLevel),
+            (SoundSettingValue::DialogLevel(13), Argument::DialogLevel),
+            (
+                SoundSettingValue::DialogLevel(i8::MIN),
+                Argument::DialogLevel,
+            ),
+            (SoundSettingValue::StageWidth(-11), Argument::StageWidth),
+            (SoundSettingValue::StageWidth(11), Argument::StageWidth),
+            (SoundSettingValue::StageHeight(-11), Argument::StageHeight),
+            (
+                SoundSettingValue::StageHeight(i8::MAX),
+                Argument::StageHeight,
+            ),
         ] {
             let mut out = String::new();
             assert_eq!(

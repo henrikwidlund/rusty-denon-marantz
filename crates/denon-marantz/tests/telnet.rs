@@ -8,15 +8,16 @@ use std::time::Duration;
 
 use common::{
     AVR_X_DIRAC_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO, FakeTelnet,
-    LOOPBACK_V6, LogBuffer, Reply, appcommand0300_answer, avr_x_receiver, avr_x_receiver_on,
-    avr_x_receiver_with_info, avr_x_receiver_with_pages, contains, count_lines, fake_builder,
-    fake_group_queries, fake_receiver_gets, output_settings_item, quick_follow_up,
-    receiver_with_audyssey, receiver_with_info_and_signal_answers, src, wait_until,
+    LOOPBACK_V6, LogBuffer, Reply, appcommand0300_answer, assert_no_requests, avr_x_receiver,
+    avr_x_receiver_on, avr_x_receiver_with_info, avr_x_receiver_with_pages, contains, count_lines,
+    fake_builder, fake_group_queries, fake_receiver_gets, output_settings_item, quick_follow_up,
+    receiver_with_audyssey, receiver_with_info_and_signal_answers, src, test_telnet_config,
+    wait_until,
 };
 use denon_marantz::{
-    Ask, AskWait, Avr, AvrBuilder, Blocker, Command, Error, Feature, PageStatus, Probe, Query,
-    QueryGroup, QuerySet, SettingStatus, SkipReason, Source, TelnetConfig, TelnetEvent,
-    TelnetStatus, Toggle, ToneBlocker,
+    Argument, Ask, AskWait, Avr, AvrBuilder, Blocker, Command, ConfigRule, Error, Feature,
+    PageStatus, Probe, Query, QueryGroup, QuerySet, SettingStatus, SkipReason, Source,
+    TelnetConfig, TelnetEvent, TelnetStatus, Toggle, ToneBlocker,
 };
 use denon_marantz_proto::telnet::{Event, EventZone, group_queries, is_query_line, state_queries};
 use denon_marantz_proto::{
@@ -33,36 +34,19 @@ use denon_marantz_proto::{
 };
 use tokio::time::timeout;
 
-/// Quick reconnects, no spacing between writes, and a keep-alive time that
-/// tests do not meet by chance.
-const fn telnet_config(port: u16) -> TelnetConfig {
-    TelnetConfig {
-        port,
-        connect_timeout: Duration::from_millis(500),
-        write_timeout: Duration::from_millis(500),
-        keep_alive: Duration::from_secs(10),
-        reconnect_min: Duration::from_millis(50),
-        reconnect_max: Duration::from_millis(100),
-        command_interval: Duration::ZERO,
-        query_interval: Duration::ZERO,
-        query_quiet: Duration::ZERO,
-        answer_quiet: Duration::from_millis(200),
-        signal_wait_min: Duration::from_millis(300),
-        signal_wait_max: Duration::from_millis(1200),
-        // Tests that need it turn it on.
-        signal_check: None,
-        query_groups: QueryGroup::DEFAULT_ORDER,
-        // Tests that need it turn it on.
-        power_on_hold: Duration::ZERO,
-    }
+/// [`test_telnet_config`] with all query groups and a short `answer_quiet`.
+fn telnet_config(port: u16) -> TelnetConfig {
+    let mut config = test_telnet_config(port);
+    config.answer_quiet = Duration::from_millis(200);
+    config.query_groups = QueryGroup::DEFAULT_ORDER;
+    config
 }
 
 /// [`telnet_config`] with only the query groups of the start.
-const fn start_order_config(port: u16) -> TelnetConfig {
-    TelnetConfig {
-        query_groups: QueryGroup::START_ORDER,
-        ..telnet_config(port)
-    }
+fn start_order_config(port: u16) -> TelnetConfig {
+    let mut config = telnet_config(port);
+    config.query_groups = QueryGroup::START_ORDER;
+    config
 }
 
 /// An `Avr` with a telnet connection to `telnet`.
@@ -104,7 +88,7 @@ async fn status_is(avr: &Avr, wanted: TelnetStatus) {
 
 /// Checks that `error` is [`Error::NumberOutOfRange`] for `what`.
 #[track_caller]
-fn assert_out_of_range(error: &Error, what: &str) {
+fn assert_out_of_range(error: &Error, what: Argument) {
     assert!(
         matches!(error, Error::NumberOutOfRange { what: named } if *named == what),
         "{error:?}"
@@ -470,10 +454,8 @@ async fn the_connection_is_opened_again_after_it_is_lost() {
 #[tokio::test]
 async fn the_connection_is_kept_alive_with_a_query() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        keep_alive: Duration::from_millis(100),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.keep_alive = Duration::from_millis(100);
     let (_avr, _http) = connected(config).await;
     wait_until("the first query", || telnet.was_sent("PW?")).await;
 
@@ -487,10 +469,8 @@ async fn the_connection_is_kept_alive_with_a_query() {
 #[tokio::test]
 async fn a_silent_connection_is_replaced() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        keep_alive: Duration::from_millis(100),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.keep_alive = Duration::from_millis(100);
     let (_avr, _http) = connected(config).await;
     wait_until("a new connection", || telnet.connections() >= 2).await;
     assert!(telnet.closed_by_client() >= 1);
@@ -566,23 +546,25 @@ async fn invalid_settings_are_refused() {
     let http = avr_x_receiver().await;
     let invalid = [
         (
-            TelnetConfig {
-                keep_alive: Duration::ZERO,
+            {
+                let mut config = TelnetConfig::default();
+                config.keep_alive = Duration::ZERO;
                 // So that only the rule of this case is broken.
-                power_on_hold: Duration::ZERO,
-                ..TelnetConfig::default()
+                config.power_on_hold = Duration::ZERO;
+                config
             },
-            "connect_timeout, write_timeout, keep_alive, reconnect_min and answer_quiet must be above 0",
+            ConfigRule::TelnetZeroTime,
         ),
         (
-            TelnetConfig {
-                power_on_hold: TelnetConfig::default().keep_alive + Duration::from_millis(1),
-                ..TelnetConfig::default()
+            {
+                let mut config = TelnetConfig::default();
+                config.power_on_hold = config.keep_alive + Duration::from_millis(1);
+                config
             },
-            "power_on_hold must not be above keep_alive",
+            ConfigRule::TelnetPowerOnHoldAboveKeepAlive,
         ),
     ];
-    for (config, message) in invalid {
+    for (config, rule) in invalid {
         let error = fake_builder(&http, ReceiverType::AvrX)
             .telnet_config(config)
             .connect()
@@ -591,11 +573,12 @@ async fn invalid_settings_are_refused() {
         assert!(
             matches!(
                 &error,
-                Error::InvalidConfig(text) if *text == message
+                Error::InvalidConfig(found) if *found == rule
             ),
             "{error:?}"
         );
     }
+    assert_no_requests(&http);
 }
 
 /// The queries of the default order that the 0301 fake receiver gets: the
@@ -641,10 +624,8 @@ async fn the_queries_that_fill_the_state_are_sent_after_a_connect() {
 async fn the_connection_fetches_the_chosen_groups_in_the_chosen_order() {
     static CHOSEN: [QueryGroup; 2] = [QueryGroup::Signal, QueryGroup::Core];
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        query_groups: &CHOSEN,
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_groups = &CHOSEN;
     let (_avr, _http) = connected(config).await;
     let expected: Vec<String> = std::iter::once("ZM?")
         .chain(fake_group_queries(QueryGroup::Signal))
@@ -664,10 +645,8 @@ async fn the_connection_fetches_the_chosen_groups_in_the_chosen_order() {
 async fn a_group_that_was_left_out_can_be_fetched_later() {
     static CHOSEN: [QueryGroup; 1] = [QueryGroup::Core];
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        query_groups: &CHOSEN,
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_groups = &CHOSEN;
     let (avr, _http) = connected(config).await;
     let core = 1 + fake_group_queries(QueryGroup::Core).count();
     wait_until("the core queries", || sent_lines(&telnet).len() >= core).await;
@@ -704,10 +683,8 @@ async fn connected_without_queries(telnet: &FakeTelnet) -> Avr {
 /// [`TelnetConfig::answer_quiet`]. A long time leaves room for a slow test
 /// machine before an answer counts as missed.
 async fn connected_with_quiet(telnet: &FakeTelnet, answer_quiet: Duration) -> Avr {
-    let config = TelnetConfig {
-        answer_quiet,
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.answer_quiet = answer_quiet;
     connected_without_queries_with(telnet, config).await
 }
 
@@ -719,14 +696,16 @@ async fn connected_without_queries_with(telnet: &FakeTelnet, config: TelnetConfi
 
 /// Connects `builder` to `telnet` with `config` and no query groups, and
 /// waits for the first start query.
-async fn without_queries(telnet: &FakeTelnet, builder: AvrBuilder, config: TelnetConfig) -> Avr {
+async fn without_queries(
+    telnet: &FakeTelnet,
+    builder: AvrBuilder,
+    mut config: TelnetConfig,
+) -> Avr {
     static NONE: [QueryGroup; 0] = [];
+    config.query_groups = &NONE;
     let avr = builder
         .background_pause(Duration::ZERO)
-        .telnet_config(TelnetConfig {
-            query_groups: &NONE,
-            ..config
-        })
+        .telnet_config(config)
         .connect()
         .await
         .unwrap();
@@ -1083,15 +1062,13 @@ async fn refresh_wait_needs_a_connection() {
 #[tokio::test]
 async fn huge_times_in_the_config_keep_the_connection_working() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        keep_alive: Duration::MAX,
-        query_quiet: Duration::MAX,
-        signal_wait_min: Duration::MAX,
-        signal_wait_max: Duration::MAX,
-        answer_quiet: Duration::MAX,
-        signal_check: None,
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.keep_alive = Duration::MAX;
+    config.query_quiet = Duration::MAX;
+    config.signal_wait_min = Duration::MAX;
+    config.signal_wait_max = Duration::MAX;
+    config.answer_quiet = Duration::MAX;
+    config.signal_check = None;
     let avr = connected_without_queries_with(&telnet, config).await;
     let answer = async {
         wait_sent(&telnet, &["MU?"]).await;
@@ -1143,11 +1120,9 @@ async fn ask_wait_gives_the_open_queries_at_its_limit() {
 async fn repeated_asks_do_not_grow_the_queue() {
     let telnet = FakeTelnet::start().await;
     let http = avr_x_receiver().await;
-    let config = TelnetConfig {
-        query_groups: &[],
-        query_interval: Duration::from_millis(60),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_groups = &[];
+    config.query_interval = Duration::from_millis(60);
     let avr = fake_builder(&http, ReceiverType::AvrX)
         .telnet_config(config)
         .connect()
@@ -1178,11 +1153,9 @@ async fn a_late_answer_is_not_reported_as_missed() {
     // The second query is written long after the first one is missed, so the
     // wait goes on. The unit test in `telnet.rs` checks the late answer step
     // by step; this test checks the whole path.
-    let config = TelnetConfig {
-        query_groups: &[],
-        query_interval: Duration::from_millis(1200),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_groups = &[];
+    config.query_interval = Duration::from_millis(1200);
     let avr = fake_builder(&http, ReceiverType::AvrX)
         .telnet_config(config)
         .connect()
@@ -1433,10 +1406,8 @@ async fn too_many_waiting_commands_are_refused() {
     let telnet = FakeTelnet::start().await;
     // The first line waits for a long time, so the other lines stay in the
     // queue.
-    let config = TelnetConfig {
-        command_interval: Duration::from_secs(60),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.command_interval = Duration::from_secs(60);
     let (avr, _http) = connected(config).await;
     let avr = std::sync::Arc::new(avr);
     let mut sends = tokio::task::JoinSet::new();
@@ -1475,10 +1446,8 @@ async fn too_many_waiting_commands_are_refused() {
 #[tokio::test]
 async fn commands_go_before_the_remaining_queries() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        query_interval: Duration::from_millis(20),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_interval = Duration::from_millis(20);
     let (avr, _http) = connected(config).await;
     // The queries take about 1.6 s at this speed.
     wait_until("a few queries", || sent_lines(&telnet).len() >= 3).await;
@@ -1503,11 +1472,9 @@ async fn commands_go_before_the_remaining_queries() {
 #[tokio::test]
 async fn queries_wait_after_a_command() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        command_interval: Duration::from_millis(10),
-        query_interval: Duration::from_millis(20),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.command_interval = Duration::from_millis(10);
+    config.query_interval = Duration::from_millis(20);
     let (avr, _http) = connected_with_pause(config, Duration::from_millis(300)).await;
     wait_until("a few queries", || sent_lines(&telnet).len() >= 3).await;
     avr.telnet_send(Zone::Main, Command::VolumeUp)
@@ -1527,10 +1494,8 @@ async fn queries_wait_after_a_command() {
 #[tokio::test]
 async fn writes_keep_the_spacing() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        command_interval: Duration::from_millis(100),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.command_interval = Duration::from_millis(100);
     let (avr, _http) = connected(config).await;
     // The first query is sent at once. Wait for the commands to be next in line.
     let started = tokio::time::Instant::now();
@@ -1556,10 +1521,8 @@ const ALL_OFF: &[u8] = b"ZMOFF\rZ2OFF\rZ3OFF\r";
 /// a receiver with two zones.
 async fn wait_after_power_on(power: Option<&[u8]>, zone: Zone, command: Command<'_>) -> Duration {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        power_on_hold: Duration::from_millis(400),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.power_on_hold = Duration::from_millis(400);
     let avr = connected_without_queries_with(&telnet, config).await;
     if let Some(lines) = power {
         telnet.send(lines);
@@ -1693,12 +1656,10 @@ async fn invalid_commands_are_refused_before_anything_is_sent() {
 #[tokio::test]
 async fn a_waiting_command_fails_when_the_connection_ends() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        // Slow writes, so that the command is still waiting when the
-        // connection ends.
-        command_interval: Duration::from_millis(400),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    // Slow writes, so that the command is still waiting when the
+    // connection ends.
+    config.command_interval = Duration::from_millis(400);
     let (avr, _http) = connected(config).await;
     wait_until("the first query", || !sent_lines(&telnet).is_empty()).await;
     let waiting = avr.telnet_send(Zone::Main, Command::VolumeUp);
@@ -1716,10 +1677,8 @@ async fn a_waiting_command_fails_when_the_connection_ends() {
 #[tokio::test]
 async fn queries_keep_their_own_interval() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        query_interval: Duration::from_millis(80),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_interval = Duration::from_millis(80);
     let (_avr, _http) = connected(config).await;
     wait_until("the first query", || !sent_lines(&telnet).is_empty()).await;
     let first = tokio::time::Instant::now();
@@ -2597,15 +2556,21 @@ async fn sound_methods_refuse_numbers_out_of_range() {
     let sound = avr.sound();
     let level = ChannelLevel::from_half_db(0).unwrap();
     let errors = [
-        (sound.set_audio_delay(501).await.unwrap_err(), "audio delay"),
-        (sound.set_center_width(8).await.unwrap_err(), "center width"),
+        (
+            sound.set_audio_delay(501).await.unwrap_err(),
+            Argument::AudioDelay,
+        ),
+        (
+            sound.set_center_width(8).await.unwrap_err(),
+            Argument::CenterWidth,
+        ),
         (
             sound.set_imax_high_pass(65).await.unwrap_err(),
-            "IMAX high pass filter",
+            Argument::ImaxHighPass,
         ),
         (
             sound.set_subwoofer_level(5, level).await.unwrap_err(),
-            "subwoofer number",
+            Argument::SubwooferNumber,
         ),
     ];
     for (error, what) in errors {
@@ -3828,11 +3793,9 @@ async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
         std::future::pending::<()>().await;
     });
     let http = avr_x_receiver().await;
-    let config = TelnetConfig {
-        write_timeout: Duration::from_secs(10),
-        query_groups: &[],
-        ..telnet_config(port)
-    };
+    let mut config = telnet_config(port);
+    config.write_timeout = Duration::from_secs(10);
+    config.query_groups = &[];
     let avr = std::sync::Arc::new(
         fake_builder(&http, ReceiverType::AvrX)
             .telnet_config(config)
@@ -3872,11 +3835,9 @@ const CHANNELS_PAGE: &[u8] =
 async fn repeated_group_requests_do_not_grow_the_queue() {
     let telnet = FakeTelnet::start().await;
     let http = avr_x_receiver().await;
-    let config = TelnetConfig {
-        query_groups: &[],
-        query_interval: Duration::from_millis(60),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_groups = &[];
+    config.query_interval = Duration::from_millis(60);
     let avr = fake_builder(&http, ReceiverType::AvrX)
         .telnet_config(config)
         .connect()
@@ -3900,10 +3861,8 @@ async fn repeated_group_requests_do_not_grow_the_queue() {
 async fn a_signal_change_asks_for_the_colorimetry_again() {
     let telnet = FakeTelnet::start().await;
     let http = avr_x_receiver().await;
-    let config = TelnetConfig {
-        query_groups: &[],
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_groups = &[];
     let avr = fake_builder(&http, ReceiverType::AvrX)
         .telnet_config(config)
         .connect()
@@ -3931,12 +3890,10 @@ async fn a_signal_change_asks_for_the_colorimetry_again() {
 /// wait after a signal hint.
 async fn connected_with_signal_wait(telnet: &FakeTelnet, wait: Duration) -> Avr {
     let http = avr_x_receiver().await;
-    let config = TelnetConfig {
-        query_groups: &[],
-        signal_wait_min: wait,
-        signal_wait_max: wait,
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_groups = &[];
+    config.signal_wait_min = wait;
+    config.signal_wait_max = wait;
     let avr = fake_builder(&http, ReceiverType::AvrX)
         .telnet_config(config)
         .connect()
@@ -4053,13 +4010,11 @@ async fn connected_with_signal_check(telnet: &FakeTelnet) -> Avr {
 /// Like [`connected_with_signal_check`], with this device information.
 async fn connected_with_signal_check_info(telnet: &FakeTelnet, info: &'static [u8]) -> Avr {
     let http = avr_x_receiver_with_info(info).await;
-    let config = TelnetConfig {
-        query_groups: &[],
-        signal_check: Some(Duration::from_secs(1)),
-        signal_wait_min: Duration::from_millis(100),
-        signal_wait_max: Duration::from_millis(100),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_groups = &[];
+    config.signal_check = Some(Duration::from_secs(1));
+    config.signal_wait_min = Duration::from_millis(100);
+    config.signal_wait_max = Duration::from_millis(100);
     let avr = fake_builder(&http, ReceiverType::AvrX)
         .telnet_config(config)
         .connect()
@@ -4177,15 +4132,13 @@ async fn a_check_query_without_answers_is_left_out_after_three_misses() {
 async fn a_check_does_not_ask_video_while_a_video_read_waits() {
     let telnet = FakeTelnet::start().await;
     let http = avr_x_receiver().await;
-    let config = TelnetConfig {
-        query_groups: &[],
-        signal_check: Some(Duration::from_secs(1)),
-        signal_wait_min: Duration::from_millis(900),
-        signal_wait_max: Duration::from_millis(900),
-        // The hint read stays open until after the second check.
-        answer_quiet: Duration::from_millis(600),
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.query_groups = &[];
+    config.signal_check = Some(Duration::from_secs(1));
+    config.signal_wait_min = Duration::from_millis(900);
+    config.signal_wait_max = Duration::from_millis(900);
+    // The hint read stays open until after the second check.
+    config.answer_quiet = Duration::from_millis(600);
     let avr = fake_builder(&http, ReceiverType::AvrX)
         .telnet_config(config)
         .connect()
@@ -4457,15 +4410,18 @@ async fn setters_refuse_values_outside_the_ranges_of_the_receiver() {
     let errors = [
         (
             sound.set_auro_matic_strength(16).await.unwrap_err(),
-            "Auro-Matic strength",
+            Argument::AuroMaticStrength,
         ),
-        (sound.set_lfe_level(6).await.unwrap_err(), "LFE level"),
+        (
+            sound.set_lfe_level(6).await.unwrap_err(),
+            Argument::LfeLevel,
+        ),
         (
             zone2
                 .set_bass(ToneLevel::from_db(7).unwrap())
                 .await
                 .unwrap_err(),
-            "bass",
+            Argument::Bass,
         ),
         // Between two steps.
         (
@@ -4473,7 +4429,7 @@ async fn setters_refuse_values_outside_the_ranges_of_the_receiver() {
                 .set_treble(ToneLevel::from_db(13).unwrap())
                 .await
                 .unwrap_err(),
-            "treble",
+            Argument::Treble,
         ),
     ];
     for (error, what) in errors {
@@ -4539,14 +4495,14 @@ async fn balance_lfe_input_tactile_bluetooth_and_dab_setters_send_their_text() {
         .await
         .unwrap();
     for (error, what) in [
-        (sound.set_balance(13).await.unwrap_err(), "balance"),
+        (sound.set_balance(13).await.unwrap_err(), Argument::Balance),
         (
             sound.set_lfe_external_input(4).await.unwrap_err(),
-            "LFE level of a 7.1 input",
+            Argument::LfeExternalInput,
         ),
         (
             avr.device().set_bluetooth_level(91).await.unwrap_err(),
-            "Bluetooth level",
+            Argument::BluetoothLevel,
         ),
     ] {
         assert_out_of_range(&error, what);
@@ -4623,8 +4579,14 @@ async fn zone_levels_refuse_values_outside_the_ranges_of_the_receiver() {
     .await;
     let zone2 = avr.zone(Zone::Zone2).unwrap();
     for (error, what) in [
-        (zone2.set_left_level(7).await.unwrap_err(), "left level"),
-        (zone2.set_right_level(-7).await.unwrap_err(), "right level"),
+        (
+            zone2.set_left_level(7).await.unwrap_err(),
+            Argument::LeftLevel,
+        ),
+        (
+            zone2.set_right_level(-7).await.unwrap_err(),
+            Argument::RightLevel,
+        ),
     ] {
         assert_out_of_range(&error, what);
     }
@@ -4712,10 +4674,8 @@ const PROBE_QUIET: Duration = Duration::from_millis(300);
 
 /// Connects `builder` to `telnet` for a probe test, see [`without_queries`].
 async fn probe_avr(telnet: &FakeTelnet, builder: AvrBuilder) -> Avr {
-    let config = TelnetConfig {
-        answer_quiet: PROBE_QUIET,
-        ..telnet_config(telnet.port)
-    };
+    let mut config = telnet_config(telnet.port);
+    config.answer_quiet = PROBE_QUIET;
     without_queries(telnet, builder, config).await
 }
 

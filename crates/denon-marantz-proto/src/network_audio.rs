@@ -2,7 +2,7 @@
 
 use core::fmt::Write as _;
 
-use crate::error::Error;
+use crate::error::{Argument, Error};
 
 /// Highest preset number of network audio.
 pub(crate) const MAX_NETWORK_PRESET: u8 = 56;
@@ -107,7 +107,7 @@ impl NetworkAudioCommand {
 fn write_preset(out: &mut String, start: &str, number: u8) -> Result<(), Error> {
     if !(1..=MAX_NETWORK_PRESET).contains(&number) {
         return Err(Error::ValueOutOfRange {
-            what: "network audio preset",
+            what: Argument::NetworkAudioPreset,
         });
     }
     out.push_str(start);
@@ -167,7 +167,7 @@ mod tests {
                 assert_eq!(
                     command.write(&mut out),
                     Err(Error::ValueOutOfRange {
-                        what: "network audio preset"
+                        what: Argument::NetworkAudioPreset
                     })
                 );
                 assert_eq!(out, "x");
