@@ -150,9 +150,10 @@ pub struct TunerState {
     /// The DAB tuner.
     pub dab: DabState,
     /// The tuner presets, from the answers to [`TUNER_PRESETS_QUERY`]. The
-    /// first is preset 1. A preset that the receiver has not reported has no
-    /// values.
-    pub presets: Vec<TunerPreset>,
+    /// first is preset 1. `None` for a preset that the receiver has not
+    /// reported. An empty preset that the receiver reported is a
+    /// [`TunerPreset`] with no name and no frequency.
+    pub presets: Vec<Option<TunerPreset>>,
 }
 
 /// The form of the preset numbers in tuner commands. With the `serde`
@@ -428,18 +429,21 @@ impl TunerState {
         }
         let frequency = TunerFrequency::from_digits(&rest[start..]);
         let name = rest[..start].trim();
-        let is_new = self.presets.len() <= index;
-        if is_new {
-            self.presets.resize(index + 1, TunerPreset::default());
+        if self.presets.len() <= index {
+            self.presets.resize(index + 1, None);
         }
-        let preset = &mut self.presets[index];
-        let same = preset.frequency == frequency
-            && preset.name.as_deref() == Some(name).filter(|n| !n.is_empty());
-        if same {
-            return Some(is_new);
+        let name = (!name.is_empty()).then_some(name);
+        let slot = &mut self.presets[index];
+        if let Some(preset) = slot
+            && preset.frequency == frequency
+            && preset.name.as_deref() == name
+        {
+            return Some(false);
         }
-        preset.frequency = frequency;
-        preset.name = (!name.is_empty()).then(|| name.to_owned());
+        *slot = Some(TunerPreset {
+            name: name.map(str::to_owned),
+            frequency,
+        });
         Some(true)
     }
 
@@ -1047,17 +1051,30 @@ mod tests {
         assert_eq!(state.apply_preset_name("03KEXP     009250"), Some(true));
         assert_eq!(state.apply_preset_name("03KEXP     009250"), Some(false));
         assert_eq!(state.presets.len(), 3);
-        assert_eq!(state.presets[0], TunerPreset::default());
-        assert_eq!(state.presets[2].name.as_deref(), Some("KEXP"));
-        assert_eq!(state.presets[2].frequency.unwrap().hundredths(), 9250);
-        // An empty slot has a frequency but no name.
+        // Presets that the receiver has not reported are `None`.
+        assert_eq!(state.presets[..2], [None, None]);
+        let preset = |state: &TunerState, index: usize| state.presets[index].clone().unwrap();
+        assert_eq!(preset(&state, 2).name.as_deref(), Some("KEXP"));
+        assert_eq!(preset(&state, 2).frequency.unwrap().hundredths(), 9250);
+        // A slot with a frequency but no name.
         assert_eq!(state.apply_preset_name("01         009210"), Some(true));
-        assert_eq!(state.presets[0].name, None);
-        assert_eq!(state.presets[0].frequency.unwrap().hundredths(), 9210);
+        assert_eq!(preset(&state, 0).name, None);
+        assert_eq!(preset(&state, 0).frequency.unwrap().hundredths(), 9210);
         assert_eq!(state.apply_preset_name("01         009210"), Some(false));
+        // A reported empty preset differs from one not reported.
+        assert_eq!(state.apply_preset_name("02         000000"), Some(true));
+        assert_eq!(state.presets[1], Some(TunerPreset::default()));
+        assert_eq!(state.apply_preset_name("02         000000"), Some(false));
+        // An empty preset clears the old name and frequency.
+        assert_eq!(state.apply_preset_name("03         000000"), Some(true));
+        assert_eq!(state.presets[2], Some(TunerPreset::default()));
+        // A name with no frequency.
+        assert_eq!(state.apply_preset_name("04NAME       000000"), Some(true));
+        assert_eq!(preset(&state, 3).name.as_deref(), Some("NAME"));
+        assert_eq!(preset(&state, 3).frequency, None);
         // Spaces after the frequency.
         assert_eq!(state.apply_preset_name("02WXYZ     010110  "), Some(true));
-        assert_eq!(state.presets[1].name.as_deref(), Some("WXYZ"));
+        assert_eq!(preset(&state, 1).name.as_deref(), Some("WXYZ"));
         for text in [
             "",
             "00KEXP     009250",
@@ -1069,7 +1086,7 @@ mod tests {
         ] {
             assert_eq!(state.apply_preset_name(text), None, "{text:?}");
         }
-        assert_eq!(state.presets.len(), 3);
+        assert_eq!(state.presets.len(), 4);
     }
 
     #[test]

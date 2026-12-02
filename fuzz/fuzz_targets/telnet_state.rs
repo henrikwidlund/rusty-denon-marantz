@@ -14,7 +14,9 @@ mod checks;
 
 use denon_marantz_proto::appcommand::Field;
 use denon_marantz_proto::telnet::Message;
-use denon_marantz_proto::{Brand, ChannelLevel, MAX_QUICK_SELECT, State, Toggle, ToneLevel, Zone};
+use denon_marantz_proto::{
+    Brand, ChannelLevel, MAX_QUICK_SELECT, MAX_TUNER_PRESET, State, Toggle, ToneLevel, Zone,
+};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -100,7 +102,11 @@ fn check_ranges(state: &State) {
         assert!(names.iter().flatten().all(|name| !name.is_empty()));
     }
     let tuner = &device.tuner;
-    let presets = tuner.presets.iter().filter_map(|preset| preset.frequency);
+    assert!(tuner.presets.len() <= usize::from(MAX_TUNER_PRESET));
+    for name in tuner.presets.iter().flatten().filter_map(|preset| preset.name.as_deref()) {
+        assert!(!name.is_empty() && name.trim() == name, "{name:?}");
+    }
+    let presets = tuner.presets.iter().flatten().filter_map(|preset| preset.frequency);
     for frequency in tuner.frequency.into_iter().chain(tuner.hd.frequency).chain(presets) {
         assert!(frequency.hundredths() > 0);
     }
