@@ -9,7 +9,8 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["denon", "marantz", "avr", "telnet", "protocol"]
 categories = ["network-programming", "parser-implementations"]
-# The test data are captured pages of receivers and are large.
+# The test data are captured pages of receivers and are large. The unit tests
+# in src read them too.
 exclude = ["/tests", "/benches"]
 
 [features]

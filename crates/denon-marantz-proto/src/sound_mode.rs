@@ -34,6 +34,11 @@ code_enum! {
 }
 
 /// Raw sound modes in upper case with single spaces.
+///
+/// Between the Dolby and DTS groups, the decoder in the name decides. Without
+/// a Dolby or DTS decoder, the upmixer or virtualizer decides. MPEG modes with
+/// neither are in the Dolby group. The music, cinema and game forms of these
+/// modes are in the Music, Movie and Game groups.
 static RAW_MODES: [(&str, SoundModeGroup); 221] = [
     ("MUSIC", SoundModeGroup::Music),
     ("AAC+NEO:X M", SoundModeGroup::Music),
@@ -89,7 +94,6 @@ static RAW_MODES: [(&str, SoundModeGroup); 221] = [
     ("DTS+PL2X C", SoundModeGroup::Movie),
     ("M CH IN+NEO:X C", SoundModeGroup::Movie),
     ("M CH IN+PL2X C", SoundModeGroup::Movie),
-    ("MULTI IN + VIRTUAL:X", SoundModeGroup::Movie),
     ("PL2 C DSX", SoundModeGroup::Movie),
     ("PLII CINEMA", SoundModeGroup::Movie),
     ("PLII MOVIE", SoundModeGroup::Movie),
@@ -198,8 +202,6 @@ static RAW_MODES: [(&str, SoundModeGroup); 221] = [
     ("MPEG4 AAC", SoundModeGroup::DolbyDigital),
     ("MULTI IN + DOLBY SURROUND", SoundModeGroup::DolbyDigital),
     ("MULTI IN + DSUR", SoundModeGroup::DolbyDigital),
-    ("MULTI IN + NEURAL:X", SoundModeGroup::DolbyDigital),
-    ("NEURAL", SoundModeGroup::DolbyDigital),
     ("STANDARD(DOLBY)", SoundModeGroup::DolbyDigital),
     ("AAC+NEURAL:X", SoundModeGroup::DtsSurround),
     ("AAC+VIRTUAL:X", SoundModeGroup::DtsSurround),
@@ -249,6 +251,9 @@ static RAW_MODES: [(&str, SoundModeGroup); 221] = [
     ("M CH IN+NEURAL:X", SoundModeGroup::DtsSurround),
     ("M CH IN+VIRTUAL:X", SoundModeGroup::DtsSurround),
     ("MAX DTS+VIRTUAL:X", SoundModeGroup::DtsSurround),
+    ("MULTI IN + NEURAL:X", SoundModeGroup::DtsSurround),
+    ("MULTI IN + VIRTUAL:X", SoundModeGroup::DtsSurround),
+    ("NEURAL", SoundModeGroup::DtsSurround),
     ("NEURAL:X", SoundModeGroup::DtsSurround),
     ("STANDARD(DTS)", SoundModeGroup::DtsSurround),
     ("VIRTUAL:X", SoundModeGroup::DtsSurround),
@@ -314,6 +319,8 @@ impl SoundModeGroup {
     }
 
     /// Guesses the group of an unknown raw sound mode from words in its name.
+    /// The checks run in this order: `DTS`, `DOLBY`, `NEURAL` or `VIRTUAL:X`
+    /// (DTS Surround), `MUSIC`, `AURO`, `MOVIE` or `CINEMA`.
     #[must_use]
     pub fn guess_from_raw(raw: &str) -> Option<Self> {
         let has = |word: &str| contains_ignore_case(raw, word);
@@ -321,6 +328,8 @@ impl SoundModeGroup {
             Some(Self::DtsSurround)
         } else if has("DOLBY") {
             Some(Self::DolbyDigital)
+        } else if has("NEURAL") || has("VIRTUAL:X") {
+            Some(Self::DtsSurround)
         } else if has("MUSIC") {
             Some(Self::Music)
         } else if has("AURO") {
@@ -632,6 +641,9 @@ mod tests {
         assert_eq!(G::from_raw("PL2 C DSX"), Some(G::Movie));
         assert_eq!(G::from_raw("STEREO"), Some(G::Stereo));
         assert_eq!(G::from_raw("AAC+NEURAL:X"), Some(G::DtsSurround));
+        assert_eq!(G::from_raw("NEURAL"), Some(G::DtsSurround));
+        assert_eq!(G::from_raw("MULTI IN + NEURAL:X"), Some(G::DtsSurround));
+        assert_eq!(G::from_raw("MULTI IN + VIRTUAL:X"), Some(G::DtsSurround));
         assert_eq!(G::from_raw("MULTI CH IN"), Some(G::MultiChIn));
         assert_eq!(G::from_raw("MULTI CH IN 7.1"), Some(G::MultiChIn));
         assert_eq!(G::from_raw("DSD DIRECT"), Some(G::Direct));
@@ -665,6 +677,15 @@ mod tests {
         use SoundModeGroup as G;
         assert_eq!(G::guess_from_raw("NEW DTS DOLBY"), Some(G::DtsSurround));
         assert_eq!(G::guess_from_raw("new dolby thing"), Some(G::DolbyDigital));
+        assert_eq!(
+            G::guess_from_raw("MULTI IN + NEURAL:X 7.1"),
+            Some(G::DtsSurround)
+        );
+        assert_eq!(G::guess_from_raw("new virtual:x"), Some(G::DtsSurround));
+        assert_eq!(
+            G::guess_from_raw("NEW DOLBY+NEURAL:X"),
+            Some(G::DolbyDigital)
+        );
         assert_eq!(G::guess_from_raw("MY MUSIC MOVIE"), Some(G::Music));
         assert_eq!(G::guess_from_raw("AURO X"), Some(G::Auro3d));
         assert_eq!(G::guess_from_raw("NEW CINEMA"), Some(G::Movie));

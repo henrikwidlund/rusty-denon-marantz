@@ -9,6 +9,8 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["denon", "marantz", "heos", "protocol"]
 categories = ["network-programming", "parser-implementations"]
+# The tests and benches use captured receiver data. The package has only the
+# library.
 exclude = ["/tests", "/benches"]
 
 [dependencies]
