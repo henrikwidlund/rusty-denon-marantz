@@ -125,10 +125,12 @@ Maintainers release all crates together, with one version.
    changes.
 
 The release workflow checks that the tag is on `main`, the versions and the
-changelog section. Then it publishes the crates to crates.io, attests the
-`.crate` files and creates the GitHub release with the changelog section as
-text. A failed run can be run again. It skips crates that are already on
-crates.io and a release that already exists.
+changelog section, and builds the crates with `cargo publish --dry-run`. Then
+it publishes the crates to crates.io without a build (`--no-verify`), so that
+no build code runs while the token is set. Then it attests the `.crate`
+files and creates the GitHub release with the changelog section as text. A
+failed run can be run again. It skips crates that are already on crates.io
+and a release that already exists.
 
 The workflow publishes with crates.io trusted publishing. crates.io allows it
 only for a crate that exists, so the first release needs these steps:

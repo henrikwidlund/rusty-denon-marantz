@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   check:
-    name: Check version and changelog
+    name: Check version, changelog and build
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -66,6 +66,10 @@ jobs:
           crates="$(jq -r '[.packages[] | select(.publish != []) | .name] | join(" ")' metadata.json)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "crates=$crates" >> "$GITHUB_OUTPUT"
+
+      # Packages and builds all crates without a token. The publish job does not build.
+      - name: Publish dry run
+        run: cargo publish --dry-run --locked --workspace
 
       # Reads the "## [X.Y.Z]" section of CHANGELOG.md, up to the next "## " heading or the
       # link list at the end of the file.
@@ -138,7 +142,9 @@ jobs:
         if: steps.crates.outputs.args != ''
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
-      # Cargo publishes the given crates in the order of their dependencies.
+      # Cargo publishes the given crates in the order of their dependencies. --no-verify skips
+      # the build: build scripts and proc macros of dependencies would run while the token is
+      # set. The check job builds the same code without the token.
       - name: Publish
         if: steps.crates.outputs.args != ''
         shell: bash
@@ -148,7 +154,7 @@ jobs:
         run: |
           # ARGS is split into words on purpose.
           # shellcheck disable=SC2086
-          cargo publish --locked $ARGS
+          cargo publish --locked --no-verify $ARGS
 
   attest:
     name: Attest crate files
