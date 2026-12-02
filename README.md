@@ -18,7 +18,7 @@ Contents:
 - [Logging](#logging)
 - [Tested](#tested), [Not tested](#not-tested) and
   [Notes about receivers](#notes-about-receivers)
-- [Details](#details): more options and how the library works inside
+- [Details](#details): more options and more about the behavior
   - [Connection settings](#connection-settings)
   - [Settings without telnet](#settings-without-telnet)
   - [Connect from stored values](#connect-from-stored-values)
@@ -689,8 +689,9 @@ have not run on a receiver:
 
 ## Details
 
-This part has more options and explains how the library works inside. Most
-programs do not need it.
+This part has more options and explains more of the behavior. Most programs do
+not need it. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#internals) explains
+how some parts work inside.
 
 ### Connection settings
 
@@ -839,12 +840,10 @@ are fetched with `telnet_refresh_group`, or all of them by setting
 `TelnetConfig::query_groups` to `QueryGroup::DEFAULT_ORDER`.
 
 Some receivers report the subwoofer as `CVSW ON` or `CVSW OFF` in the answer
-to `CV?`, and may not answer `PSSWR ?`. So if the groups do not have `CV?` and
-the receiver offers it, the connection asks `CV?` each time `PSSWR ?` gets no
-answer. If `Info::absent` has `Query::Subwoofer`, `CV?` takes the place of
-`PSSWR ?` in each list of group queries, with the same conditions. If the
-groups have `CV?`, refresh `QueryGroup::Sound` to read the subwoofer of such
-receivers again.
+to `CV?`, and may not answer `PSSWR ?`. The library then reads the subwoofer
+from `CV?` (see [Subwoofer query](docs/ARCHITECTURE.md#subwoofer-query)). If
+the groups have `CV?`, refresh `QueryGroup::Sound` to read the subwoofer of
+such receivers again.
 
 The receiver does not send the values that depend on a changed value, for
 example the Dirac Live filters when the speaker preset changes. The library
@@ -903,40 +902,21 @@ are not sent:
 
 ### Signal changes
 
-Some receivers do not send all signal changes on telnet. Two things fill the
-gaps: hints and checks.
+Some receivers do not send all signal changes on telnet. Telnet finds these
+changes in two ways:
 
-**Hints.** When the signal changes, some receivers send one of these lines:
+- After a line that hints at a signal change, telnet waits a random time
+  (`TelnetConfig::signal_wait_min` and `signal_wait_max`, 0.3 to 1.2 s). Then
+  it asks for the video signal and the channels.
+- On receivers with `CommApiVers` 0301 or higher, while the main zone is on,
+  telnet asks for the input resolution, HDR, audio signal, sample rate, sound
+  and channels every `TelnetConfig::signal_check` (5 s, `None` turns it off).
+  There is no such check without telnet. If another client asked only for the
+  resolution, the other video values can stay old. Call `Avr::refresh_signal`
+  to read them all.
 
-- the sound mode (`MS`) or `SSINFAISSIG`, also with the same value,
-- a new audio sample rate (`SSINFAISFSV`).
-
-After the first such line, telnet waits a random time
-(`TelnetConfig::signal_wait_min` and `signal_wait_max`, 0.3 to 1.2 s). Then it
-asks for the video signal and the channels. Answers to queries of this
-connection are not hints.
-
-- A line with a known input resolution in the meantime cancels the video
-  queries. This can be the answer to another client's query: the receiver
-  sends answers to every telnet client. The channels are still asked.
-- When the answer has no input resolution yet (`---`), telnet asks for the
-  video signal once more after 1 s.
-
-**Checks.** Some changes come without any line, for example a PCM start
-without a sample rate, or SDR to Dolby Vision with the same audio. So on
-receivers with `CommApiVers` 0301 or higher, while the main zone is on, telnet
-asks for the input resolution, HDR, audio signal, sample rate, sound and
-channels every `TelnetConfig::signal_check` (5 s, `None` turns it off).
-
-- There is no such check without telnet.
-- It leaves out a query when its line came since the last check and this
-  connection did not ask for it, for example because another client or the
-  web interface asked.
-- If the resolution or HDR changed, it asks for the whole video signal. If
-  another client asked only for the resolution, the other video values can
-  stay old.
-- A query that was not answered three times in a row is left out until a line
-  for it comes.
+[Signal hints and checks](docs/ARCHITECTURE.md#signal-hints-and-checks) lists
+the lines and the rules.
 
 ### BT.2020
 
@@ -978,7 +958,7 @@ and `identify` log without a span when user code calls them.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to help.
 - [SECURITY.md](SECURITY.md): how to report a security problem.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the crates and the
-  connections fit together.
+  connections work together, and how some parts work inside.
 - API documentation: run `cargo doc --open --all-features` in the repository.
 
 ## Development

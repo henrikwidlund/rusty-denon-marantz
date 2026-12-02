@@ -93,3 +93,54 @@ flowchart LR
     avr --> heoslink
     heoslink -->|"heos, heos_changes"| app
 ```
+
+## Internals
+
+The README gives a short form of these parts of the telnet task.
+
+### Subwoofer query
+
+Some receivers report the subwoofer as `CVSW ON` or `CVSW OFF` in the answer
+to `CV?`, and may not answer `PSSWR ?`. So if the groups do not have `CV?` and
+the receiver offers it, the connection asks `CV?` each time `PSSWR ?` gets no
+answer. If `Info::absent` has `Query::Subwoofer`, `CV?` takes the place of
+`PSSWR ?` in each list of group queries, with the same conditions. If the
+groups have `CV?`, refresh `QueryGroup::Sound` to read the subwoofer of such
+receivers again.
+
+### Signal hints and checks
+
+Some receivers do not send all signal changes on telnet. Two things fill the
+gaps: hints and checks.
+
+**Hints.** When the signal changes, some receivers send one of these lines:
+
+- the sound mode (`MS`) or `SSINFAISSIG`, also with the same value,
+- a new audio sample rate (`SSINFAISFSV`).
+
+After the first such line, telnet waits a random time
+(`TelnetConfig::signal_wait_min` and `signal_wait_max`, 0.3 to 1.2 s). Then it
+asks for the video signal and the channels. Answers to queries of this
+connection are not hints.
+
+- A line with a known input resolution in the meantime cancels the video
+  queries. This can be the answer to another client's query: the receiver
+  sends answers to every telnet client. The channels are still asked.
+- When the answer has no input resolution yet (`---`), telnet asks for the
+  video signal once more after 1 s.
+
+**Checks.** Some changes come without any line, for example a PCM start
+without a sample rate, or SDR to Dolby Vision with the same audio. So on
+receivers with `CommApiVers` 0301 or higher, while the main zone is on, telnet
+asks for the input resolution, HDR, audio signal, sample rate, sound and
+channels every `TelnetConfig::signal_check` (5 s, `None` turns it off).
+
+- There is no such check without telnet.
+- It leaves out a query when its line came since the last check and this
+  connection did not ask for it, for example because another client or the
+  web interface asked.
+- If the resolution or HDR changed, it asks for the whole video signal. If
+  another client asked only for the resolution, the other video values can
+  stay old.
+- A query that was not answered three times in a row is left out until a line
+  for it comes.
