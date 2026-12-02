@@ -20,6 +20,10 @@ pub enum ConnectError {
 /// Opens a TCP connection to `host`. Turns off Nagle's algorithm and turns on
 /// keepalive.
 pub async fn connect(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, ConnectError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the one place that connects"
+    )]
     let stream = tokio::time::timeout(timeout, TcpStream::connect((host, port)))
         .await
         .map_err(|_| ConnectError::Timeout)??;
@@ -114,6 +118,10 @@ mod tests {
     #[tokio::test]
     async fn sets_options() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "tests `configure` on a stream without options"
+        )]
         let stream = TcpStream::connect(listener.local_addr().unwrap())
             .await
             .unwrap();

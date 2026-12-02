@@ -63,7 +63,7 @@
     clippy::future_not_send
 )]
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use denon_marantz::proto::MultiEq;
@@ -104,16 +104,18 @@ static UNDO: Mutex<Vec<(Zone, String)>> = Mutex::new(Vec::new());
 fn remember(avr: &Avr, zone: Zone, back: &Command<'_>) {
     let mut line = String::new();
     if back.write_line(avr.info().brand, zone, &mut line).is_ok() {
-        UNDO.lock().unwrap().push((zone, line));
+        UNDO.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((zone, line));
     }
 }
 
 fn forget() {
-    UNDO.lock().unwrap().pop();
+    UNDO.lock().unwrap_or_else(PoisonError::into_inner).pop();
 }
 
 async fn undo_pending(avr: &Avr) {
-    let pending = std::mem::take(&mut *UNDO.lock().unwrap());
+    let pending = std::mem::take(&mut *UNDO.lock().unwrap_or_else(PoisonError::into_inner));
     for (zone, line) in pending.into_iter().rev() {
         let text = line.trim_end();
         println!("RESULT undo {zone:?} {text:?}");

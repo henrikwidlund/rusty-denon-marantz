@@ -3,6 +3,8 @@
 //! Addresses, ids, serial number, user names, titles and links in the data are
 //! placeholders.
 
+#![allow(clippy::unwrap_used, reason = "test code")]
+
 mod common;
 
 use common::{DATA, PID};

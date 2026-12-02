@@ -1,6 +1,7 @@
 //! `Avr` against fake receivers.
 
 #![cfg(feature = "http")]
+#![allow(clippy::unwrap_used, reason = "test code")]
 
 mod common;
 

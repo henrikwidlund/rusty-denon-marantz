@@ -1,6 +1,8 @@
 //! Speed of the line decoder, the line parser, the event parser and the
 //! now playing parser.
 
+#![allow(clippy::unwrap_used, reason = "test code")]
+
 use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};

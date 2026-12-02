@@ -2,6 +2,7 @@
 //! telnet port.
 
 #![cfg(feature = "telnet")]
+#![allow(clippy::unwrap_used, reason = "test code")]
 
 mod common;
 

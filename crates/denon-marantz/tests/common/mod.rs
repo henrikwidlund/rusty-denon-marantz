@@ -1,6 +1,7 @@
 //! A fake receiver: a small HTTP server that answers with what a test says.
 
 #![allow(dead_code)] // Each test file uses a part of this.
+#![allow(clippy::unwrap_used, reason = "test code")]
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

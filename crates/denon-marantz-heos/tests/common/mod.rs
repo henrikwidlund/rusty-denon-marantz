@@ -3,6 +3,7 @@
 //! Addresses, ids and titles in the answers are placeholders.
 
 #![allow(dead_code)] // Each test file uses a part of this.
+#![allow(clippy::unwrap_used, reason = "test code")]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

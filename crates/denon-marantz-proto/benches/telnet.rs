@@ -1,5 +1,7 @@
 //! Speed of the telnet decoder, the message parser and the state.
 
+#![allow(clippy::unwrap_used, reason = "test code")]
+
 use std::hint::black_box;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};

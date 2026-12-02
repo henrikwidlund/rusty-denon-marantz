@@ -3,6 +3,8 @@
 //! Telnet decoding, command encoding and the tables do not allocate. XML
 //! parsing allocates a little for each document. The counter is per thread.
 
+#![allow(clippy::unwrap_used, reason = "test code")]
+
 use std::fs;
 use std::hint::black_box;
 use std::path::PathBuf;

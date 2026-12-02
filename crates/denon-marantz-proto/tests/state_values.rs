@@ -2,6 +2,8 @@
 //! pages. The text is from answers that real receivers sent. The expected
 //! values are in `data/state_golden.tsv`.
 
+#![allow(clippy::unwrap_used, reason = "test code")]
+
 mod common;
 
 use common::{read_bytes, read_data, unescape};

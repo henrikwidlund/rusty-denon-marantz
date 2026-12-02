@@ -1,5 +1,7 @@
 //! Speed of the XML answers, the status pages and the command lines.
 
+#![allow(clippy::unwrap_used, reason = "test code")]
+
 use std::fs;
 use std::hint::black_box;
 use std::path::PathBuf;

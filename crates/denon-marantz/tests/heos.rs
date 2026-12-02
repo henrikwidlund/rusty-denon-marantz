@@ -1,6 +1,7 @@
 //! The HEOS player of an `Avr` against a fake HEOS device.
 
 #![cfg(all(feature = "heos", feature = "telnet"))]
+#![allow(clippy::unwrap_used, reason = "test code")]
 
 mod common;
 #[path = "../../denon-marantz-heos/tests/common/mod.rs"]

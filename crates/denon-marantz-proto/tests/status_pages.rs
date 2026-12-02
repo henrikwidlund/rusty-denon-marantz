@@ -3,6 +3,8 @@
 //! `data/status_golden.tsv` has, for each model and zone, which pages exist
 //! and the expected values.
 
+#![allow(clippy::unwrap_used, reason = "test code")]
+
 mod common;
 
 use common::{data, read_data, unescape};

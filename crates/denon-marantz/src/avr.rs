@@ -90,7 +90,9 @@ const UPDATE_COMMANDS: [Definition; 13] = [
 ];
 
 /// [`UPDATE_COMMANDS`] without tone control.
-const UPDATE_COMMANDS_WITHOUT_TONE: &[Definition] = UPDATE_COMMANDS.split_last().unwrap().1;
+const UPDATE_COMMANDS_WITHOUT_TONE: &[Definition] = match &UPDATE_COMMANDS {
+    [rest @ .., _] => rest,
+};
 
 /// The queries of `AppCommand0300.xml` that [`Avr::update_signal_and_settings`]
 /// can send: the Audyssey settings, the video and audio signal, the channels

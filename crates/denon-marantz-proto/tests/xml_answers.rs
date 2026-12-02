@@ -3,6 +3,8 @@
 //! `data/xml` has the answers. `data/appcommand_golden.tsv` and
 //! `data/deviceinfo_golden.tsv` have the expected values.
 
+#![allow(clippy::unwrap_used, reason = "test code")]
+
 mod common;
 
 use common::{read_bytes, read_data, unescape};
