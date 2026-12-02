@@ -964,20 +964,18 @@ and `identify` log without a span when user code calls them.
 ## Development
 
 ```sh
+export RUSTFLAGS="-D warnings"
 cargo fmt --all --check
-RUSTFLAGS="-D warnings" cargo clippy --locked --workspace --all-targets --all-features
+cargo clippy --locked --workspace --all-targets --all-features
 cargo test --locked --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features telnet,heos
 cargo deny check
 cargo audit
-for f in "" telnet http discovery mdns telnet,http serde http,serde heos telnet,heos; do
-  RUSTFLAGS="-D warnings" cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
-  cargo check --locked -p denon-marantz --no-default-features --features "$f"
-done
-cargo fmt --manifest-path fuzz/Cargo.toml --check
-RUSTFLAGS="-D warnings" cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets
 ```
+
+[CONTRIBUTING.md](CONTRIBUTING.md#suggested-workflow) has the full list of
+checks to run before a PR, with the checks for each feature set and for the
+fuzz crate.
 
 Fuzz targets for the parsers are in `fuzz/`. Benchmarks use `criterion`.
 

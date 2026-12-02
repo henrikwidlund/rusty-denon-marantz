@@ -48,18 +48,26 @@ Describe breaking changes in the PR and explain why they are needed.
 4. Make and commit your changes to the branch.
     - Follow [Commit Messages](#commit-messages).
 5. Add tests for your change, if applicable.
-6. Run the checks from [Development](README.md#development):
+6. Run these checks. CI runs them too, and more (other systems, the
+   minimum Rust version, an embedded build, coverage). CI runs
+   `cargo deny` and `cargo audit` when the dependencies change and once a
+   day. The checks:
     ```
+    export RUSTFLAGS="-D warnings"
     cargo fmt --all --check
-    RUSTFLAGS="-D warnings" cargo clippy --locked --workspace --all-targets --all-features
+    cargo clippy --locked --workspace --all-targets --all-features
     cargo test --locked --workspace --all-features
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
     RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features telnet,heos
     cargo deny check
+    cargo audit
     for f in "" telnet http discovery mdns telnet,http serde http,serde heos telnet,heos; do
-      RUSTFLAGS="-D warnings" cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
+      cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
       cargo check --locked -p denon-marantz --no-default-features --features "$f"
+      cargo test --locked -p denon-marantz --no-default-features --features "$f" --doc
     done
+    cargo fmt --manifest-path fuzz/Cargo.toml --check
+    cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets
     ```
     - All checks must pass.
 7. Create a PR against the **main** branch.
