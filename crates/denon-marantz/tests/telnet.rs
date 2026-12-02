@@ -201,15 +201,12 @@ async fn send_uses_telnet_while_it_is_open_and_http_otherwise() {
     // Telnet is not open yet.
     avr.send(Zone::Main, Command::VolumeUp).await.unwrap();
     assert_eq!(http_commands(), 1);
-    assert!(!telnet.received().contains("MVUP"));
+    assert!(!telnet.was_sent("MVUP"));
 
     avr.telnet_connect().await.unwrap();
     status_is(&avr, TelnetStatus::Connected).await;
     avr.send(Zone::Main, Command::VolumeUp).await.unwrap();
-    wait_until("the command on telnet", || {
-        telnet.received().contains("MVUP")
-    })
-    .await;
+    wait_until("the command on telnet", || telnet.was_sent("MVUP")).await;
     assert_eq!(http_commands(), 1);
 
     avr.telnet_disconnect().await;
@@ -470,7 +467,7 @@ async fn the_connection_is_kept_alive_with_a_query() {
         ..telnet_config(telnet.port)
     };
     let (_avr, _http) = connected(config).await;
-    wait_until("the first query", || telnet.received().contains("PW?\r")).await;
+    wait_until("the first query", || telnet.was_sent("PW?")).await;
 
     // The receiver answers, so the connection counts as alive.
     telnet.send(b"PWON\r");
@@ -601,13 +598,12 @@ fn current_state_queries() -> impl Iterator<Item = &'static str> {
 }
 
 /// The last query of [`current_state_queries`] that a receiver with these
-/// features gets, with the line end.
-fn last_current_query(features: DeviceFeatures) -> String {
-    let last = current_state_queries()
+/// features gets.
+fn last_current_query(features: DeviceFeatures) -> &'static str {
+    current_state_queries()
         .filter(|query| features.allows(query))
         .last()
-        .unwrap();
-    format!("{last}\r")
+        .unwrap()
 }
 
 /// The lines that the client sent.
@@ -1417,16 +1413,10 @@ async fn send_writes_the_command_for_the_zone() {
     avr.telnet_send(Zone::Main, Command::SelectSource(&Source::Game))
         .await
         .unwrap();
-    wait_until("the commands", || {
-        sent_lines(&telnet).iter().any(|line| line == "SIGAME")
-    })
-    .await;
+    wait_until("the commands", || telnet.was_sent("SIGAME")).await;
     let lines = sent_lines(&telnet);
     for command in ["MVUP", "Z2MUON", "SIGAME"] {
-        assert!(
-            lines.iter().any(|line| line == command),
-            "{command} in {lines:?}"
-        );
+        assert!(telnet.was_sent(command), "{command} in {lines:?}");
     }
 }
 
@@ -1487,10 +1477,7 @@ async fn commands_go_before_the_remaining_queries() {
     avr.telnet_send(Zone::Main, Command::VolumeDown)
         .await
         .unwrap();
-    wait_until("the command", || {
-        sent_lines(&telnet).iter().any(|line| line == "MVDOWN")
-    })
-    .await;
+    wait_until("the command", || telnet.was_sent("MVDOWN")).await;
     let lines = sent_lines(&telnet);
     let position = lines.iter().position(|line| line == "MVDOWN").unwrap();
     assert!(
@@ -1518,10 +1505,7 @@ async fn queries_wait_after_a_command() {
     avr.telnet_send(Zone::Main, Command::VolumeUp)
         .await
         .unwrap();
-    wait_until("the command", || {
-        sent_lines(&telnet).iter().any(|line| line == "MVUP")
-    })
-    .await;
+    wait_until("the command", || telnet.was_sent("MVUP")).await;
     let after_command = sent_lines(&telnet).len();
     tokio::time::sleep(Duration::from_millis(200)).await;
     // The pause is 300 ms, so no query has followed the command yet.
@@ -1695,7 +1679,7 @@ async fn invalid_commands_are_refused_before_anything_is_sent() {
         assert!(error.is_invalid_input());
     }
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!sent_lines(&telnet).iter().any(|line| line == "MVUP"));
+    assert!(!telnet.was_sent("MVUP"));
 }
 
 #[tokio::test]
@@ -1718,11 +1702,7 @@ async fn a_waiting_command_fails_when_the_connection_ends() {
     assert!(error.is_not_connected(), "{error:?}");
     // The command is not sent later, after the reconnect.
     tokio::time::sleep(Duration::from_millis(600)).await;
-    assert!(
-        !sent_lines(&telnet).iter().any(|line| line == "MVUP"),
-        "{:?}",
-        sent_lines(&telnet)
-    );
+    assert!(!telnet.was_sent("MVUP"), "{:?}", sent_lines(&telnet));
 }
 
 #[tokio::test]
@@ -1975,10 +1955,7 @@ async fn tuner_methods_send_their_commands_and_events_fill_the_state() {
         ]
     );
     tuner.request().await.unwrap();
-    wait_until("the queries", || {
-        sent_lines(&telnet).contains(&"TMAN?".to_owned())
-    })
-    .await;
+    wait_until("the queries", || telnet.was_sent("TMAN?")).await;
     let lines = sent_lines(&telnet);
     let first = lines.iter().position(|line| line == "TFAN?").unwrap();
     assert_eq!(lines[first..first + 3], ["TFAN?", "TPAN?", "TMAN?"]);
@@ -3598,19 +3575,16 @@ async fn now_playing_is_requested_for_the_source_that_plays() {
     })
     .await;
     avr.telnet_refresh_now_playing().await.unwrap();
-    wait_until("the request", || telnet.received().contains("NSE\r")).await;
+    wait_until("the request", || telnet.was_sent("NSE")).await;
     telnet.send(b"SITUNER\r");
     wait_until("the source", || {
         avr.snapshot().zone(Zone::Main).source == Some(src("TUNER"))
     })
     .await;
     avr.telnet_refresh_now_playing().await.unwrap();
-    wait_until("the tuner request", || {
-        telnet.received().contains("TFANNAME?\r")
-    })
-    .await;
+    wait_until("the tuner request", || telnet.was_sent("TFANNAME?")).await;
     // The receiver has no DAB tuner.
-    assert!(!telnet.received().contains("DAODR ?\r"));
+    assert!(!telnet.was_sent("DAODR ?"));
 }
 
 #[tokio::test]
@@ -3631,7 +3605,7 @@ async fn refresh_uses_telnet_when_it_is_open_and_the_page_when_it_is_not() {
     })
     .await;
     avr.refresh_now_playing().await.unwrap();
-    wait_until("the request", || telnet.received().contains("NSE\r")).await;
+    wait_until("the request", || telnet.was_sent("NSE")).await;
     assert!(avr.snapshot().device().now_playing.is_empty());
     // The answer of the receiver fills the state.
     telnet.send(b"NSE0Now Playing\rNSE1Song\r");
@@ -3667,7 +3641,7 @@ async fn refresh_reads_http_and_asks_on_telnet_when_it_is_open() {
 
     // With telnet the queries are sent again too.
     avr.telnet_connect().await.unwrap();
-    wait_until("the first query", || telnet.received().contains("SI?\r")).await;
+    wait_until("the first query", || telnet.was_sent("SI?")).await;
     let asked = telnet.count_sent("SI?");
     let before = appcommand();
     avr.refresh().await.unwrap();
@@ -3882,7 +3856,7 @@ async fn connected_with_signal_wait(telnet: &FakeTelnet, wait: Duration) -> Avr 
 /// Waits until each of `queries` was sent at least once.
 async fn wait_sent(telnet: &FakeTelnet, queries: &[&str]) {
     wait_until("the asked queries", || {
-        queries.iter().all(|query| telnet.count_sent(query) > 0)
+        queries.iter().all(|query| telnet.was_sent(query))
     })
     .await;
 }
@@ -4402,19 +4376,13 @@ async fn queries_of_features_that_the_receiver_does_not_list_are_not_sent() {
     })
     .await;
     let last = last_current_query(DeviceFeatures::default().with(DeviceFeature::Imax));
-    wait_until("the queries", || telnet.received().contains(&last)).await;
-    let received = telnet.received();
-    for asked in ["MV?\r", "PSIMAX ?\r", "CV?\r", "SSQS ?\r"] {
-        assert!(received.contains(asked), "{asked:?} in {received:?}");
+    wait_until("the queries", || telnet.was_sent(last)).await;
+    let written = sent_lines(&telnet);
+    for asked in ["MV?", "PSIMAX ?", "CV?", "SSQS ?"] {
+        assert!(telnet.was_sent(asked), "{asked:?} in {written:?}");
     }
-    for skipped in [
-        "PSIMAXSWM ?\r",
-        "PSAUROST ?\r",
-        "PV?\r",
-        "Z3?\r",
-        "SSVCTZ3S ?\r",
-    ] {
-        assert!(!received.contains(skipped), "{skipped:?} in {received:?}");
+    for skipped in ["PSIMAXSWM ?", "PSAUROST ?", "PV?", "Z3?", "SSVCTZ3S ?"] {
+        assert!(!telnet.was_sent(skipped), "{skipped:?} in {written:?}");
     }
 }
 
@@ -4457,8 +4425,8 @@ async fn balance_lfe_input_tactile_bluetooth_and_dab_setters_send_their_text() {
     }
     wait_until("the commands", || commands_sent(&telnet).len() >= 10).await;
     // The state queries do not ask for these.
-    assert!(telnet.received().contains("BL?\r"));
-    assert!(telnet.received().contains("PSLFL ?\r"));
+    assert!(telnet.was_sent("BL?"));
+    assert!(telnet.was_sent("PSLFL ?"));
     assert_eq!(
         commands_sent(&telnet),
         [
@@ -4484,12 +4452,9 @@ async fn a_dab_tuner_is_asked_for_its_status_with_the_tuner() {
     })
     .await;
     telnet.send(b"SITUNER\r");
-    wait_until("the DAB queries", || {
-        telnet.received().contains("DAODR ?\r")
-    })
-    .await;
-    // `SYSDA ?` ends with the same text.
-    assert!(telnet.received().contains("\rDA ?\r"));
+    wait_until("the DAB queries", || telnet.was_sent("DAODR ?")).await;
+    // Checks the whole line: `SYSDA ?` ends with the same text.
+    assert!(telnet.was_sent("DA ?"));
     wait_until("the source", || {
         avr.snapshot().zone(Zone::Main).source == Some(src("TUNER"))
     })
@@ -4509,10 +4474,10 @@ async fn a_group_refresh_skips_the_queries_of_features_that_are_not_listed() {
     })
     .await;
     let last = last_current_query(DeviceFeatures::default().with(DeviceFeature::Imax));
-    wait_until("the start queries", || telnet.received().contains(&last)).await;
+    wait_until("the start queries", || telnet.was_sent(last)).await;
     avr.telnet_refresh_group(QueryGroup::Sound).await.unwrap();
     wait_until("the group", || telnet.count_sent("PSIMAX ?") == 2).await;
-    assert!(!telnet.received().contains("PSIMAXSWM ?\r"));
+    assert!(!telnet.was_sent("PSIMAXSWM ?"));
 }
 
 #[tokio::test]

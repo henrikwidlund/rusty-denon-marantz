@@ -143,10 +143,7 @@ async fn a_connection_to_a_receiver_with_one_zone_sends_no_zone_2_or_3_queries()
     let last = group_queries(Brand::Denon, QueryGroup::Picture)
         .last()
         .unwrap();
-    wait_until("the end of the queue", || {
-        lines(&telnet.received()).contains(&last)
-    })
-    .await;
+    wait_until("the end of the queue", || telnet.was_sent(last)).await;
     let received = telnet.received();
     let sent = lines(&received);
     assert!(sent.contains(&"PW?") && !sent.contains(&"ZM?"), "{sent:?}");
@@ -160,10 +157,7 @@ async fn a_connection_to_a_receiver_with_one_zone_sends_no_zone_2_or_3_queries()
 async fn wait_for_the_queue(avr: &Avr, telnet: &FakeTelnet) {
     avr.telnet_refresh_group(QueryGroup::Zones).await.unwrap();
     let last = fake_group_queries(QueryGroup::Zones).last().unwrap();
-    wait_until("the end of the queue", || {
-        lines(&telnet.received()).contains(&last)
-    })
-    .await;
+    wait_until("the end of the queue", || telnet.was_sent(last)).await;
 }
 
 /// Answers the queries that the client wrote since the last call, except the
@@ -214,13 +208,11 @@ async fn the_start_asks_for_the_channel_levels_in_place_of_an_absent_subwoofer_q
     assert_eq!(avr.info().update_method, UpdateMethod::AppCommand);
     let _started = avr.start().await.unwrap();
     wait_until("the queries of the start", || {
-        lines(&telnet.received()).contains(&"SSINFSIGECI ?")
+        telnet.was_sent("SSINFSIGECI ?")
     })
     .await;
-    let received = telnet.received();
-    let sent = lines(&received);
-    assert_eq!(count_lines(&sent, "CV?"), 1);
-    assert!(!sent.contains(&"PSSWR ?"));
+    assert_eq!(telnet.count_sent("CV?"), 1);
+    assert!(!telnet.was_sent("PSSWR ?"));
 }
 
 #[tokio::test]
@@ -236,7 +228,7 @@ async fn all_synced_waits_for_the_end_of_each_list() {
     let mut answered = 0;
     wait_until("the queries of the start", || {
         answer_new(&telnet, &mut answered, &["OPSMLALL ?"]);
-        lines(&telnet.received()).contains(&"SSINFSIGECI ?")
+        telnet.was_sent("SSINFSIGECI ?")
     })
     .await;
     // A line of the list, and a power line from another client, do not end
@@ -316,7 +308,7 @@ async fn all_synced_reports_a_query_missed_before_it_was_called() {
     let mut answered = 0;
     wait_until("the queries of the start", || {
         answer_new(&telnet, &mut answered, &["PSIMAXSWM ?"]);
-        lines(&telnet.received()).contains(&"SSINFSIGECI ?")
+        telnet.was_sent("SSINFSIGECI ?")
     })
     .await;
     answer_new(&telnet, &mut answered, &["PSIMAXSWM ?"]);
@@ -373,7 +365,7 @@ async fn all_synced_reports_a_connection_that_ends_before_the_answers() {
         started
     });
     wait_until("the queries of the start", || {
-        lines(&telnet.received()).contains(&"SSINFSIGECI ?")
+        telnet.was_sent("SSINFSIGECI ?")
     })
     .await;
     telnet.close();
@@ -649,11 +641,9 @@ async fn a_signal_page_that_fails_is_asked_on_telnet() {
     assert_eq!(pages.video_signal, PageStatus::NotFound);
     assert_eq!(pages.audio_channels, PageStatus::Read);
     wait_for_the_queue(&avr, &telnet).await;
-    let received = telnet.received();
-    let sent = lines(&received);
-    assert!(sent.contains(&"SSINFSIGRES ?"));
-    assert!(sent.contains(&"SYSDVIN ?"));
-    assert!(!sent.contains(&"OPINFASP ?"));
+    assert!(telnet.was_sent("SSINFSIGRES ?"));
+    assert!(telnet.was_sent("SYSDVIN ?"));
+    assert!(!telnet.was_sent("OPINFASP ?"));
 }
 
 #[tokio::test]
@@ -713,16 +703,10 @@ async fn the_signal_pages_can_be_turned_off() {
         pages.video_signal,
         PageStatus::Skipped(SkipReason::NotAsked)
     );
-    assert!(
-        web.requests()
-            .iter()
-            .all(|seen| seen.path != VIDEO_SIGNAL_PATH && seen.path != AUDIO_CHANNELS_PATH)
-    );
+    assert!(!web.was_requested(VIDEO_SIGNAL_PATH));
+    assert!(!web.was_requested(AUDIO_CHANNELS_PATH));
     // Telnet gives the signal instead.
-    wait_until("the video queries", || {
-        lines(&telnet.received()).contains(&"SSINFSIGRES ?")
-    })
-    .await;
+    wait_until("the video queries", || telnet.was_sent("SSINFSIGRES ?")).await;
 }
 
 #[tokio::test]
@@ -1490,9 +1474,7 @@ async fn a_web_interface_that_does_not_answer_is_in_the_report() {
     assert!(report.web_interface.as_ref().unwrap_err().is_unreachable());
     // Telnet gives the signal then.
     wait_until("the signal queries", || {
-        let received = telnet.received();
-        let sent = lines(&received);
-        sent.contains(&"SSINFSIGRES ?") && sent.contains(&"OPINFASP ?")
+        telnet.was_sent("SSINFSIGRES ?") && telnet.was_sent("OPINFASP ?")
     })
     .await;
 }
@@ -1506,7 +1488,7 @@ async fn refresh_signal_with_telnet_asks_only_telnet() {
     // comes from the refresh.
     let count = |text: &str| telnet.count_sent(text);
     wait_until("the first queries", || {
-        count("SSINFSIGECI ?") > 0 && count("SYSDA ?") > 0
+        telnet.was_sent("SSINFSIGECI ?") && telnet.was_sent("SYSDA ?")
     })
     .await;
     let before = telnet.received().len();
@@ -1533,10 +1515,7 @@ async fn quiet_telnet() -> (Fake, FakeTelnet, Arc<Avr>) {
     let http = avr_x_receiver().await;
     let avr = connected(&http, ReceiverType::AvrX, &web, &telnet, &[]).await;
     avr.telnet_connect().await.unwrap();
-    wait_until("the query of the connect", || {
-        lines(&telnet.received()).contains(&"ZM?")
-    })
-    .await;
+    wait_until("the query of the connect", || telnet.was_sent("ZM?")).await;
     (web, telnet, avr)
 }
 
@@ -1779,13 +1758,10 @@ async fn refresh_signal_pages_asks_telnet_for_bt2020_after_a_change() {
         avr.snapshot().device().signal.bt2020.input == Some(true)
     })
     .await;
-    assert!(!lines(&telnet.received()).contains(&"SSINFSIGECI ?"));
+    assert!(!telnet.was_sent("SSINFSIGECI ?"));
     // The page has another resolution, so BT.2020 is not known.
     avr.refresh_signal_pages().await.unwrap();
-    wait_until("the colorimetry query", || {
-        lines(&telnet.received()).contains(&"SSINFSIGECI ?")
-    })
-    .await;
+    wait_until("the colorimetry query", || telnet.was_sent("SSINFSIGECI ?")).await;
 }
 
 #[tokio::test]
@@ -1859,10 +1835,7 @@ async fn a_page_that_does_not_answer_is_only_that_page() {
     let video_reads = web.count_path(VIDEO_SIGNAL_PATH);
     assert_eq!(video_reads, 1);
     // Telnet is asked for the video values that the page did not give.
-    wait_until("the video queries", || {
-        lines(&telnet.received()).contains(&"SSINFSIGRES ?")
-    })
-    .await;
+    wait_until("the video queries", || telnet.was_sent("SSINFSIGRES ?")).await;
 }
 
 #[tokio::test]
@@ -1937,8 +1910,8 @@ const CHANNELS_ONLY_INFO: &[u8] =
 
 /// Starts a receiver with this device information and the full
 /// `AppCommand0300.xml` answer. Gives the status of the channels page and the
-/// telnet lines after the queue is done.
-async fn start_signal_reads(info: &'static [u8]) -> (PageStatus, String) {
+/// fake telnet port, after the queue is done.
+async fn start_signal_reads(info: &'static [u8]) -> (PageStatus, FakeTelnet) {
     let web = web_interface().await;
     let answer = common::appcommand0300_answer("");
     // Neither info lists tone control.
@@ -1960,22 +1933,22 @@ async fn start_signal_reads(info: &'static [u8]) -> (PageStatus, String) {
     let report = started.basic_synced().await;
     let channels = report.web_interface.as_ref().unwrap().audio_channels;
     wait_for_the_queue(&avr, &telnet).await;
-    (channels, telnet.received())
+    (channels, telnet)
 }
 
 #[tokio::test]
 async fn the_start_reads_the_channels_page_when_appcommand0300_has_no_channel_queries() {
-    let (channels, sent) = start_signal_reads(common::AUDIO_INFO_ONLY_INFO).await;
+    let (channels, telnet) = start_signal_reads(common::AUDIO_INFO_ONLY_INFO).await;
     assert_eq!(channels, PageStatus::Read);
-    assert!(!sent.contains("SYSDA ?"), "{sent}");
+    assert!(!telnet.was_sent("SYSDA ?"), "{}", telnet.received());
 }
 
 #[tokio::test]
 async fn the_start_asks_telnet_for_the_audio_signal_when_appcommand0300_has_no_audio_query() {
-    let (channels, sent) = start_signal_reads(CHANNELS_ONLY_INFO).await;
+    let (channels, telnet) = start_signal_reads(CHANNELS_ONLY_INFO).await;
     assert_eq!(channels, PageStatus::Skipped(SkipReason::AlreadyRead));
-    assert!(sent.contains("SYSDA ?"), "{sent}");
-    assert!(!sent.contains("OPINFINS ?"), "{sent}");
+    assert!(telnet.was_sent("SYSDA ?"), "{}", telnet.received());
+    assert!(!telnet.was_sent("OPINFINS ?"), "{}", telnet.received());
 }
 
 #[tokio::test]
@@ -2023,7 +1996,7 @@ async fn the_channels_page_is_not_read_when_appcommand_gave_the_channels() {
     );
     // Telnet is not asked for the channels either.
     wait_for_the_queue(&avr, &telnet).await;
-    assert!(!telnet.received().contains("OPINFINS ?"));
+    assert!(!telnet.was_sent("OPINFINS ?"));
 }
 
 #[tokio::test]
@@ -2233,10 +2206,8 @@ async fn a_failed_second_appcommand0300_request_keeps_the_first_answer() {
     );
     // Telnet is not asked again for what the first request gave.
     wait_for_the_queue(&avr, &telnet).await;
-    let text = telnet.received();
-    let sent = lines(&text);
     for query in ["SYSDA ?", "SYSMI ?", "SSINFAISFSV ?", "OPINFINS ?"] {
-        assert!(!sent.contains(&query), "{query}");
+        assert!(!telnet.was_sent(query), "{query}");
     }
 }
 
@@ -2291,17 +2262,9 @@ async fn refresh_signal_uses_appcommand_for_the_channels() {
         state.device().signal.channels.output.unwrap().to_string(),
         "2.1.1"
     );
-    assert!(
-        web.requests()
-            .iter()
-            .all(|seen| seen.path != AUDIO_CHANNELS_PATH)
-    );
+    assert!(!web.was_requested(AUDIO_CHANNELS_PATH));
     // The video page still gives what AppCommand does not have.
-    assert!(
-        web.requests()
-            .iter()
-            .any(|seen| seen.path == VIDEO_SIGNAL_PATH)
-    );
+    assert!(web.was_requested(VIDEO_SIGNAL_PATH));
 }
 
 async fn start_2016_receiver(answer: Option<&'static str>) -> FakeTelnet {
@@ -2327,16 +2290,14 @@ async fn start_2016_receiver(answer: Option<&'static str>) -> FakeTelnet {
 async fn a_receiver_with_appcommand_is_not_asked_for_the_audio_values_over_telnet() {
     let answer: &'static str = Box::leak(common::appcommand0300_answer("").into_boxed_str());
     let telnet = start_2016_receiver(Some(answer)).await;
-    let received = telnet.received();
-    let sent = lines(&received);
     // The receiver pushes changes by itself, so these were only for the first
     // value, and AppCommand gave it.
     for query in ["SYSDA ?", "SYSMI ?", "SSINFAISFSV ?"] {
-        assert!(!sent.contains(&query), "{query}");
+        assert!(!telnet.was_sent(query), "{query}");
     }
     // What only telnet answers is still asked.
-    assert!(sent.contains(&"SYHDMIDIAGMAXRES ?"));
-    assert!(sent.contains(&"SSINFSIGECI ?"));
+    assert!(telnet.was_sent("SYHDMIDIAGMAXRES ?"));
+    assert!(telnet.was_sent("SSINFSIGECI ?"));
 }
 
 #[tokio::test]
@@ -2344,20 +2305,16 @@ async fn a_short_appcommand_answer_gets_the_audio_queries_later() {
     // A busy receiver answers only the video item.
     let short = format!("<rx>{}</rx>", common::appcommand0300_item("GetVideoInfo"));
     let telnet = start_2016_receiver(Some(Box::leak(short.into_boxed_str()))).await;
-    let received = telnet.received();
-    let sent = lines(&received);
     for query in ["SYSDA ?", "SYSMI ?", "SSINFAISFSV ?"] {
-        assert!(sent.contains(&query), "{query}");
+        assert!(telnet.was_sent(query), "{query}");
     }
 }
 
 #[tokio::test]
 async fn a_receiver_that_does_not_answer_appcommand_gets_the_audio_queries_later() {
     let telnet = start_2016_receiver(None).await;
-    let received = telnet.received();
-    let sent = lines(&received);
     for query in ["SYSDA ?", "SYSMI ?", "SSINFAISFSV ?"] {
-        assert!(sent.contains(&query), "{query}");
+        assert!(telnet.was_sent(query), "{query}");
     }
 }
 

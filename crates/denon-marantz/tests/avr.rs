@@ -188,11 +188,11 @@ async fn zone_pages_use_the_zone_name() {
     avr.update().await.unwrap();
     let paths: Vec<String> = fake.requests().into_iter().map(|seen| seen.path).collect();
     assert!(
-        paths.contains(&"/goform/formMainZone_MainZoneXml.xml?ZoneName=Zone2".to_owned()),
+        fake.was_requested("/goform/formMainZone_MainZoneXml.xml?ZoneName=Zone2"),
         "{paths:?}"
     );
     assert!(
-        paths.contains(&"/goform/formZone2_Zone2XmlStatus.xml".to_owned()),
+        fake.was_requested("/goform/formZone2_Zone2XmlStatus.xml"),
         "{paths:?}"
     );
 }

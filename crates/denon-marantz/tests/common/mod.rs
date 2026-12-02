@@ -108,6 +108,11 @@ impl Fake {
             .count()
     }
 
+    /// Whether a request came for `path`.
+    pub(crate) fn was_requested(&self, path: &str) -> bool {
+        self.count_path(path) > 0
+    }
+
     pub(crate) fn connection_count(&self) -> usize {
         self.connections.load(Ordering::SeqCst)
     }
@@ -922,6 +927,11 @@ impl FakeTelnet {
     /// How often the client sent the line `query`.
     pub(crate) fn count_sent(&self, query: &str) -> usize {
         count_lines(&lines(&self.received()), query)
+    }
+
+    /// Whether the client sent the line `query`.
+    pub(crate) fn was_sent(&self, query: &str) -> bool {
+        self.count_sent(query) > 0
     }
 }
 

@@ -107,7 +107,7 @@ async fn a_tuning_mode_before_the_band_does_not_end_the_wait() {
         fake.port,
         Duration::from_secs(2),
     ));
-    wait_until("the tuner queries", || fake.received().contains("TFAN?")).await;
+    wait_until("the tuner queries", || fake.was_sent("TFAN?")).await;
     fake.send(b"TMANAUTO\r");
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(!probe.is_finished());
@@ -127,7 +127,7 @@ async fn a_tuner_answer_after_the_queries_shows_the_band() {
         fake.port,
         Duration::from_secs(2),
     ));
-    wait_until("the tuner queries", || fake.received().contains("TFAN?")).await;
+    wait_until("the tuner queries", || fake.was_sent("TFAN?")).await;
     fake.send(b"TMANAM\r");
     assert_eq!(
         probe.await.unwrap(),
