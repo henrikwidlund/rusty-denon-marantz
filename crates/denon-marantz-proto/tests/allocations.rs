@@ -104,6 +104,9 @@ fn encoding_and_tables_do_not_allocate() {
             "dolby audio - dd+   + dsur",
         )));
         black_box(SoundModeGroup::guess_from_raw(black_box("new cinema mode")));
+        black_box(SoundModeGroup::from_list_name(black_box(
+            " dolby  surround",
+        )));
         black_box(DimmerMode::from_appcommand(black_box("3")));
         black_box(ChannelLevel::from_code(black_box("495")));
         black_box(Source::from_name(black_box("Blu-ray")));

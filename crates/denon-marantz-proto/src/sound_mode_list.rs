@@ -56,15 +56,31 @@ const LIST_NAMES: [(&str, SoundModeGroup); 23] = [
     ("Auto", SoundModeGroup::Auto),
 ];
 
-impl SoundModeEntry {
-    /// The group whose code selects this mode, if the library knows the name.
+impl SoundModeGroup {
+    /// The group whose code selects the mode with this name in the sound
+    /// mode list of the receiver, for example [`Self::DolbyDigital`] for
+    /// `Dolby Surround`. Case and extra spaces do not matter. `None` if the
+    /// library does not know the name. Use [`Self::select_code`] for the
+    /// code to send: some groups have none. See [`SoundModeEntry::code`].
+    ///
+    /// Some group codes are not list names, for example `MCH STEREO`: use
+    /// [`Self::from_code`] for an exact code, and [`Self::from_raw`] for the
+    /// sound mode that the receiver reports.
     #[must_use]
-    pub fn group(&self) -> Option<SoundModeGroup> {
+    pub fn from_list_name(name: &str) -> Option<Self> {
         LIST_NAMES
             .iter()
-            // Case and extra spaces do not matter.
-            .find(|(name, _)| words_eq_ignore_case(name, &self.name))
-            .map(|(_, group)| *group)
+            .find(|(list_name, _)| words_eq_ignore_case(list_name, name))
+            .map(|&(_, group)| group)
+    }
+}
+
+impl SoundModeEntry {
+    /// The group whose code selects this mode, if the library knows the name.
+    /// See [`SoundModeGroup::from_list_name`].
+    #[must_use]
+    pub fn group(&self) -> Option<SoundModeGroup> {
+        SoundModeGroup::from_list_name(&self.name)
     }
 
     /// The code that selects this mode, for example `DOLBY DIGITAL` for
@@ -337,6 +353,17 @@ mod tests {
         let all_zone = entry(movie, "All Zone Stereo");
         assert_eq!(all_zone.group(), Some(SoundModeGroup::AllZoneStereo));
         assert_eq!(all_zone.code(), None);
+    }
+
+    #[test]
+    fn a_list_name_gives_its_group_without_an_entry() {
+        assert_eq!(
+            SoundModeGroup::from_list_name(" dolby  surround"),
+            Some(SoundModeGroup::DolbyDigital)
+        );
+        assert_eq!(SoundModeGroup::from_list_name("Dolby Atmos"), None);
+        // A group code that is not also a list name.
+        assert_eq!(SoundModeGroup::from_list_name("MCH STEREO"), None);
     }
 
     /// The list of the AVC-A10H with a multichannel input.

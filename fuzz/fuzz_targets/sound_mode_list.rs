@@ -1,10 +1,11 @@
 //! Lines of the sound mode list through the telnet parser and the state, then the codes
-//! and the entry for each line as a reported mode. Each name finds an entry with the
-//! same words, and the categories split the list.
+//! and the group of each name, and for each line the entry as a reported mode and the
+//! group as a list name. Each name finds an entry with the same words, the categories
+//! split the list, and case does not change the group of a list name.
 #![no_main]
 
 use denon_marantz_proto::telnet::Message;
-use denon_marantz_proto::{SoundModeCategory, State};
+use denon_marantz_proto::{SoundModeCategory, SoundModeGroup, State};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -35,6 +36,14 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(total, list.as_slice().len());
     for line in text.split(['\r', '\n']) {
         let _ = list.entry_for(line);
+        if let Some(group) = SoundModeGroup::from_list_name(line) {
+            let lower = line.to_ascii_lowercase();
+            assert_eq!(
+                SoundModeGroup::from_list_name(&lower),
+                Some(group),
+                "{line:?}"
+            );
+        }
     }
 });
 
