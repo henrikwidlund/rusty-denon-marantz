@@ -914,7 +914,7 @@ impl FakeTelnet {
         self.connections.load(Ordering::SeqCst)
     }
 
-    /// Connections that the client closed.
+    /// Connections that the client closed before this side did.
     pub(crate) fn closed_by_client(&self) -> usize {
         self.closed_by_client.load(Ordering::SeqCst)
     }
@@ -970,11 +970,36 @@ async fn serve_telnet(
                         return;
                     }
                 }
-                Some(Control::Close) | None => return,
+                Some(Control::Close) => {
+                    close_gracefully(socket, &received).await;
+                    return;
+                }
+                None => return,
             },
         }
     }
 }
+
+/// Closes like a receiver does: the end of the stream comes after the data
+/// that was sent. A socket that is dropped with unread data sends a reset,
+/// and on some systems the client then loses data it has not read yet. So
+/// this reads and records what the client still sends, until the client
+/// closes or [`DRAIN_WAIT`] passes.
+async fn close_gracefully(mut socket: TcpStream, received: &Mutex<Vec<u8>>) {
+    let mut buffer = [0_u8; 1024];
+    let _ = tokio::time::timeout(DRAIN_WAIT, async {
+        if socket.shutdown().await.is_err() {
+            return;
+        }
+        while let Ok(count @ 1..) = socket.read(&mut buffer).await {
+            received.lock().unwrap().extend_from_slice(&buffer[..count]);
+        }
+    })
+    .await;
+}
+
+/// How long [`close_gracefully`] waits for the client to close.
+const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
 // ---------------------------------------------------------------------------
 // A fake SSDP port
