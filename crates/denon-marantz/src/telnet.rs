@@ -1649,59 +1649,7 @@ impl Queue {
     /// `follow_up` is asked as an own query after each miss of its query.
     fn check_answers(&mut self, now: Instant, quiet: Duration, follow_up: Option<MissFollowUp>) {
         self.end_late_waiters(now);
-        if let Some(oldest) = self.answers.oldest()
-            && now >= self.miss_time(oldest, quiet)
-            && let Some(until) = now.checked_sub(quiet)
-        {
-            self.waiters.retain(|waiter| !waiter.done.is_closed());
-            let until = until.into_std();
-            let mut missed: Vec<_> = if now >= time::after(self.last_answer, quiet) {
-                self.answers.take_written_until(until).collect()
-            } else {
-                self.answers.take_passed_until(until).collect()
-            };
-            tracing::debug!(queries = ?missed, "telnet queries not answered");
-            if let Some(follow_up) = follow_up
-                && missed.iter().any(|query| query == follow_up.missed)
-                && !missed.iter().any(|query| query == follow_up.ask)
-                && !self.is_waiting(follow_up.ask)
-            {
-                self.add_own([follow_up.ask]);
-            }
-            for query in &missed {
-                if let Some(index) = SIGNAL_CHECK.iter().position(|(text, _)| text == query) {
-                    let count = &mut self.check_misses[index];
-                    *count = count.saturating_add(1).min(SIGNAL_CHECK_MISSES);
-                }
-            }
-            // The caller did not ask these. A query can be written twice, so
-            // it leaves `own` only when no copy waits for its write or its
-            // answer any more.
-            missed.retain(|query| !self.own.iter().any(|own| own == query));
-            let (background, answers) = (&self.background, &self.answers);
-            self.own.retain(|own| is_waiting(background, answers, own));
-            // A query can be written twice: report it once. A wait for asked
-            // queries gets only its own.
-            for waiter in &mut self.waiters {
-                for query in &missed {
-                    let wanted = waiter
-                        .asked
-                        .as_ref()
-                        .is_none_or(|asked| asked.remaining.contains(query));
-                    if wanted && !waiter.missed.contains(query) {
-                        waiter.missed.push(query.clone());
-                    }
-                }
-            }
-            if !self.waiters.iter().any(|waiter| waiter.start) {
-                for query in missed {
-                    if !self.start_missed.contains(&query) {
-                        self.start_missed.push(query);
-                    }
-                }
-            }
-            self.update_asked();
-        }
+        self.record_misses(now, quiet, follow_up);
         self.end_asked_waiters(now);
         if !self.answers.is_idle() || now < self.last_activity + ANSWER_SETTLE {
             return;
@@ -1713,6 +1661,71 @@ impl Queue {
         for waiter in self.waiters.extract_if(.., |waiter| waiter.asked.is_none()) {
             let _ = waiter.done.send(Ok(SyncResult::Done(waiter.missed)));
         }
+    }
+
+    /// Takes the queries that count as not answered at `now`, if the oldest
+    /// open query does. Counts the misses of the signal checks, and gives the
+    /// missed queries that a caller asked to the callers that wait and to the
+    /// wait of the start. `follow_up` is asked as an own query after each miss
+    /// of its query.
+    fn record_misses(&mut self, now: Instant, quiet: Duration, follow_up: Option<MissFollowUp>) {
+        let Some(oldest) = self.answers.oldest() else {
+            return;
+        };
+        if now < self.miss_time(oldest, quiet) {
+            return;
+        }
+        let Some(until) = now.checked_sub(quiet) else {
+            return;
+        };
+        self.waiters.retain(|waiter| !waiter.done.is_closed());
+        let until = until.into_std();
+        let mut missed: Vec<_> = if now >= time::after(self.last_answer, quiet) {
+            self.answers.take_written_until(until).collect()
+        } else {
+            self.answers.take_passed_until(until).collect()
+        };
+        tracing::debug!(queries = ?missed, "telnet queries not answered");
+        if let Some(follow_up) = follow_up
+            && missed.iter().any(|query| query == follow_up.missed)
+            && !missed.iter().any(|query| query == follow_up.ask)
+            && !self.is_waiting(follow_up.ask)
+        {
+            self.add_own([follow_up.ask]);
+        }
+        for query in &missed {
+            if let Some(index) = SIGNAL_CHECK.iter().position(|(text, _)| text == query) {
+                let count = &mut self.check_misses[index];
+                *count = count.saturating_add(1).min(SIGNAL_CHECK_MISSES);
+            }
+        }
+        // The caller did not ask these. A query can be written twice, so
+        // it leaves `own` only when no copy waits for its write or its
+        // answer any more.
+        missed.retain(|query| !self.own.iter().any(|own| own == query));
+        let (background, answers) = (&self.background, &self.answers);
+        self.own.retain(|own| is_waiting(background, answers, own));
+        // A query can be written twice: report it once. A wait for asked
+        // queries gets only its own.
+        for waiter in &mut self.waiters {
+            for query in &missed {
+                let wanted = waiter
+                    .asked
+                    .as_ref()
+                    .is_none_or(|asked| asked.remaining.contains(query));
+                if wanted && !waiter.missed.contains(query) {
+                    waiter.missed.push(query.clone());
+                }
+            }
+        }
+        if !self.waiters.iter().any(|waiter| waiter.start) {
+            for query in missed {
+                if !self.start_missed.contains(&query) {
+                    self.start_missed.push(query);
+                }
+            }
+        }
+        self.update_asked();
     }
 
     /// Tells the callers that wait for asked queries when each of them is
