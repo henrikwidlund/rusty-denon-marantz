@@ -1,0 +1,211 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# One release run per tag. A second run waits and does not cancel the first one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check version and changelog
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      crates: ${{ steps.version.outputs.crates }}
+      notes: ${{ steps.notes.outputs.notes }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The full history, for the check below.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Only a commit on main can be released.
+      - name: Check that the tag is on main
+        shell: bash
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag does not point to a commit on main"
+            exit 1
+          fi
+
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+
+      # The tag without "v" must be the version of every crate. Each dependency on another
+      # crate of this workspace must ask for exactly that version.
+      - name: Check versions
+        id: version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          cargo metadata --locked --no-deps --format-version 1 > metadata.json
+          wrong="$(jq -r --arg v "$version" '
+            (.packages[] | select(.version != $v) | "\(.name) has version \(.version)"),
+            (.packages[] as $p | $p.dependencies[]
+              | select(.path != null and .req != "^\($v)")
+              | "\($p.name) asks for \(.name) \(.req)")' metadata.json)"
+          if [[ -n "$wrong" ]]; then
+            echo "::error::Versions do not match tag $TAG"
+            echo "$wrong"
+            exit 1
+          fi
+          crates="$(jq -r '[.packages[] | select(.publish != []) | .name] | join(" ")' metadata.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "crates=$crates" >> "$GITHUB_OUTPUT"
+
+      # Reads the "## [X.Y.Z]" section of CHANGELOG.md, up to the next "## " heading or the
+      # link list at the end of the file.
+      - name: Read release notes
+        id: notes
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v head="## [$VERSION]" '
+            index($0, head) == 1 { found = 1; next }
+            found && (/^## / || /^\[.+\]: /) { exit }
+            found { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          if [[ ! -s notes.md ]]; then
+            echo "::error::CHANGELOG.md has no section or an empty section for [$VERSION]"
+            exit 1
+          fi
+          # A random end marker, so no line of the notes can end the value.
+          marker="NOTES_$(openssl rand -hex 16)"
+          {
+            echo "notes<<$marker"
+            cat notes.md
+            echo "$marker"
+          } >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish to crates.io
+    needs: check
+    runs-on: ubuntu-latest
+    # Trusted publishing on crates.io is set up for this environment.
+    environment: release
+    permissions:
+      contents: read
+      # For the crates.io trusted publishing token.
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+
+      # cargo publish fails for a version that is already on crates.io. Skipping these
+      # crates lets a failed run be run again.
+      - name: Find crates to publish
+        id: crates
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          CRATES: ${{ needs.check.outputs.crates }}
+        run: |
+          args=""
+          for name in $CRATES; do
+            status="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' \
+              -A "${GITHUB_REPOSITORY} release workflow" \
+              "https://crates.io/api/v1/crates/${name}/${VERSION}")"
+            case "$status" in
+              200) echo "$name $VERSION is already on crates.io" ;;
+              404) args+=" -p $name" ;;
+              *) echo "::error::crates.io answered $status for $name $VERSION"; exit 1 ;;
+            esac
+          done
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+
+      - name: Get crates.io token
+        id: auth
+        if: steps.crates.outputs.args != ''
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # Cargo publishes the given crates in the order of their dependencies.
+      - name: Publish
+        if: steps.crates.outputs.args != ''
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          ARGS: ${{ steps.crates.outputs.args }}
+        run: |
+          # ARGS is split into words on purpose.
+          # shellcheck disable=SC2086
+          cargo publish --locked $ARGS
+
+  attest:
+    name: Attest crate files
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # For the Sigstore signing certificate.
+      id-token: write
+      attestations: write
+    steps:
+      # Downloads the .crate files from crates.io, so the attested files are the published
+      # files. This also works when a run is repeated and some crates were published before.
+      - name: Download crate files
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          CRATES: ${{ needs.check.outputs.crates }}
+        run: |
+          mkdir dist
+          for name in $CRATES; do
+            file="dist/${name}-${VERSION}.crate"
+            curl -sSfL --retry 3 -A "${GITHUB_REPOSITORY} release workflow" -o "$file" \
+              "https://static.crates.io/crates/${name}/${name}-${VERSION}.crate"
+            expected="$(curl -sSf --retry 3 -A "${GITHUB_REPOSITORY} release workflow" \
+              "https://crates.io/api/v1/crates/${name}/${VERSION}" | jq -r '.version.checksum')"
+            echo "${expected}  ${file}" | sha256sum --check
+          done
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*.crate
+
+  github-release:
+    name: GitHub release
+    needs: [check, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Tags with a suffix, for example v0.2.0-beta.1, are pre-releases.
+      # A release that exists already is kept, so a run can be repeated.
+      - name: Create release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NOTES: ${{ needs.check.outputs.notes }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $TAG exists already"
+            exit 0
+          fi
+          prerelease=()
+          if [[ "$TAG" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --notes "$NOTES" "${prerelease[@]}"

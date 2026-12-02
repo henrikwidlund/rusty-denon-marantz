@@ -187,3 +187,26 @@ jobs:
         run: >-
           cargo llvm-cov --locked --workspace --all-features --summary-only
           --fail-under-lines 90
+
+  publish-dry-run:
+    name: Publish dry run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Packages and builds all crates in one run. A crate that depends on another crate of
+      # this workspace uses the packaged version, so this works before the crates are on
+      # crates.io. A version that is already on crates.io gives only a warning.
+      - name: Publish dry run
+        run: cargo publish --dry-run --locked --workspace

@@ -107,6 +107,46 @@ CI runs the build, tests and checks for each PR. They must pass.
 
 If CI fails, fix your changes or ask for help.
 
+## Release
+
+Maintainers release all crates together, with one version.
+
+1. Set the new version in the root `Cargo.toml`: `[workspace.package] version`
+   and the `version` of each `denon-marantz-*` entry in
+   `[workspace.dependencies]`. Then update both lock files:
+   `cargo update --workspace` and
+   `cargo update --manifest-path fuzz/Cargo.toml -p denon-marantz-proto -p denon-marantz-discovery -p denon-marantz-heos-proto`.
+2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
+   and add a new, empty `## [Unreleased]` section above it. At the end of the
+   file, add the line `[X.Y.Z]: <repository>/releases/tag/vX.Y.Z` and point
+   `[Unreleased]` to `<repository>/compare/vX.Y.Z...HEAD`.
+3. Merge these changes to `main`.
+4. Create and push the tag `vX.Y.Z` on the commit on `main` that has these
+   changes.
+
+The release workflow checks that the tag is on `main`, the versions and the
+changelog section. Then it publishes the crates to crates.io, attests the
+`.crate` files and creates the GitHub release with the changelog section as
+text. A failed run can be run again. It skips crates that are already on
+crates.io and a release that already exists.
+
+The workflow publishes with crates.io trusted publishing. crates.io allows it
+only for a crate that exists, so the first release needs these steps:
+
+1. Do steps 1 to 3 above.
+2. Publish once by hand with a crates.io API token, from a clean checkout of
+   that commit on `main`: `cargo publish --locked --workspace`.
+3. On crates.io, add a trusted publisher to each of the six crates: owner
+   `henrikwidlund`, repository `rusty-denon-marantz`, workflow `release.yml`,
+   environment `release`.
+4. In the GitHub repository settings, create the environment `release` and
+   allow only tags that match `v*` in its deployment branches and tags.
+   crates.io checks only the repository, the workflow file and the
+   environment, so without this rule a workflow on another branch can get a
+   token.
+5. Push the tag. The workflow skips the published crates, attests the
+   `.crate` files and creates the GitHub release.
+
 ## PR Feedback
 
 Maintainers and community members review PRs. Community feedback is valued. At least one maintainer reviews every PR before merge.
