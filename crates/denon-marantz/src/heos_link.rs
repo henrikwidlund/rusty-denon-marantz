@@ -50,7 +50,7 @@ pub enum HeosFailure {
     /// The host name could not be resolved.
     NotResolved,
     /// There is no route to the receiver, for example because the network is
-    /// not ready yet.
+    /// not ready yet, or the system says that the receiver is down.
     Unreachable,
     /// The receiver refused the connection. Windows reports this only after
     /// about 2 s, so a shorter `HeosConfig::connect_timeout` gives `Timeout`
@@ -76,6 +76,7 @@ impl HeosFailure {
                 | ErrorKind::HostUnreachable
                 | ErrorKind::NetworkDown
                 | ErrorKind::AddrNotAvailable => Self::Unreachable,
+                _ if denon_marantz_shared::tcp::is_host_down(source) => Self::Unreachable,
                 _ => Self::Other,
             },
             _ => Self::Other,
@@ -940,9 +941,9 @@ mod tests {
 
     #[test]
     fn a_failed_connect_has_its_kind() {
-        let network = |kind| denon_marantz_heos::Error::Network {
+        let network = |source: std::io::Error| denon_marantz_heos::Error::Network {
             request: "connect".to_owned(),
-            source: std::io::Error::from(kind),
+            source,
         };
         let timeout = denon_marantz_heos::Error::Timeout {
             request: "connect".to_owned(),
@@ -951,24 +952,36 @@ mod tests {
         };
         let cases = [
             (timeout, HeosFailure::Timeout),
-            (network(ErrorKind::ConnectionRefused), HeosFailure::Refused),
-            (network(ErrorKind::TimedOut), HeosFailure::Timeout),
             (
-                network(ErrorKind::HostUnreachable),
+                network(ErrorKind::ConnectionRefused.into()),
+                HeosFailure::Refused,
+            ),
+            (network(ErrorKind::TimedOut.into()), HeosFailure::Timeout),
+            (
+                network(ErrorKind::HostUnreachable.into()),
                 HeosFailure::Unreachable,
             ),
             (
-                network(ErrorKind::NetworkUnreachable),
+                network(ErrorKind::NetworkUnreachable.into()),
                 HeosFailure::Unreachable,
             ),
-            (network(ErrorKind::NetworkDown), HeosFailure::Unreachable),
             (
-                network(ErrorKind::AddrNotAvailable),
+                network(ErrorKind::NetworkDown.into()),
                 HeosFailure::Unreachable,
             ),
-            (network(ErrorKind::Other), HeosFailure::Other),
+            (
+                network(ErrorKind::AddrNotAvailable.into()),
+                HeosFailure::Unreachable,
+            ),
+            (network(ErrorKind::Other.into()), HeosFailure::Other),
             (denon_marantz_heos::Error::NotConnected, HeosFailure::Other),
         ];
+        // `EHOSTDOWN` has no `ErrorKind`.
+        let host_down = denon_marantz_shared::tcp::EHOSTDOWN.map(|code| {
+            let error = network(std::io::Error::from_raw_os_error(code));
+            (error, HeosFailure::Unreachable)
+        });
+        let cases = cases.into_iter().chain(host_down);
         for (error, kind) in cases {
             assert_eq!(HeosFailure::of(&error), kind, "{error:?}");
         }

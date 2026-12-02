@@ -45,6 +45,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --all-features
 
+      # Code that runs only without sensitive-logs.
+      - name: Clippy for HEOS without features
+        run: cargo clippy --locked -p denon-marantz-heos --all-targets
+
       - name: Checks per feature
         shell: bash
         run: |
@@ -110,6 +114,14 @@ jobs:
 
       - name: Run tests
         run: cargo test --locked --workspace --all-features --no-fail-fast
+
+      # The tests above turn on sensitive-logs. These check that the logs hide
+      # personal data without it. The logs are the same on each system.
+      - name: Run log tests without sensitive-logs
+        if: matrix.name == 'linux x64'
+        run: |
+          cargo test --locked -p denon-marantz --test telnet logs_hide
+          cargo test --locked -p denon-marantz-heos --test client logs_hide
 
   msrv:
     name: Minimum Rust version

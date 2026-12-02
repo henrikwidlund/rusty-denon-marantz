@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use denon_marantz_proto::telnet::{LineDecoder, Message};
 use denon_marantz_proto::{PlayingKind, State, TunerBands, TunerInfo, Zone};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use denon_marantz_shared::tcp;
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
 use crate::avr::tuner_band;
@@ -36,7 +37,8 @@ const HD_RADIO_PROBE_QUERIES: &str = "TMHD?\rTFHD?\r";
 ///   are sent, or that ends before the source answer: [`TunerInfo::Unknown`].
 ///
 /// It never gives [`TunerInfo::Absent`]. Each of the three steps waits up
-/// to `timeout`.
+/// to `timeout`, and each write too. The close of the connection at the end
+/// can take up to one second more.
 pub async fn probe_tuner(host: &str, timeout: Duration) -> TunerInfo {
     probe_tuner_on(host, TELNET_PORT, timeout).await
 }
@@ -44,12 +46,18 @@ pub async fn probe_tuner(host: &str, timeout: Duration) -> TunerInfo {
 /// Like [`probe_tuner`], on another port.
 pub async fn probe_tuner_on(host: &str, port: u16, timeout: Duration) -> TunerInfo {
     let host = denon_marantz_shared::host::bare(host);
-    let Ok(mut stream) = denon_marantz_shared::tcp::connect(host, port, timeout).await else {
+    let Ok(mut stream) = tcp::connect(host, port, timeout).await else {
         return TunerInfo::Unknown;
     };
+    let info = probe_stream(&mut stream, timeout).await;
+    tcp::close(stream).await;
+    info
+}
+
+/// The probe on an open connection.
+async fn probe_stream(stream: &mut TcpStream, timeout: Duration) -> TunerInfo {
     let mut reader = Reader::default();
-    if stream
-        .write_all(START_QUERY_LINES.as_bytes())
+    if tcp::write_all(stream, START_QUERY_LINES.as_bytes(), timeout)
         .await
         .is_err()
     {
@@ -57,7 +65,7 @@ pub async fn probe_tuner_on(host: &str, port: u16, timeout: Duration) -> TunerIn
     }
     let mut power_on = None;
     let start = reader
-        .wait(&mut stream, timeout, |line, state| {
+        .wait(stream, timeout, |line, state| {
             if let Some(value) = line.strip_prefix("PW") {
                 power_on = Some(value != "STANDBY");
             }
@@ -77,9 +85,14 @@ pub async fn probe_tuner_on(host: &str, port: u16, timeout: Duration) -> TunerIn
     // tuning mode alone does not end the wait, as the band can follow it.
     let band = match tuner_band(&reader.state.device().tuner) {
         Some(band) => Some(band),
-        None if stream.write_all(queries.as_bytes()).await.is_err() => None,
+        None if tcp::write_all(stream, queries.as_bytes(), timeout)
+            .await
+            .is_err() =>
+        {
+            None
+        }
         None => reader
-            .wait(&mut stream, timeout, |_, state| {
+            .wait(stream, timeout, |_, state| {
                 tuner_band(&state.device().tuner)
             })
             .await

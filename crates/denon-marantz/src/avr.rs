@@ -1814,7 +1814,9 @@ impl Avr {
     ///
     /// Events from the receiver then change the state at once. If the
     /// connection is lost, a task connects again. Does nothing while the
-    /// task runs, also while it connects again. Older receivers allow one
+    /// task runs, also while it connects again. Waits first, up to one
+    /// second, for a task that is told to stop, for example by a
+    /// [`Avr::telnet_disconnect`] that was dropped. Older receivers allow one
     /// telnet connection, so another client can take it away; the task takes
     /// it back.
     ///
@@ -1831,6 +1833,8 @@ impl Avr {
     }
 
     /// Closes the telnet connection and stops the task that keeps it open.
+    /// Waits up to one second for the receiver to close its side, so that it
+    /// does not lose the last command.
     #[cfg(feature = "telnet")]
     pub async fn telnet_disconnect(&self) {
         self.telnet.disconnect().await;
@@ -1869,7 +1873,10 @@ impl Avr {
 
     /// Closes the HEOS connection, also for a client from
     /// [`HeosPlayer::client`] that is kept. Stops a connect that the start
-    /// runs in the background.
+    /// runs in the background. Waits up to one second for the receiver to
+    /// close its side, so that it does not lose the last command. With a kept
+    /// client, the connection closes in the background and this does not
+    /// wait.
     #[cfg(feature = "heos")]
     pub async fn heos_disconnect(&self) {
         self.heos.disconnect().await;

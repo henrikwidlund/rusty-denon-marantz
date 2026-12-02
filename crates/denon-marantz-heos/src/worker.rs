@@ -17,7 +17,7 @@ use denon_marantz_shared::host::UrlHost;
 use denon_marantz_shared::task::{Refuse, drop_requests, refusing_requests, until_stopped};
 use denon_marantz_shared::tcp::{self, ConnectError};
 use denon_marantz_shared::time;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -378,6 +378,13 @@ impl<'a> Session<'a> {
             job.fail(error);
         }
         drop_requests(requests);
+        if matches!(end, End::Shutdown) {
+            self.shared().set_status(HeosStatus::Disconnected);
+            tokio::join!(
+                tcp::close(connections.commands),
+                tcp::close(connections.events)
+            );
+        }
         end
     }
 
@@ -519,15 +526,11 @@ impl<'a> Session<'a> {
         line: &str,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<(), End> {
-        let write = tokio::time::timeout(
-            self.config().write_timeout,
-            stream.write_all(line.as_bytes()),
-        );
+        let write = tcp::write_all(stream, line.as_bytes(), self.config().write_timeout);
         match until_stopped(shutdown, write).await {
             None => Err(End::Shutdown),
-            Some(Ok(Ok(()))) => Ok(()),
-            Some(Ok(Err(error))) => Err(End::Failed(error)),
-            Some(Err(_)) => Err(End::Failed(std::io::ErrorKind::TimedOut.into())),
+            Some(Ok(())) => Ok(()),
+            Some(Err(error)) => Err(End::Failed(error)),
         }
     }
 

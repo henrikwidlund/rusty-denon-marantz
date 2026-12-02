@@ -2,6 +2,10 @@
 
 #![allow(dead_code)] // Each test file uses a part of this.
 #![allow(clippy::unwrap_used, reason = "test code")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "fake receivers write without the shared helper"
+)]
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

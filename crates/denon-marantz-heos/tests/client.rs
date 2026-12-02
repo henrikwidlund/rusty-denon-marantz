@@ -795,3 +795,53 @@ async fn the_worker_logs_in_the_heos_span() {
     assert!(span.contains("host=127.0.0.1"), "{span}");
     logs.assert_all_in(0, &[&span]);
 }
+
+#[cfg(not(feature = "sensitive-logs"))]
+#[tokio::test]
+async fn logs_hide_titles_and_the_account_name() {
+    let (logs, _guard) = LogBuffer::capture("denon_marantz_heos=trace");
+    let reads = counter();
+    let fake = Fake::start(move |line| {
+        if name(line) != "player/get_now_playing_media" {
+            return from_data(line);
+        }
+        // The read after the event gives another item, so the state changes.
+        let song = if reads() == 0 {
+            "Track 2.wav"
+        } else {
+            "Song A"
+        };
+        Reply::Lines(vec![now_playing(song)])
+    })
+    .await;
+    let heos = connect(&fake).await;
+    let mut events = heos.events();
+    let song = |heos: &Heos| {
+        heos.player(PID)
+            .and_then(|state| state.now_playing)
+            .map(|now| now.song.clone())
+    };
+    wait_until(|| song(&heos).as_deref() == Some("Track 2.wav")).await;
+    fake.push(event(
+        "user_changed",
+        "signed_in&un=private.person@example.com",
+    ));
+    fake.push(event("player_now_playing_changed", "pid=1234567"));
+    assert!(matches!(
+        events.recv().await.unwrap(),
+        Event::UserChanged { .. }
+    ));
+    wait_until(|| song(&heos).as_deref() == Some("Song A")).await;
+    heos.close().await;
+    let text = logs.text();
+    assert!(text.contains("HEOS line"), "{text}");
+    for secret in [
+        "private.person",
+        "Track 2",
+        "Song A",
+        "Artist A",
+        "Example Radio",
+    ] {
+        assert!(!text.contains(secret), "{secret} in logs:\n{text}");
+    }
+}

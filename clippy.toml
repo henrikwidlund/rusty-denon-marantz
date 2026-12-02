@@ -6,4 +6,8 @@ disallowed-methods = [
     { path = "tokio::net::TcpSocket::connect", reason = "use denon_marantz_shared::tcp::connect" },
     { path = "std::net::TcpStream::connect", reason = "use denon_marantz_shared::tcp::connect" },
     { path = "std::net::TcpStream::connect_timeout", reason = "use denon_marantz_shared::tcp::connect" },
+    { path = "tokio::io::AsyncWriteExt::write_all", reason = "use denon_marantz_shared::tcp::write_all, it has a time limit" },
+    { path = "tokio::io::AsyncWriteExt::write", reason = "use denon_marantz_shared::tcp::write_all, it has a time limit" },
+    { path = "tokio::io::AsyncWriteExt::write_buf", reason = "use denon_marantz_shared::tcp::write_all, it has a time limit" },
+    { path = "tokio::io::AsyncWriteExt::write_all_buf", reason = "use denon_marantz_shared::tcp::write_all, it has a time limit" },
 ]

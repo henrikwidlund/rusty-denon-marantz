@@ -4,6 +4,7 @@ use std::io;
 use std::time::Duration;
 
 use socket2::{SockRef, TcpKeepalive};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 /// Why a connection could not be opened.
@@ -29,6 +30,114 @@ pub async fn connect(host: &str, port: u16, timeout: Duration) -> Result<TcpStre
         .map_err(|_| ConnectError::Timeout)??;
     configure(&stream);
     Ok(stream)
+}
+
+/// Writes and flushes all of `bytes`. Fails with
+/// [`io::ErrorKind::TimedOut`] if the device does not read them within
+/// `timeout`.
+pub async fn write_all<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    bytes: &[u8],
+    timeout: Duration,
+) -> io::Result<()> {
+    let write = async {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "this is the write with a time limit"
+        )]
+        writer.write_all(bytes).await?;
+        writer.flush().await
+    };
+    tokio::time::timeout(timeout, write)
+        .await
+        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+}
+
+/// Longest time that [`close`] waits for the device to close its side.
+pub const CLOSE_LIMIT: Duration = Duration::from_secs(1);
+
+/// Closes the connection so that the device does not lose sent data.
+///
+/// Shuts down the write side, then reads and drops data until the device
+/// closes its side, a read fails, or [`CLOSE_LIMIT`] ends. A socket that is
+/// closed while it has unread data sends a reset, and the device can then lose
+/// data that it has not read yet.
+pub async fn close<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) {
+    let drain = async {
+        let mut buffer = [0_u8; 512];
+        // The reads below also stop on an error.
+        let _ = stream.shutdown().await;
+        while stream.read(&mut buffer).await.is_ok_and(|count| count > 0) {}
+    };
+    let _ = tokio::time::timeout(CLOSE_LIMIT, drain).await;
+}
+
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(
+        target_arch = "mips",
+        target_arch = "mips32r6",
+        target_arch = "mips64",
+        target_arch = "mips64r6"
+    )
+))]
+const HOST_DOWN: Option<i32> = Some(147);
+#[cfg(all(
+    any(target_os = "linux", target_os = "android"),
+    any(target_arch = "sparc", target_arch = "sparc64")
+))]
+const HOST_DOWN: Option<i32> = Some(64);
+#[cfg(any(
+    all(
+        any(target_os = "linux", target_os = "android"),
+        not(any(
+            target_arch = "mips",
+            target_arch = "mips32r6",
+            target_arch = "mips64",
+            target_arch = "mips64r6",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        ))
+    ),
+    target_os = "fuchsia"
+))]
+const HOST_DOWN: Option<i32> = Some(112);
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+const HOST_DOWN: Option<i32> = Some(64);
+#[cfg(any(target_os = "illumos", target_os = "solaris"))]
+const HOST_DOWN: Option<i32> = Some(147);
+#[cfg(windows)]
+const HOST_DOWN: Option<i32> = Some(10064);
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "fuchsia",
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "illumos",
+    target_os = "solaris",
+    windows
+)))]
+const HOST_DOWN: Option<i32> = None;
+
+/// `EHOSTDOWN` of the target (`WSAEHOSTDOWN` on Windows), `None` if the
+/// target has no such error. std has no [`io::ErrorKind`] for it.
+pub const EHOSTDOWN: Option<i32> = HOST_DOWN;
+
+/// True if the error says that the host is down (`EHOSTDOWN`), for example
+/// asleep.
+#[must_use]
+pub fn is_host_down(error: &io::Error) -> bool {
+    EHOSTDOWN.is_some() && error.raw_os_error() == EHOSTDOWN
 }
 
 /// Idle time before the first keepalive probe.
@@ -113,6 +222,72 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, ConnectError::Io(_)), "{error:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_all_times_out_when_the_device_does_not_read() {
+        let (mut client, _device) = tokio::io::duplex(4);
+        let error = write_all(&mut client, b"PWON\rMV50\r", Duration::from_secs(1))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[tokio::test]
+    async fn write_all_writes_all_bytes() {
+        let (mut client, mut device) = tokio::io::duplex(4);
+        let read = tokio::spawn(async move {
+            let mut bytes = Vec::new();
+            device.read_to_end(&mut bytes).await.unwrap();
+            bytes
+        });
+        write_all(&mut client, b"PWON\rMV50\r", Duration::from_secs(1))
+            .await
+            .unwrap();
+        drop(client);
+        assert_eq!(read.await.unwrap(), b"PWON\rMV50\r");
+    }
+
+    #[tokio::test]
+    async fn close_reads_until_the_device_closes() {
+        let (client, mut device) = tokio::io::duplex(64);
+        let device = tokio::spawn(async move {
+            // More data than the buffer holds: the write ends only if the
+            // client reads.
+            #[expect(clippy::disallowed_methods, reason = "fake device")]
+            device.write_all(&[b'x'; 200]).await.unwrap();
+            let mut bytes = Vec::new();
+            // Ends when the client shuts down its write side.
+            device.read_to_end(&mut bytes).await.unwrap();
+        });
+        tokio::time::timeout(CLOSE_LIMIT / 2, close(client))
+            .await
+            .unwrap();
+        device.await.unwrap();
+    }
+
+    #[test]
+    fn close_limit_is_one_second() {
+        // The docs of `Avr::telnet_connect`, `Avr::telnet_disconnect`,
+        // `Avr::heos_disconnect`, `Heos::close`, `Heos::is_shut_down` and
+        // `probe_tuner` say one second.
+        assert_eq!(CLOSE_LIMIT, Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn close_stops_at_the_limit() {
+        let (client, _device) = tokio::io::duplex(64);
+        let start = tokio::time::Instant::now();
+        close(client).await;
+        assert_eq!(start.elapsed(), CLOSE_LIMIT);
+    }
+
+    #[test]
+    fn host_down_is_found_by_its_code() {
+        if let Some(code) = EHOSTDOWN {
+            assert!(is_host_down(&io::Error::from_raw_os_error(code)));
+        }
+        assert!(!is_host_down(&io::ErrorKind::HostUnreachable.into()));
     }
 
     #[tokio::test]

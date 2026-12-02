@@ -27,7 +27,7 @@ use denon_marantz_shared::host::UrlHost;
 use denon_marantz_shared::task::{Refuse, drop_requests, refusing_requests, until_stopped};
 use denon_marantz_shared::tcp::{self, ConnectError};
 use denon_marantz_shared::time;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -493,7 +493,8 @@ pub(crate) struct Telnet {
     /// Set when the next event with the last value is a real change. The task
     /// then forgets the last values before it reads on.
     forget: Arc<AtomicBool>,
-    /// The running task. The lock also stops two calls from connecting at once.
+    /// The task, also one that is stopping. The lock lets only one connect or
+    /// disconnect run at a time.
     task: Mutex<Option<Task>>,
     /// Span of the task logs.
     span: Span,
@@ -505,6 +506,22 @@ struct Task {
     shutdown: watch::Sender<bool>,
     requests: mpsc::Sender<Request>,
     handle: JoinHandle<()>,
+}
+
+impl Task {
+    /// True while the task runs and is not told to stop.
+    fn is_running(&self) -> bool {
+        !self.handle.is_finished() && !*self.shutdown.borrow()
+    }
+
+    /// Tells the task to stop and waits until it ends. The task closes its
+    /// connection first, which takes up to [`tcp::CLOSE_LIMIT`].
+    async fn stop(&mut self) {
+        self.shutdown.send_replace(true);
+        if !self.handle.is_finished() {
+            let _ = (&mut self.handle).await;
+        }
+    }
 }
 
 /// The queries that ask for the state of the receiver.
@@ -675,7 +692,8 @@ impl Telnet {
     }
 
     /// Opens the connection and starts the task. Does nothing if the task
-    /// runs, also while it tries to connect again.
+    /// runs, also while it tries to connect again. Waits first for a task
+    /// that is told to stop, for example by a disconnect that was dropped.
     ///
     /// `first` replaces the queries of the first session: the groups of the
     /// settings are not asked then, unless the caller put them in `first`. A
@@ -691,8 +709,13 @@ impl Telnet {
         first: Option<Vec<&'static str>>,
     ) -> Result<bool, Error> {
         let mut task = self.task.lock().await;
-        if task.as_ref().is_some_and(|task| !task.handle.is_finished()) {
-            return Ok(false);
+        if let Some(old) = task.as_mut() {
+            if old.is_running() {
+                return Ok(false);
+            }
+            // A task that stops sets its status when it ends. The new status
+            // must come after it.
+            old.stop().await;
         }
         let stream = open(host, &self.config).await?;
         let (shutdown, shutdown_receiver) = watch::channel(false);
@@ -726,13 +749,15 @@ impl Telnet {
         Ok(true)
     }
 
-    /// Stops the task and closes the connection.
+    /// Stops the task and closes the connection. Holds the lock until the
+    /// task ends, so a new connect cannot run while the old task still sets
+    /// its status.
     pub(crate) async fn disconnect(&self) {
-        let task = self.task.lock().await.take();
-        if let Some(mut task) = task {
-            let _ = task.shutdown.send(true);
-            let _ = (&mut task.handle).await;
+        let mut task = self.task.lock().await;
+        if let Some(running) = task.as_mut() {
+            running.stop().await;
         }
+        *task = None;
     }
 
     /// Sends one line. Returns when it is written, or when it cannot be sent.
@@ -897,7 +922,7 @@ impl Telnet {
         let requests = {
             let task = self.task.lock().await;
             task.as_ref()
-                .filter(|task| !task.handle.is_finished())
+                .filter(|task| task.is_running())
                 .map(|task| task.requests.clone())
         };
         requests
@@ -2148,6 +2173,10 @@ impl Worker {
         };
         queue.fail_all();
         drop_requests(requests);
+        if matches!(end, End::Shutdown) {
+            set_status(&self.status, TelnetStatus::Disconnected);
+            tcp::close(stream).await;
+        }
         end
     }
 
@@ -2171,15 +2200,13 @@ impl Worker {
         } else {
             return Ok(());
         };
-        let write =
-            tokio::time::timeout(self.config.write_timeout, stream.write_all(text.as_bytes()));
+        let write = tcp::write_all(stream, text.as_bytes(), self.config.write_timeout);
         let Some(result) = until_stopped(shutdown, write).await else {
             if let Some(done) = done {
                 let _ = done.send(Err(maybe_written(format!("telnet send to {}", self.host))));
             }
             return Err(End::Shutdown);
         };
-        let result = result.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()));
         let now = Instant::now();
         queue.last_write = Some(now);
         if hold && result.is_ok() {

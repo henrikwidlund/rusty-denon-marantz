@@ -4,6 +4,10 @@
 
 #![allow(dead_code)] // Each test file uses a part of this.
 #![allow(clippy::unwrap_used, reason = "test code")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the fake device writes without the shared helper"
+)]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

@@ -333,6 +333,7 @@ fn answer_later(delay: Duration) -> u16 {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut buffer = [0_u8; 1024];
         let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut buffer).await;
+        #[expect(clippy::disallowed_methods, reason = "fake receiver")]
         tokio::io::AsyncWriteExt::write_all(
             &mut socket,
             b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",

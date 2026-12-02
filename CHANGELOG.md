@@ -12,7 +12,7 @@ First release, version 0.1.0. Not released yet.
 
 - First version.
 - `denon-marantz-shared`: internal helpers of `denon-marantz` and
-  `denon-marantz-heos` (TCP connect, host names, deadlines, request
-  handling).
+  `denon-marantz-heos` (TCP connect, write and close, host names,
+  deadlines, request handling).
 
 [Unreleased]: https://github.com/henrikwidlund/rusty-denon-marantz/commits/main

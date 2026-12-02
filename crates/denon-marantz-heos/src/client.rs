@@ -470,14 +470,16 @@ impl Heos {
         self.shutdown.send_replace(true);
     }
 
-    /// True after [`Heos::shutdown`]. The task can still run for a short
-    /// time.
+    /// True after [`Heos::shutdown`]. The task can still run for up to one
+    /// second, while it closes the connections.
     #[must_use]
     pub fn is_shut_down(&self) -> bool {
         *self.shutdown.borrow()
     }
 
-    /// Stops the task and closes the connections.
+    /// Stops the task and closes the connections. Waits up to one second for
+    /// the device to close its side, so that it does not lose the last
+    /// command.
     pub async fn close(mut self) {
         self.shutdown.send_replace(true);
         if let Some(task) = self.task.take() {

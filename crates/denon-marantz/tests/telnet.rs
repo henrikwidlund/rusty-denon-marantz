@@ -208,6 +208,37 @@ async fn send_uses_telnet_while_it_is_open_and_http_otherwise() {
 }
 
 #[tokio::test]
+async fn a_connect_during_a_disconnect_stays_connected() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    status_is(&avr, TelnetStatus::Connected).await;
+    let ((), connect) = tokio::join!(avr.telnet_disconnect(), avr.telnet_connect());
+    connect.unwrap();
+    wait_until("the second connection", || telnet.connections() == 2).await;
+    // The old task has ended and did not overwrite the status.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(*avr.telnet_status().borrow(), TelnetStatus::Connected);
+}
+
+#[tokio::test]
+async fn a_connect_after_a_dropped_disconnect_opens_a_new_connection() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    status_is(&avr, TelnetStatus::Connected).await;
+    // The disconnect tells the task to stop, then its future is dropped
+    // while the task still runs.
+    tokio::select! {
+        biased;
+        () = avr.telnet_disconnect() => {}
+        () = std::future::ready(()) => {}
+    }
+    avr.telnet_connect().await.unwrap();
+    wait_until("the second connection", || telnet.connections() == 2).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(*avr.telnet_status().borrow(), TelnetStatus::Connected);
+}
+
+#[tokio::test]
 async fn events_change_the_state() {
     let telnet = FakeTelnet::start().await;
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
@@ -1300,7 +1331,7 @@ async fn the_queries_are_sent_again_after_a_reconnect() {
         sent_lines(&telnet).len() >= 2 * count
     })
     .await;
-    assert_eq!(telnet.connections(), 2);
+    wait_until("the second connection", || telnet.connections() == 2).await;
 }
 
 #[tokio::test]
@@ -2781,7 +2812,7 @@ async fn set_absent_holds_for_the_queries_after_a_reconnect() {
     telnet.close();
     wait_until("the queries after the reconnect", || asked("CV?") == 2).await;
     avr.telnet_sync().await.unwrap();
-    assert_eq!(telnet.connections(), 2);
+    wait_until("the second connection", || telnet.connections() == 2).await;
     assert_eq!((asked("PSSWR ?"), asked("CV?")), (1, 2));
 }
 
@@ -4661,6 +4692,32 @@ async fn telnet_task_and_http_requests_log_in_the_avr_span() {
     avr.update().await.unwrap();
     assert_eq!(logs.span_of("request", before, "avr"), telnet_span);
     logs.assert_all_in(0, &[&telnet_span]);
+}
+
+#[cfg(not(feature = "sensitive-logs"))]
+#[tokio::test]
+async fn telnet_logs_hide_titles() {
+    let (logs, _guard) = LogBuffer::capture("denon_marantz=trace");
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver().await;
+    let avr = fake_builder(&http, ReceiverType::AvrX)
+        .telnet_config(telnet_config(telnet.port))
+        .connect()
+        .await
+        .unwrap();
+    avr.telnet_connect().await.unwrap();
+    telnet.send(b"SINET\rNSE1Private song title\r");
+    wait_until("the title", || {
+        avr.snapshot().device().now_playing.title.as_deref() == Some("Private song title")
+    })
+    .await;
+    avr.telnet_disconnect().await;
+    let text = logs.text();
+    assert!(text.contains("telnet event"), "{text}");
+    assert!(
+        !text.contains("Private song title"),
+        "title in logs:\n{text}"
+    );
 }
 
 /// Answers each query that the client sends after `from`, except `silent`,
