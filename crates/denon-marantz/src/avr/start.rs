@@ -600,27 +600,25 @@ impl Avr {
     /// as events if the receiver sends them, see [`Avr::refresh_signal`].
     #[cfg(feature = "telnet")]
     async fn start_telnet(&self) -> TelnetStart {
-        let first = (self.info.update_method == UpdateMethod::AppCommand).then(|| {
-            let brand = self.info.brand;
+        let info = self.info();
+        let first = (info.update_method == UpdateMethod::AppCommand).then(|| {
+            let brand = info.brand;
+            let lists = self.telnet.queries();
             // `AppCommand0300.xml` gives the audio values, or the fallback
             // asks for them.
             let mut queries: Vec<&'static str> = after_appcommand_queries(brand)
-                .filter_map(|query| self.telnet.group_text(query))
+                .filter_map(|query| lists.group_text(query))
                 .collect();
             queries.extend(signal_queries(brand, SignalPart::TelnetOnly));
             // The groups that were asked for, after the ones that are needed first.
-            for query in self.telnet.extra_start_queries() {
+            for query in lists.extra_start_queries() {
                 if !queries.contains(&query) {
                     queries.push(query);
                 }
             }
             queries
         });
-        match self
-            .telnet
-            .connect(&self.info.host, &self.channels, first)
-            .await
-        {
+        match self.telnet.connect(&info.host, &self.channels, first).await {
             Ok(true) => TelnetStart::Open,
             Ok(false) => TelnetStart::AlreadyRunning,
             Err(error) => TelnetStart::Failed(error),
@@ -632,7 +630,7 @@ impl Avr {
     fn start_heos(&self, options: StartOptions) -> HeosStart {
         if !options.heos {
             HeosStart::Disabled
-        } else if !self.info.has_heos() {
+        } else if !self.info().has_heos() {
             HeosStart::NotSupported
         } else if self.heos.connect_in_background() {
             HeosStart::Started
@@ -690,7 +688,7 @@ impl Avr {
         };
         #[cfg(feature = "telnet")]
         if matches!(telnet, TelnetStart::Open)
-            && self.info.update_method == UpdateMethod::AppCommand
+            && self.info().update_method == UpdateMethod::AppCommand
         {
             self.ask_for_signal(&web_interface).await;
         }
@@ -721,7 +719,7 @@ impl Avr {
     /// for the colorimetry last.
     #[cfg(feature = "telnet")]
     async fn ask_for_signal(&self, web_interface: &Result<StartPages, Error>) {
-        let brand = self.info.brand;
+        let brand = self.info().brand;
         let (video, mut channels) = web_interface.as_ref().map_or((false, false), |pages| {
             (
                 pages.video_signal.has_values(),
@@ -746,7 +744,7 @@ impl Avr {
         // for the signal that the state has.
         queries.extend(signal_queries(brand, SignalPart::Colorimetry));
         if self.telnet.ask(queries).await.is_err() {
-            tracing::debug!(host = %self.info.host, "signal queries not sent, telnet closed");
+            tracing::debug!(host = %self.info().host, "signal queries not sent, telnet closed");
         }
     }
 
@@ -755,7 +753,7 @@ impl Avr {
     /// `update_signal_and_settings` or the fallback after it gives them.
     #[cfg(feature = "telnet")]
     fn has_appcommand0300(&self) -> bool {
-        self.info.update_method == UpdateMethod::AppCommand
+        self.info().update_method == UpdateMethod::AppCommand
     }
 
     /// Reads the video signal page. After a 404 it is not asked again.
@@ -794,11 +792,11 @@ impl Avr {
             .read(|state| state.device().signal.needs_colorimetry_query())
             && self
                 .telnet
-                .ask(signal_queries(self.info.brand, SignalPart::Colorimetry))
+                .ask(signal_queries(self.info().brand, SignalPart::Colorimetry))
                 .await
                 .is_err()
         {
-            tracing::debug!(host = %self.info.host, "colorimetry query not sent, telnet closed");
+            tracing::debug!(host = %self.info().host, "colorimetry query not sent, telnet closed");
         }
     }
 
@@ -972,7 +970,7 @@ impl Avr {
             };
             let video_signal = if after_video == VideoPage::NotSent {
                 let result = self.read_video_page().await;
-                tracing::debug!(host = %self.info.host, ?result, "video signal page read again");
+                tracing::debug!(host = %self.info().host, ?result, "video signal page read again");
                 result.unwrap_or(PageStatus::NoAnswer)
             } else {
                 video_signal

@@ -57,6 +57,14 @@ const fn telnet_config(port: u16) -> TelnetConfig {
     }
 }
 
+/// [`telnet_config`] with only the query groups of the start.
+const fn start_order_config(port: u16) -> TelnetConfig {
+    TelnetConfig {
+        query_groups: QueryGroup::START_ORDER,
+        ..telnet_config(port)
+    }
+}
+
 /// An `Avr` with a telnet connection to `telnet`.
 async fn connected(config: TelnetConfig) -> (Avr, common::Fake) {
     connected_with_pause(config, Duration::ZERO).await
@@ -2694,10 +2702,7 @@ async fn subwoofer_uses_the_reported_form() {
 #[tokio::test]
 async fn a_silent_subwoofer_query_asks_for_the_channel_levels() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        query_groups: QueryGroup::START_ORDER,
-        ..telnet_config(telnet.port)
-    };
+    let config = start_order_config(telnet.port);
     let (avr, _http) = connected(config).await;
     // The fake answers nothing, so `PSSWR ?` counts as not answered.
     wait_sent(&telnet, &["CV?"]).await;
@@ -2715,10 +2720,7 @@ async fn a_silent_subwoofer_query_asks_for_the_channel_levels() {
 #[tokio::test]
 async fn an_absent_subwoofer_query_asks_for_the_channel_levels_at_each_refresh() {
     let telnet = FakeTelnet::start().await;
-    let config = TelnetConfig {
-        query_groups: QueryGroup::START_ORDER,
-        ..telnet_config(telnet.port)
-    };
+    let config = start_order_config(telnet.port);
     let absent = QuerySet::EMPTY.with(Query::Subwoofer);
     let (avr, _http) = connected_with(config, |builder| builder.absent(absent)).await;
     let asked = |text: &str| telnet.count_sent(text);
@@ -2735,6 +2737,100 @@ async fn an_absent_subwoofer_query_asks_for_the_channel_levels_at_each_refresh()
     avr.telnet_sync().await.unwrap();
     assert_eq!(asked("CV?"), 4);
     assert_eq!(asked("PSSWR ?"), 0);
+}
+
+#[tokio::test]
+async fn set_absent_changes_the_info_and_later_refreshes() {
+    let telnet = FakeTelnet::start().await;
+    let config = start_order_config(telnet.port);
+    let (avr, _http) = connected(config).await;
+    let asked = |text: &str| telnet.count_sent(text);
+    avr.telnet_sync().await.unwrap();
+    assert_eq!((asked("PSSWR ?"), asked("CV?")), (1, 1));
+    let before = avr.info();
+    let absent = QuerySet::EMPTY
+        .with(Query::Subwoofer)
+        .with(Query::Zone2Power);
+    avr.set_absent(absent);
+    assert_eq!(avr.info().absent, absent);
+    assert!(!avr.info().offers(Query::Subwoofer));
+    assert_eq!(
+        avr.http_reads(Query::Subwoofer),
+        denon_marantz::HttpReads::EMPTY
+    );
+    assert!(!avr.info().offers(Query::Zone2Bass));
+    // A value read before keeps the old set.
+    assert!(before.absent.is_empty());
+    assert!(before.offers(Query::Subwoofer));
+    avr.telnet_refresh().await.unwrap();
+    avr.telnet_sync().await.unwrap();
+    assert_eq!((asked("PSSWR ?"), asked("CV?")), (1, 2));
+    assert_eq!(asked("Z2?"), 1);
+    avr.set_absent(QuerySet::EMPTY);
+    assert_eq!(*avr.info(), *before);
+    avr.telnet_refresh().await.unwrap();
+    avr.telnet_sync().await.unwrap();
+    assert_eq!((asked("PSSWR ?"), asked("CV?")), (2, 3));
+    assert_eq!(asked("Z2?"), 2);
+}
+
+#[tokio::test]
+async fn set_absent_before_the_telnet_connect_and_for_group_queries() {
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver().await;
+    let avr = fake_builder(&http, ReceiverType::AvrX)
+        .telnet_config(start_order_config(telnet.port))
+        .connect()
+        .await
+        .unwrap();
+    let absent = QuerySet::EMPTY.with(Query::Subwoofer);
+    avr.set_absent(absent);
+    let info = avr.info();
+    // The same set again keeps the value.
+    avr.set_absent(absent);
+    assert!(std::sync::Arc::ptr_eq(&info, &avr.info()));
+    avr.telnet_connect().await.unwrap();
+    avr.telnet_sync().await.unwrap();
+    let asked = |text: &str| telnet.count_sent(text);
+    assert_eq!((asked("PSSWR ?"), asked("CV?")), (0, 1));
+    avr.telnet_ask(&[Ask::Group(QueryGroup::Toggles)])
+        .await
+        .unwrap();
+    avr.telnet_sync().await.unwrap();
+    assert_eq!((asked("PSSWR ?"), asked("CV?")), (0, 2));
+    avr.set_absent(QuerySet::EMPTY);
+    avr.telnet_refresh_group(QueryGroup::Toggles).await.unwrap();
+    avr.telnet_sync().await.unwrap();
+    assert_eq!(asked("PSSWR ?"), 1);
+}
+
+#[tokio::test]
+async fn set_absent_holds_for_the_queries_after_a_reconnect() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(start_order_config(telnet.port)).await;
+    avr.telnet_sync().await.unwrap();
+    let asked = |text: &str| telnet.count_sent(text);
+    assert_eq!((asked("PSSWR ?"), asked("CV?")), (1, 1));
+    avr.set_absent(QuerySet::EMPTY.with(Query::Subwoofer));
+    telnet.close();
+    wait_until("the queries after the reconnect", || asked("CV?") == 2).await;
+    avr.telnet_sync().await.unwrap();
+    assert_eq!(telnet.connections(), 2);
+    assert_eq!((asked("PSSWR ?"), asked("CV?")), (1, 2));
+}
+
+#[tokio::test]
+async fn set_absent_ends_the_subwoofer_follow_up_of_a_running_connection() {
+    let telnet = FakeTelnet::start().await;
+    let config = start_order_config(telnet.port);
+    let (avr, _http) = connected(config).await;
+    avr.telnet_sync().await.unwrap();
+    assert_eq!(telnet.count_sent("CV?"), 1);
+    avr.set_absent(QuerySet::EMPTY.with(Query::ChannelVolume));
+    avr.telnet_refresh().await.unwrap();
+    avr.telnet_sync().await.unwrap();
+    assert_eq!(telnet.count_sent("PSSWR ?"), 2);
+    assert_eq!(telnet.count_sent("CV?"), 1);
 }
 
 #[tokio::test]
@@ -3664,10 +3760,7 @@ async fn refresh_reads_http_and_asks_on_telnet_when_it_is_open() {
 async fn refresh_reads_the_device_settings_that_telnet_does_not_fetch() {
     let telnet = FakeTelnet::start().await;
     let http = avr_x_receiver().await;
-    let config = TelnetConfig {
-        query_groups: QueryGroup::START_ORDER,
-        ..telnet_config(telnet.port)
-    };
+    let config = start_order_config(telnet.port);
     let avr = fake_builder(&http, ReceiverType::AvrX)
         .telnet_config(config)
         .connect()
@@ -4291,6 +4384,7 @@ async fn connected_known(
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     edit(&mut info);
     let avr = fake_builder(&http, ReceiverType::AvrX)
@@ -4802,6 +4896,7 @@ async fn probe_of_a_marantz_receiver_uses_its_texts() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     info.brand = Brand::Marantz;
     let avr = probe_avr(&telnet, Avr::builder("127.0.0.1").known(info)).await;

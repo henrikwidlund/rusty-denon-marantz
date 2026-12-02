@@ -13,7 +13,9 @@ use common::{
     receiver_with_info_that_refuses_tone_control, receiver_with_signal_answers, src,
     test_http_config, web_interface_with_pages,
 };
-use denon_marantz::{Avr, Error, ListedQueries, PageStatus, TypeProof, UpdateMethod};
+use denon_marantz::{
+    Avr, Error, ListedQueries, PageStatus, Query, QuerySet, TypeProof, UpdateMethod,
+};
 use denon_marantz_proto::{
     AutoStandby, Availability, Brand, DimmerMode, EcoMode, HdmiOutput, NetworkControl, Power,
     ReceiverType, SettingsGroup, Source, ToneLevel, Volume, Zone, setting_names,
@@ -1355,7 +1357,7 @@ async fn an_update_that_is_refused_with_tone_control_drops_it() {
     // A new connection with the stored sources does not ask it.
     let avr = Avr::builder("127.0.0.1")
         .http_config(test_http_config())
-        .known(avr.info().clone())
+        .known(avr.info().as_ref().clone())
         .missing(avr.missing_sources())
         .connect()
         .await
@@ -1443,6 +1445,7 @@ async fn known_values_connect_without_a_request() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     let before = fake.seen.lock().unwrap().len();
     let avr = Avr::builder("127.0.0.1")
@@ -1459,12 +1462,12 @@ async fn known_values_connect_without_a_request() {
 
 #[tokio::test]
 async fn known_values_keep_the_firmware_and_the_absent_values() {
-    use denon_marantz::{Query, QuerySet};
     let fake = avr_x_receiver().await;
     let mut info = connect(&fake, ReceiverType::AvrX)
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     info.absent = QuerySet::EMPTY.with(Query::AudioDelay);
     let avr = Avr::builder("127.0.0.1")
@@ -1498,6 +1501,7 @@ async fn verify_logs_in_the_avr_span() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     let avr = Avr::builder("127.0.0.1")
         .http_config(test_http_config())
@@ -1523,6 +1527,7 @@ async fn verify_gives_the_values_that_changed() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     let mut old = info.clone();
     old.friendly_name = "Old name".to_owned();
@@ -1538,6 +1543,10 @@ async fn verify_gives_the_values_that_changed() {
         .unwrap();
     // The host of the builder wins.
     assert_eq!(avr.info().host, "127.0.0.1");
+    // The result has the set of `set_absent`.
+    let absent = QuerySet::EMPTY.with(Query::AudioDelay);
+    avr.set_absent(absent);
+    let info = denon_marantz::Info { absent, ..info };
     assert_eq!(avr.verify().await.unwrap(), Some(info));
 }
 
@@ -1548,6 +1557,7 @@ async fn verify_keeps_what_only_the_description_gives() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     let mut known = info.clone();
     known.model_name = Some("Stored model".to_owned());
@@ -1568,6 +1578,7 @@ async fn verify_reports_a_receiver_that_does_not_answer() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     // Nothing listens on this port.
     info.port = 9;
@@ -1587,6 +1598,7 @@ async fn verify_does_not_report_a_device_information_that_fails() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     let failing = Fake::start(|_| Reply::Status(500)).await;
     info.port = failing.port;
@@ -1607,6 +1619,7 @@ async fn info_survives_serde() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     assert!(info.queries.is_some());
     let text = serde_json::to_string(&info).unwrap();

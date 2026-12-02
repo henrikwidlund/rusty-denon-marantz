@@ -714,9 +714,10 @@ Then the old value stays until telnet or a later read gives it.
 ### Connect from stored values
 
 `connect` asks the receiver for its type, its description and how to read it.
-To skip these requests, store `avr.info()` and pass it to `AvrBuilder::known`
-next time. `connect` then sends nothing, and commands can go out at once, over
-HTTP until telnet is open.
+To skip these requests, store a copy of `avr.info()`
+(`Info::clone(&avr.info())`; serialize `&*avr.info()` with serde) and pass it
+to `AvrBuilder::known` next time. `connect` then sends nothing, and commands
+can go out at once, over HTTP until telnet is open.
 
 `start` checks the stored values first, in the background:
 `started.info_check()` gives the result before the pages are read.
@@ -770,13 +771,18 @@ its text, so in rare cases a power line of another source counts too.
 Store `probe.absent_after(stored)`, where `stored` is the set of the earlier
 probes (empty at first): a value in `unknown` keeps what an earlier probe
 found. Pass it to `AvrBuilder::absent`, or store it in `Info::absent` for
-`AvrBuilder::known`. From the next connect, `Info::offers`,
-`Info::offers_line` and `Info::offers_command` are false for these values, so
-a caller can hide their controls, and telnet does not ask them. `Avr::send`
-does not check this. An absent `Z2?` or `Z3?` does this for all values of
-that zone. HTTP reads still fill them, but `Info::http_reads` gives nothing for
-them. Some signal queries are sent anyway, but a probe never puts signal
-values in `absent`.
+`AvrBuilder::known`. To use it on the running connection, pass it to
+`avr.set_absent`. Telnet queries and `Info` values made after that call use
+it. Queries that wait to be sent, and waits that run, keep the old set: call
+`telnet_refresh` after it if needed.
+
+After a connect with the set, or after `set_absent` (read `avr.info()` again
+after it), `Info::offers`, `Info::offers_line` and `Info::offers_command` are
+false for these values, so a caller can hide their controls, and telnet does
+not ask them. `Avr::send` does not check this. An absent `Z2?` or `Z3?` does
+this for all values of that zone. HTTP reads still fill them, but
+`Info::http_reads` gives nothing for them. Some signal queries are sent
+anyway, but a probe never puts signal values in `absent`.
 
 `avr.firmware()` gives the firmware from each source: the HEOS player
 version and the firmware in the device description. A connect with

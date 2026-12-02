@@ -193,26 +193,33 @@ async fn answer_until_done<T>(telnet: &FakeTelnet, waiting: &JoinHandle<T>, hold
 
 #[tokio::test]
 async fn the_start_asks_for_the_channel_levels_in_place_of_an_absent_subwoofer_query() {
-    let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
-    let http = avr_x_receiver().await;
-    let avr = Arc::new(
-        fake_builder(&http, ReceiverType::AvrX)
+    let absent = QuerySet::EMPTY.with(Query::Subwoofer);
+    // The set comes from the builder, or from `set_absent` before the start.
+    for by_setter in [false, true] {
+        let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
+        let http = avr_x_receiver().await;
+        let builder = fake_builder(&http, ReceiverType::AvrX)
             .web_interface_port(web.port)
             .web_interface_config(test_http_config())
-            .absent(QuerySet::EMPTY.with(Query::Subwoofer))
-            .telnet_config(telnet_config(telnet.port))
-            .connect()
-            .await
-            .unwrap(),
-    );
-    assert_eq!(avr.info().update_method, UpdateMethod::AppCommand);
-    let _started = avr.start().await.unwrap();
-    wait_until("the queries of the start", || {
-        telnet.was_sent("SSINFSIGECI ?")
-    })
-    .await;
-    assert_eq!(telnet.count_sent("CV?"), 1);
-    assert!(!telnet.was_sent("PSSWR ?"));
+            .telnet_config(telnet_config(telnet.port));
+        let builder = if by_setter {
+            builder
+        } else {
+            builder.absent(absent)
+        };
+        let avr = Arc::new(builder.connect().await.unwrap());
+        if by_setter {
+            avr.set_absent(absent);
+        }
+        assert_eq!(avr.info().update_method, UpdateMethod::AppCommand);
+        let _started = avr.start().await.unwrap();
+        wait_until("the queries of the start", || {
+            telnet.was_sent("SSINFSIGECI ?")
+        })
+        .await;
+        assert_eq!(telnet.count_sent("CV?"), 1, "by setter: {by_setter}");
+        assert!(!telnet.was_sent("PSSWR ?"), "by setter: {by_setter}");
+    }
 }
 
 #[tokio::test]
@@ -1345,7 +1352,7 @@ async fn a_start_that_leaves_open_telnet_alone_does_not_read_the_settings() {
 async fn a_receiver_from_stored_values_reads_the_settings() {
     let web = web_interface().await;
     let http = avr_x_receiver_with_info(AVR_X_SETTINGS_INFO).await;
-    let info = connect_avr_x(&http, &web).await.info().clone();
+    let info = connect_avr_x(&http, &web).await.info().as_ref().clone();
     let avr = known_avr_x(&web, info, test_http_config()).await;
     start_without_telnet(&avr).await;
     assert_eq!(settings_requests(&http).len(), 2);
@@ -1361,7 +1368,7 @@ async fn stored_values_without_the_settings_queries_read_no_settings_and_are_cha
     // `GetSurroundParameter`.
     let web = web_interface().await;
     let http = avr_x_receiver_with_info(AVR_X_SETTINGS_INFO).await;
-    let info = connect_avr_x(&http, &web).await.info().clone();
+    let info = connect_avr_x(&http, &web).await.info().as_ref().clone();
     let mut old = info.clone();
     old.queries.as_mut().unwrap().surround_parameter = false;
     let avr = known_avr_x(&web, old, test_http_config()).await;
@@ -1717,7 +1724,7 @@ async fn stored_missing_sources_are_not_asked_again_with_known_values() {
             "{query:?}"
         );
     }
-    let info = avr.info().clone();
+    let info = avr.info().as_ref().clone();
     drop(avr);
     // The probes of `fake_builder` are not used with known values.
     let known = |missing| {
@@ -2336,7 +2343,7 @@ async fn the_start_checks_the_known_values() {
             .await
             .unwrap(),
     );
-    let info = read.info().clone();
+    let info = read.info().as_ref().clone();
     let mut started = read.start_with(options).await.unwrap();
     assert!(matches!(started.info_check().await, InfoCheck::NotNeeded));
 
@@ -2365,6 +2372,7 @@ async fn a_stop_before_the_check_of_known_values_fails_the_check() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     let avr = known_avr_x(&web, info, test_http_config()).await;
     let mut started = avr
@@ -2393,6 +2401,7 @@ async fn a_stop_during_the_check_of_known_values_fails_the_check() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     // A long timeout, so that the stop comes before a timeout error.
     let http_config = HttpConfig {
@@ -2434,6 +2443,7 @@ async fn the_check_of_known_values_comes_before_the_pages() {
         .await
         .unwrap()
         .info()
+        .as_ref()
         .clone();
     let avr = known_avr_x(&web, info, test_http_config()).await;
     let mut started = avr

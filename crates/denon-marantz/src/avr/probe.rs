@@ -118,8 +118,9 @@ impl Probe {
     /// of earlier probes: [`Probe::absent`], and each stored value that is
     /// not in [`Probe::answered`]. A value in [`Probe::unknown`] keeps what
     /// an earlier probe found, for example a value of a zone that was off.
-    /// Pass the result to [`AvrBuilder::absent`](crate::AvrBuilder::absent)
-    /// or store it in [`Info::absent`](crate::Info::absent).
+    /// Pass the result to [`AvrBuilder::absent`](crate::AvrBuilder::absent),
+    /// to [`Avr::set_absent`](crate::Avr::set_absent), or store it in
+    /// [`Info::absent`](crate::Info::absent).
     #[must_use]
     pub fn absent_after(&self, stored: QuerySet) -> QuerySet {
         stored
@@ -163,7 +164,7 @@ impl Avr {
         let heos = None;
         FirmwareIds {
             heos,
-            description: self.info.firmware.clone(),
+            description: self.info().firmware.clone(),
         }
     }
 
@@ -216,17 +217,18 @@ impl Avr {
         if !before.zone_on(Zone::Main) {
             return Err(Error::MainZoneOff);
         }
-        let brand = self.info.brand;
+        let info = self.info();
+        let brand = info.brand;
         let offered = super::Offered {
             absent: QuerySet::EMPTY,
-            ..self.info.offered()
+            ..info.offered()
         };
         let asked: QuerySet = Query::ALL
             .iter()
             .copied()
             .filter(|&query| offered.offers(query))
             .collect();
-        let power = power_query(self.info.single_zone());
+        let power = power_query(info.single_zone());
         let mut texts = AskTexts::with_capacity(asked.len() + 1);
         for query in asked.iter().filter_map(|query| query.text(brand)) {
             texts.push(Cow::Borrowed(query), true);

@@ -1,7 +1,7 @@
 //! A receiver: identification, state and updates over HTTP.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -394,7 +394,8 @@ pub struct Info {
     /// [`Ask::Query`] and [`Ask::Raw`] still send them. The HTTP reads still
     /// fill such a value, but [`Info::http_reads`] gives nothing for it.
     /// Empty unless [`AvrBuilder::absent`] or [`AvrBuilder::known`] gave
-    /// them.
+    /// them. [`Avr::set_absent`] changes it in [`Avr::info`] without a new
+    /// connect.
     #[cfg_attr(feature = "serde", serde(default))]
     pub absent: QuerySet,
 }
@@ -967,7 +968,8 @@ pub struct Avr {
     http: HttpClient,
     /// The web interface on its own port.
     web_interface: HttpClient,
-    info: Info,
+    /// See [`Avr::info`] and [`Avr::set_absent`].
+    info: RwLock<Arc<Info>>,
     /// The request body of [`UPDATE_COMMANDS`].
     update_body: Bytes,
     /// The request body of [`UPDATE_COMMANDS_WITHOUT_TONE`].
@@ -1094,10 +1096,33 @@ impl Avr {
         }
     }
 
-    /// What is known about the receiver.
+    /// What is known about the receiver. [`Avr::set_absent`] replaces it
+    /// with a copy that has the new [`Info::absent`]. An [`Arc`] that was
+    /// returned before keeps the old set. To store it, for example for
+    /// [`AvrBuilder::known`], copy it with `Info::clone(&avr.info())`.
     #[must_use]
-    pub const fn info(&self) -> &Info {
-        &self.info
+    pub fn info(&self) -> Arc<Info> {
+        Arc::clone(&self.info.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Replaces [`Info::absent`], for example with
+    /// [`Probe::absent_after`] after an [`Avr::telnet_probe`] on this
+    /// connection. It does not connect again. Each list and check that is
+    /// made after this call uses the new set, as if the [`Avr`] was built
+    /// with it, for example [`Info::offers`] and the telnet queries of a
+    /// refresh or after a lost connection. An [`Arc`] from [`Avr::info`]
+    /// that was returned before keeps the old set. Queries that wait to be
+    /// sent and waits that run keep the set they were made with: a newly
+    /// absent query can still be sent once and then counts as not answered.
+    /// Call [`Avr::telnet_refresh`] after this to ask with the new set.
+    pub fn set_absent(&self, absent: QuerySet) {
+        let mut info = self.info.write().unwrap_or_else(PoisonError::into_inner);
+        if info.absent == absent {
+            return;
+        }
+        Arc::make_mut(&mut info).absent = absent;
+        #[cfg(feature = "telnet")]
+        self.telnet.set_info(&info);
     }
 
     /// The tuner of the receiver: [`Info::tuner`] if it is known, else
@@ -1108,8 +1133,9 @@ impl Avr {
     /// that there is no tuner. See also [`probe_tuner`](crate::probe_tuner).
     #[must_use]
     pub fn tuner_info(&self) -> TunerInfo {
-        if self.info.tuner != TunerInfo::Unknown {
-            return self.info.tuner;
+        let tuner = self.info().tuner;
+        if tuner != TunerInfo::Unknown {
+            return tuner;
         }
         self.channels
             .read(|state| tuner_bands(&state.device().tuner))
@@ -1120,7 +1146,8 @@ impl Avr {
     /// does not have, see [`Avr::missing_sources`].
     #[must_use]
     pub fn http_reads(&self, query: Query) -> HttpReads {
-        self.info.http_reads_without(query, self.missing.sources())
+        self.info()
+            .http_reads_without(query, self.missing.sources())
     }
 
     /// The HTTP sources that the receiver does not have:
@@ -1144,8 +1171,8 @@ impl Avr {
     /// differ. Then connect again with them, see [`AvrBuilder::known`]. The
     /// brand, the manufacturer, the model, the serial number and the
     /// firmware are kept, because the device description is not read again.
-    /// [`Info::absent`] is kept too, and a friendly name that the receiver
-    /// does not give.
+    /// The current [`Info::absent`] is kept too (see [`Avr::set_absent`]),
+    /// and a friendly name that the receiver does not give.
     ///
     /// It asks only the type and the port of [`Avr::info`]. A receiver that
     /// moved to another port gives an error then: connect again without
@@ -1163,7 +1190,7 @@ impl Avr {
 
     /// Does the work of [`Avr::verify`].
     async fn verify_in(&self) -> Result<Option<Info>, Error> {
-        let stored = &self.info;
+        let stored = self.info();
         let config = self.http.config();
         let identified =
             identify_on(&stored.host, &[(stored.receiver_type, stored.port)], config).await?;
@@ -1192,7 +1219,10 @@ impl Avr {
         info.serial_number.clone_from(&stored.serial_number);
         info.firmware.clone_from(&stored.firmware);
         info.absent = stored.absent;
-        Ok((info != *stored).then_some(info))
+        let changed = info != *stored;
+        // Use the current set: `set_absent` can change it during the reads.
+        info.absent = self.info().absent;
+        Ok(changed.then_some(info))
     }
 
     /// Watches the state. It is empty until the first [`Avr::start`] or
@@ -1234,7 +1264,7 @@ impl Avr {
 
     /// Does the work of [`Avr::update`].
     async fn update_in(&self) -> Result<(), Error> {
-        match self.info.update_method {
+        match self.info().update_method {
             UpdateMethod::AppCommand => self.update_with_appcommand().await,
             UpdateMethod::StatusPages => self.update_with_status_pages().await,
         }
@@ -1692,8 +1722,9 @@ impl Avr {
     pub fn artwork_url(&self) -> Option<String> {
         use std::hash::{Hash, Hasher};
 
-        let host = denon_marantz_shared::host::UrlHost(&self.info.host);
-        let port = self.info.port;
+        let info = self.info();
+        let host = denon_marantz_shared::host::UrlHost(&info.host);
+        let port = info.port;
         match self.channels.read(State::main_playing_kind)? {
             PlayingKind::NetAudio => {
                 let mut hasher = std::hash::DefaultHasher::new();
@@ -1764,7 +1795,7 @@ impl Avr {
             }
             Err(error) if error.is_unreachable() => Err(error),
             Err(error) => {
-                tracing::debug!(host = %self.info.host, %error, "web interface page not read");
+                tracing::debug!(host = %self.info().host, %error, "web interface page not read");
                 Ok(match error {
                     Error::Status { status: 404, .. } => PageStatus::NotFound,
                     Error::Status { status, .. } => PageStatus::Refused(status),
@@ -1795,7 +1826,7 @@ impl Avr {
     #[cfg(feature = "telnet")]
     pub async fn telnet_connect(&self) -> Result<(), Error> {
         self.telnet
-            .connect(&self.info.host, &self.channels, None)
+            .connect(&self.info().host, &self.channels, None)
             .await
             .map(|_| ())
     }
@@ -1937,7 +1968,10 @@ impl Avr {
     /// line waits, see [`TelnetConfig::power_on_hold`].
     #[cfg(feature = "telnet")]
     pub async fn telnet_send(&self, zone: Zone, command: Command<'_>) -> Result<(), Error> {
-        let line = command::encode_checked(self.info.brand, &self.info.ranges, zone, &command)?;
+        let line = {
+            let info = self.info();
+            command::encode_checked(info.brand, &info.ranges, zone, &command)?
+        };
         let hold = matches!(command, Command::DevicePowerOn | Command::PowerOn)
             && self.channels.read(|state| {
                 Zone::ALL
@@ -1971,7 +2005,7 @@ impl Avr {
             Some(PlayingKind::Tuner) => {
                 let send = async |command| self.telnet_send(Zone::Main, command).await;
                 send_queries(&denon_marantz_proto::TUNER_QUERIES, send).await?;
-                if self.info.has_dab() {
+                if self.info().has_dab() {
                     send_queries(&denon_marantz_proto::DAB_QUERIES, send).await?;
                 }
                 let query = denon_marantz_proto::STATION_NAME_QUERY;
@@ -2083,7 +2117,8 @@ impl Avr {
     /// value): the receiver answers it on telnet only. Returns the errors of
     /// an HTTP request if it fails.
     pub async fn http_send(&self, zone: Zone, command: Command<'_>) -> Result<(), Error> {
-        let line = command::encode_checked(self.info.brand, &self.info.ranges, zone, &command)?;
+        let info = self.info();
+        let line = command::encode_checked(info.brand, &info.ranges, zone, &command)?;
         if is_query_line(&line) {
             return Err(Error::QueryNeedsTelnet);
         }
@@ -2095,7 +2130,7 @@ impl Avr {
             if let Some(reads) = Reads::after(zone, &command) {
                 follow_up.note(reads);
             }
-            for part in appcommand::settings_parts_of_command(&line, self.info.brand) {
+            for part in appcommand::settings_parts_of_command(&line, info.brand) {
                 follow_up.note(if *part == SettingsPart::Fast {
                     Reads::Settings
                 } else {
@@ -2113,7 +2148,7 @@ impl Avr {
     ///
     /// Returns [`Error::NoSuchZone`] if the receiver does not have the zone.
     pub fn zone(&self, zone: Zone) -> Result<ZoneControl<'_>, Error> {
-        if self.info.zones.contains(&zone) {
+        if self.info().zones.contains(&zone) {
             Ok(ZoneControl::new(self, zone))
         } else {
             Err(Error::NoSuchZone(zone))
@@ -2168,8 +2203,8 @@ impl Avr {
     ///
     /// Returns [`Error::DiracNotSupported`] if the receiver does not support
     /// Dirac Live.
-    pub const fn dirac(&self) -> Result<Dirac<'_>, Error> {
-        if self.info.dirac_live {
+    pub fn dirac(&self) -> Result<Dirac<'_>, Error> {
+        if self.info().dirac_live {
             Ok(Dirac::new(self))
         } else {
             Err(Error::DiracNotSupported)
@@ -2366,7 +2401,8 @@ impl Avr {
     /// [`AskTexts`].
     #[cfg(feature = "telnet")]
     fn ask_texts(&self, what: &[Ask<'_>]) -> Result<AskTexts, Error> {
-        let brand = self.info.brand;
+        let brand = self.info().brand;
+        let lists = self.telnet.queries();
         let mut texts = AskTexts::with_capacity(what.len());
         for ask in what {
             let query = match *ask {
@@ -2376,7 +2412,7 @@ impl Avr {
                     })?)
                 }
                 Ask::Group(group) => {
-                    for query in self.telnet.offered_group(group) {
+                    for query in lists.group(group) {
                         texts.push(std::borrow::Cow::Borrowed(query), false);
                     }
                     continue;
@@ -2452,7 +2488,7 @@ impl Avr {
             }
             let without = self.update_without_tone().await;
             if without.is_ok() {
-                tracing::debug!(host = %self.info.host, "tone control is left out of the update");
+                tracing::debug!(host = %self.info().host, "tone control is left out of the update");
                 self.missing.tone_control.store(true, Ordering::Relaxed);
                 return without;
             }
@@ -2560,16 +2596,18 @@ impl Avr {
             if part.commands.is_empty() {
                 continue;
             }
-            let (part_status, part_answered) =
-                match self.read_appcommand0300(&part.commands, &part.body).await {
-                    Ok(result) => result,
-                    // The values of the request that was read count.
-                    Err(error) if status == Some(PageStatus::Read) => {
-                        tracing::debug!(host = %self.info.host, %error, "AppCommand0300 not read");
-                        (PageStatus::NoAnswer, Answered0300::default())
-                    }
-                    Err(error) => return Err(error),
-                };
+            let (part_status, part_answered) = match self
+                .read_appcommand0300(&part.commands, &part.body)
+                .await
+            {
+                Ok(result) => result,
+                // The values of the request that was read count.
+                Err(error) if status == Some(PageStatus::Read) => {
+                    tracing::debug!(host = %self.info().host, %error, "AppCommand0300 not read");
+                    (PageStatus::NoAnswer, Answered0300::default())
+                }
+                Err(error) => return Err(error),
+            };
             if index == 0 {
                 first_answered = part_answered;
             }
@@ -2596,7 +2634,7 @@ impl Avr {
         commands: &[Definition],
         body: &Bytes,
     ) -> Result<(PageStatus, Answered0300), Error> {
-        if self.info.update_method != UpdateMethod::AppCommand
+        if self.info().update_method != UpdateMethod::AppCommand
             || self.missing.appcommand0300.load(Ordering::Relaxed)
         {
             return Ok((PageStatus::NotFound, Answered0300::default()));
@@ -2636,7 +2674,7 @@ impl Avr {
                 });
                 if answered.count() as usize != commands.len() {
                     tracing::debug!(
-                        host = %self.info.host,
+                        host = %self.info().host,
                         answered = answered.count(),
                         asked = commands.len(),
                         "AppCommand0300 answer has no values for some commands"
@@ -2657,7 +2695,7 @@ impl Avr {
             // A timeout or a network error can pass.
             Err(error) if error.is_unreachable() => Err(error),
             Err(error) => {
-                tracing::debug!(host = %self.info.host, %error, "AppCommand0300 not read");
+                tracing::debug!(host = %self.info().host, %error, "AppCommand0300 not read");
                 let status = match error {
                     // Only a missing file means that the receiver does not have it.
                     Error::Status { status: 404, .. } => {
@@ -2682,7 +2720,8 @@ impl Avr {
         if self.telnet_connected() {
             return Ok(0);
         }
-        let Some(request) = settings_request(&self.info, part) else {
+        let info = self.info();
+        let Some(request) = settings_request(&info, part) else {
             return Ok(0);
         };
         let count = request.1;
@@ -2690,14 +2729,14 @@ impl Avr {
             &self.http,
             &self.channels,
             request,
-            self.info.brand,
+            info.brand,
             self.telnet_groups(),
             || self.telnet_connected(),
             || self.forget_telnet_values(&Ok(PageStatus::Read)),
         )
         .await;
         if let Err(error) = &result {
-            tracing::debug!(host = %self.info.host, ?part, %error, "settings not read");
+            tracing::debug!(host = %info.host, ?part, %error, "settings not read");
         }
         result.map(|()| count)
     }
@@ -2728,7 +2767,7 @@ impl Avr {
     /// group. A receiver that uses the status pages does not have them.
     #[cfg(feature = "telnet")]
     async fn update_http_only(&self) -> Result<(), Error> {
-        match self.info.update_method {
+        match self.info().update_method {
             UpdateMethod::AppCommand => {
                 let (commands, body) = if self.telnet.fetches(QueryGroup::Device) {
                     (&HTTP_ONLY_COMMANDS[..], &self.http_only_body)
@@ -2756,7 +2795,7 @@ impl Avr {
         read_appcommand(
             &self.http,
             &self.channels,
-            &self.info.zones,
+            &self.info().zones,
             endpoint,
             commands,
             body,
@@ -2765,7 +2804,7 @@ impl Avr {
     }
 
     async fn update_with_status_pages(&self) -> Result<(), Error> {
-        read_status_pages(&self.http, &self.channels, &self.info.zones).await
+        read_status_pages(&self.http, &self.channels, &self.info().zones).await
     }
 }
 
@@ -3130,7 +3169,7 @@ impl AvrBuilder {
         Ok(Avr {
             http,
             web_interface,
-            info,
+            info: RwLock::new(Arc::new(info)),
             update_body: request_body(&update_cmds)?,
             update_body_without_tone: request_body(
                 &update_cmds[..UPDATE_COMMANDS_WITHOUT_TONE.len()],
