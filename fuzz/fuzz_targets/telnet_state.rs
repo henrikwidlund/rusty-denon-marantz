@@ -103,11 +103,25 @@ fn check_ranges(state: &State) {
     }
     let tuner = &device.tuner;
     assert!(tuner.presets.len() <= usize::from(MAX_TUNER_PRESET));
-    for name in tuner.presets.iter().flatten().filter_map(|preset| preset.name.as_deref()) {
+    for name in tuner
+        .presets
+        .iter()
+        .flatten()
+        .filter_map(|preset| preset.name.as_deref())
+    {
         assert!(!name.is_empty() && name.trim() == name, "{name:?}");
     }
-    let presets = tuner.presets.iter().flatten().filter_map(|preset| preset.frequency);
-    for frequency in tuner.frequency.into_iter().chain(tuner.hd.frequency).chain(presets) {
+    let presets = tuner
+        .presets
+        .iter()
+        .flatten()
+        .filter_map(|preset| preset.frequency);
+    for frequency in tuner
+        .frequency
+        .into_iter()
+        .chain(tuner.hd.frequency)
+        .chain(presets)
+    {
         assert!(frequency.hundredths() > 0);
     }
     for slot in &device.dirac_slots {
