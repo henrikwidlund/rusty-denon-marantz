@@ -3,13 +3,13 @@
 //! Addresses, ids, serial number, user names, titles and links in the data are
 //! placeholders.
 
+mod common;
+
+use common::{DATA, PID};
 use denon_marantz_heos_proto::{
     BrowseItem, Controls, Event, LineDecoder, MediaType, NowPlaying, PlayMode, PlayState, Player,
-    PlayerId, Progress, QueueId, QueueItem, QuickSelect, RepeatMode, Response, SourceId, Status,
+    Progress, QueueId, QueueItem, QuickSelect, RepeatMode, Response, SourceId, Status,
 };
-
-const DATA: &str = include_str!("data/a10h.jsonl");
-const PID: PlayerId = PlayerId(1_234_567);
 
 fn find(command: &str) -> impl Iterator<Item = Response<'static>> {
     DATA.lines()
@@ -23,7 +23,7 @@ fn every_line_parses() {
     for line in DATA.lines() {
         let response = Response::parse(line).unwrap();
         match response.event().unwrap() {
-            // Volume events are not parsed.
+            // Volume events come as Event::Unknown.
             Some(Event::Unknown { name, .. }) => assert_eq!(name, "player_volume_changed"),
             Some(event) => {
                 assert_eq!(event.pid(), Some(PID), "{line}");

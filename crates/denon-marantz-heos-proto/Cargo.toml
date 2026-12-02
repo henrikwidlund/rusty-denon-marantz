@@ -9,7 +9,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["denon", "marantz", "heos", "protocol"]
 categories = ["network-programming", "parser-implementations"]
-exclude = ["/tests"]
+exclude = ["/tests", "/benches"]
 
 [dependencies]
 serde.workspace = true
@@ -17,7 +17,13 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+allocation-counter.workspace = true
+criterion.workspace = true
 proptest.workspace = true
+
+[[bench]]
+name = "events"
+harness = false
 
 [lints]
 workspace = true

@@ -298,6 +298,8 @@ dependencies = [
 name = "denon-marantz-heos-proto"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
+ "criterion",
  "proptest",
  "serde",
  "serde_json",

@@ -144,7 +144,8 @@ impl<'a> Response<'a> {
     }
 
     /// Volume level from 0 to 100, from the message of `get_volume` and
-    /// `set_volume` of players and groups.
+    /// `set_volume` of players and groups, and of the `player_volume_changed`
+    /// and `group_volume_changed` events.
     pub fn volume(&self) -> Result<u8, Error> {
         self.message().parse_with("level", |value| {
             value
@@ -156,7 +157,8 @@ impl<'a> Response<'a> {
     }
 
     /// Mute state from the message of `get_mute` and `set_mute` of players
-    /// and groups.
+    /// and groups. The volume events have the key `mute`: read it with
+    /// `message().get("mute")`.
     pub fn mute(&self) -> Result<bool, Error> {
         self.message().on_off("state")
     }
@@ -296,6 +298,16 @@ error_codes! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_event() {
+        let response = Response::parse(
+            r#"{"heos": {"command": "event/player_volume_changed", "message": "pid=5&level=1&mute=off"}}"#,
+        )
+        .unwrap();
+        assert_eq!(response.volume(), Ok(1));
+        assert_eq!(response.message().get("mute").as_deref(), Some("off"));
+    }
 
     #[test]
     fn success_answer() {
