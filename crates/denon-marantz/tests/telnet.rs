@@ -28,10 +28,10 @@ use denon_marantz_proto::{
     FrontSpeakers, HdRadioBand, HdTuningMode, HdmiAudioDecode, HdmiOutput, HdmiUpscaler,
     Illumination, InputMode, Mdax, MultiEq, MuteLevel, NoiseReduction, PanelLock, PictureMode,
     PliizHeightGain, Power, PowerOnVolume, PresetForm, ProLogicMode, ReceiverType,
-    ReferenceLevelOffset, RemoteKey, RoomSize, Setting, Sleep, SoundSettingValue, SpeakerPreset,
-    SpecGeneration, SurroundBackMode, ToneLevel, Trigger, TunerBand, TunerBands, TunerFrequency,
-    TunerInfo, TunerMode, ValueRange, VideoProcessingMode, Volume, VolumeDisplay, VolumeMode, Zone,
-    ZoneChannelMode, ZoneHdmiAudio,
+    ReferenceLevelOffset, RemoteKey, RoomSize, Setting, Sleep, SoundModeGroup, SoundSettingValue,
+    SpeakerPreset, SpecGeneration, SurroundBackMode, ToneLevel, Trigger, TunerBand, TunerBands,
+    TunerFrequency, TunerInfo, TunerMode, ValueRange, VideoProcessingMode, Volume, VolumeDisplay,
+    VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio,
 };
 use tokio::time::timeout;
 
@@ -4300,6 +4300,48 @@ async fn a_sound_mode_of_the_list_is_selected_with_its_code() {
     );
     wait_until("the command", || !commands_sent(&telnet).is_empty()).await;
     assert_eq!(commands_sent(&telnet), ["MSDOLBY DIGITAL"]);
+}
+
+#[tokio::test]
+async fn a_sound_mode_group_sends_the_same_line_as_its_code() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    let main = avr.zone(Zone::Main).unwrap();
+    let mut expected = Vec::new();
+    for &group in SoundModeGroup::ALL {
+        let Some(code) = group.select_code() else {
+            // A group without a code sends nothing.
+            assert_eq!(group, SoundModeGroup::AllZoneStereo);
+            let error = main.select_sound_mode_group(group).await.unwrap_err();
+            assert!(
+                matches!(&error, Error::UnknownSoundMode(name) if name == group.code()),
+                "{error:?}"
+            );
+            assert!(error.is_invalid_input());
+            continue;
+        };
+        main.select_sound_mode_group(group).await.unwrap();
+        main.select_sound_mode(code).await.unwrap();
+        let line = format!("MS{code}");
+        expected.extend([line.clone(), line]);
+    }
+    assert_eq!(expected.len(), 2 * (SoundModeGroup::ALL.len() - 1));
+    // Only the main zone has a sound mode.
+    let error = avr
+        .zone(Zone::Zone2)
+        .unwrap()
+        .select_sound_mode_group(SoundModeGroup::Movie)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, Error::NoSoundMode(Zone::Zone2)),
+        "{error:?}"
+    );
+    wait_until("the commands", || {
+        commands_sent(&telnet).len() >= expected.len()
+    })
+    .await;
+    assert_eq!(commands_sent(&telnet), expected);
 }
 
 #[tokio::test]

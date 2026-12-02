@@ -2,8 +2,9 @@
 
 use denon_marantz_proto::telnet::Command;
 use denon_marantz_proto::{
-    AutoStandby, MuteLevel, PowerOnVolume, RemoteKey, Sleep, SoundModeEntry, Source, ToneLevel,
-    Volume, VolumeDisplay, VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio, ZoneSettingValue,
+    AutoStandby, MuteLevel, PowerOnVolume, RemoteKey, Sleep, SoundModeEntry, SoundModeGroup,
+    Source, ToneLevel, Volume, VolumeDisplay, VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio,
+    ZoneSettingValue,
 };
 
 use crate::avr::Avr;
@@ -210,7 +211,9 @@ impl<'a> ZoneControl<'a> {
 
     /// Selects a sound mode by name, for example `MOVIE`. The name is sent as
     /// it is. [`select_sound_mode_entry`](Self::select_sound_mode_entry)
-    /// selects a mode from the list of the receiver.
+    /// selects a mode from the list of the receiver, and
+    /// [`select_sound_mode_group`](Self::select_sound_mode_group) selects a
+    /// group.
     ///
     /// # Errors
     ///
@@ -243,12 +246,38 @@ impl<'a> ZoneControl<'a> {
     /// Returns [`Error::NoSoundMode`], and sends nothing, for a zone other
     /// than the main zone. Returns [`Error::UnknownSoundMode`], and sends
     /// nothing, if the library has no code for the name of the mode, and for
-    /// All Zone Stereo, which has no code.
+    /// All Zone Stereo, which has no code. See also [`ZoneControl`].
     pub async fn select_sound_mode_entry(&self, entry: &SoundModeEntry) -> Result<(), Error> {
+        self.select_sound_mode_code(entry.code(), || entry.name.clone())
+            .await
+    }
+
+    /// Selects a sound mode group, for example [`SoundModeGroup::Movie`].
+    /// It sends the code of the group, see [`SoundModeGroup::select_code`].
+    /// The receiver chooses the mode in the group and reports it under its
+    /// own name, so read the state to see it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NoSoundMode`], and sends nothing, for a zone other
+    /// than the main zone. Returns [`Error::UnknownSoundMode`], and sends
+    /// nothing, for [`SoundModeGroup::AllZoneStereo`], which has no code.
+    /// See also [`ZoneControl`].
+    pub async fn select_sound_mode_group(&self, group: SoundModeGroup) -> Result<(), Error> {
+        self.select_sound_mode_code(group.select_code(), || group.code().to_owned())
+            .await
+    }
+
+    /// Sends a sound mode code. Returns [`Error::NoSoundMode`] for a zone
+    /// other than the main zone, and [`Error::UnknownSoundMode`] with the
+    /// text that `name` returns if there is no code.
+    async fn select_sound_mode_code(
+        &self,
+        code: Option<&'static str>,
+        name: impl FnOnce() -> String,
+    ) -> Result<(), Error> {
         self.check_sound_mode_zone()?;
-        let code = entry
-            .code()
-            .ok_or_else(|| Error::UnknownSoundMode(entry.name.clone()))?;
+        let code = code.ok_or_else(|| Error::UnknownSoundMode(name()))?;
         self.send(Command::SelectSoundMode(code)).await
     }
 

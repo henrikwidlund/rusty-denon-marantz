@@ -358,7 +358,8 @@ A program that does not want telnet never opens it: use
 - Settings that no read after a command covers change in the state when you
   read them, for example with `update_signal_and_settings()`.
 - The list of sound modes of the receiver needs telnet. Without it, select a
-  mode by its name, for example `select_sound_mode("MOVIE")`.
+  mode by its name, for example `select_sound_mode("MOVIE")`, or by its group,
+  for example `select_sound_mode_group(SoundModeGroup::Movie)`.
 
 ## HEOS
 

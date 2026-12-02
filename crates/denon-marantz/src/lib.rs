@@ -136,8 +136,9 @@ pub use denon_marantz_proto::{
     Argument, Brand, Change, Channel, ChannelLayout, ChannelLevel, DeviceFeature, DeviceFeatures,
     DeviceRanges, DeviceState, InOut, KhzText, ListedQueries, ListedQuery, MAX_QUICK_SELECT,
     MAX_TUNER_PRESET, NowPlaying, PlayingKind, PresetForm, ReceiverType, SamplingRate, Setting,
-    SignalState, SoundModeEntry, Source, SpecFeature, SpecGeneration, State, Toggle, ToneLevel,
-    TunerBands, TunerInfo, ValueRange, VideoColor, Volume, Zone, ZoneRanges, ZoneState,
+    SignalState, SoundModeEntry, SoundModeGroup, Source, SpecFeature, SpecGeneration, State,
+    Toggle, ToneLevel, TunerBands, TunerInfo, ValueRange, VideoColor, Volume, Zone, ZoneRanges,
+    ZoneState,
 };
 pub use error::{ConfigRule, Error, ToneBlocker};
 #[cfg(feature = "heos")]

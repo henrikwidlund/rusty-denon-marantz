@@ -200,8 +200,8 @@ pub enum Error {
     /// for was missing, refused or not readable.
     #[error("nothing was read: no page that was asked for could be read")]
     NothingRead,
-    /// The library does not know the code of this sound mode of the list, so
-    /// nothing was sent. Select it with the code, see
+    /// The library does not know the code of this sound mode of the list or
+    /// of this group, so nothing was sent. Select it with the code, see
     /// `ZoneControl::select_sound_mode`. All Zone Stereo has no sound mode
     /// code: use `Command::AllZoneStereo`.
     #[error("the library has no code for the sound mode {0}")]
@@ -340,8 +340,10 @@ macro_rules! never_checks {
     };
 }
 
+// Each HEOS check that `Error` calls through `heos()` needs a name here.
 #[cfg(not(feature = "heos"))]
 never_checks!(
+    is_invalid_config,
     is_invalid_input,
     is_state_unknown,
     is_not_possible,
@@ -509,10 +511,12 @@ impl Error {
         )
     }
 
-    /// Returns true if a setting is not valid.
+    /// Returns true if a setting is not valid. For HEOS, see
+    /// [`heos::Error::is_invalid_config`](denon_marantz_heos::Error::is_invalid_config).
     #[must_use]
     pub const fn is_invalid_config(&self) -> bool {
-        matches!(self, Self::InvalidConfig(_))
+        matches!(self.heos(), Some(error) if error.is_invalid_config())
+            || matches!(self, Self::InvalidConfig(_))
     }
 
     /// Returns true if another try can work: the receiver could not be
@@ -914,6 +918,7 @@ mod tests {
             HeosError::StateUnknown {
                 command: "player/set_play_mode",
             },
+            HeosError::InvalidConfig(denon_marantz_heos::ConfigRule::ZeroTime),
         ];
         let requests = [
             Some("connect"),
@@ -927,6 +932,7 @@ mod tests {
             None,
             Some("player/play_next"),
             Some("player/set_play_mode"),
+            None,
         ];
         // The HEOS crate tests the values; here each check must pass them on.
         for (inner, request) in inners.into_iter().zip(requests) {
@@ -940,6 +946,7 @@ mod tests {
                 inner.is_invalid_input(),
                 inner.is_state_unknown(),
                 inner.is_not_possible(),
+                inner.is_invalid_config(),
             ];
             let error = Error::Heos(inner);
             assert_eq!(error.request(), request, "{error}");
@@ -953,6 +960,7 @@ mod tests {
                 error.is_invalid_input(),
                 error.is_state_unknown(),
                 error.is_not_possible(),
+                error.is_invalid_config(),
             ];
             assert_eq!(found, expected, "{error}");
             // The telnet checks stay false for HEOS errors.
