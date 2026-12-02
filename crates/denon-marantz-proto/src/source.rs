@@ -178,29 +178,33 @@ sources! {
     IpodDirect => Some("IPOD DIRECT"), "IPOD DIRECT", [], NET;
     /// `CDR`. Older Marantz receivers.
     Cdr => Some("CDR"), "CDR", [], NONE;
-    /// `FVP`. Older Marantz receivers.
-    Fvp => Some("FVP"), "FVP", [], NONE;
-    /// `IPD`. Older Marantz receivers. It uses the network audio display.
+    /// `FVP`. Older Denon and Marantz receivers. It uses the network audio
+    /// display.
+    Fvp => Some("FVP"), "FVP", [], NET;
+    /// `IPD`. Older Denon and Marantz receivers. It uses the network audio
+    /// display.
     Ipd => Some("IPD"), "IPD", [], NET;
     /// `MXPORT`. Older Marantz receivers. The XML name is `M-XPORT`.
     MxPort => Some("MXPORT"), "MXPORT", ["M-XPORT"], NONE;
-    /// `NAPSTER`. Older Marantz receivers. That it reports what plays is not
-    /// proven by a spec or a capture.
+    /// `NAPSTER`. Older Denon and Marantz receivers. That it reports what
+    /// plays is not proven by a spec or a capture.
     Napster => Some("NAPSTER"), "NAPSTER", [], NET;
     /// `OTP`. Older Marantz receivers.
     Otp => Some("OTP"), "OTP", [], NONE;
-    /// `RHAPSODY`. Older Marantz receivers. That it reports what plays is not
-    /// proven by a spec or a capture.
+    /// `RHAPSODY`. Older Denon and Marantz receivers. That it reports what
+    /// plays is not proven by a spec or a capture.
     Rhapsody => Some("RHAPSODY"), "RHAPSODY", [], NET;
     /// `SAT`. Older Marantz receivers.
     Sat => Some("SAT"), "SAT", [], NONE;
-    /// `SIRIUS`. Older Marantz receivers.
+    /// `SIRIUS`. Older Denon and Marantz receivers. Satellite radio. It
+    /// does not use the network audio display, unlike [`Source::SiriusXm`].
     Sirius => Some("SIRIUS"), "SIRIUS", [], NONE;
-    /// `USB`. Older Marantz receivers. It uses the network audio display.
+    /// `USB`. Older Denon and Marantz receivers. It uses the network audio
+    /// display.
     Usb => Some("USB"), "USB", [], NET;
-    /// `V.AUX`. Older Marantz receivers.
+    /// `V.AUX`. Older Denon and Marantz receivers.
     VAux => Some("V.AUX"), "V.AUX", [], NONE;
-    /// `VCR`. Older Marantz receivers.
+    /// `VCR`. Older Denon and Marantz receivers.
     Vcr => Some("VCR"), "VCR", [], NONE;
     /// `AirPlay`. No telnet name is known.
     AirPlay => None, "AirPlay", [], NET;
@@ -209,7 +213,7 @@ sources! {
     SpotifyConnect => None, "Spotify Connect", ["SpotifyConnect"], NET;
     /// `Music Server`. No telnet name is known.
     MusicServer => None, "Music Server", [], NET;
-    /// `NET/USB`. Older Marantz receivers.
+    /// `NET/USB`. Older Denon and Marantz receivers.
     NetUsb => Some("NET/USB"), "NET/USB", [], NET;
 }
 
@@ -394,6 +398,7 @@ mod tests {
         for name in [
             "USB",
             "IPD",
+            "FVP",
             "USB DIRECT",
             "IPOD DIRECT",
             "PANDORA",
