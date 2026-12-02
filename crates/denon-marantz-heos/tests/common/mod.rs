@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_marantz_heos::{Change, Heos, HeosConfig, PlayerId};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 
@@ -220,7 +221,8 @@ impl Fake {
         self.connections.load(Ordering::SeqCst)
     }
 
-    /// How many connections were closed.
+    /// How many connections were closed. A close by [`Self::close_all`]
+    /// counts when [`close_gracefully`] ends.
     pub(crate) fn closed(&self) -> usize {
         self.closed.load(Ordering::SeqCst)
     }
@@ -240,7 +242,7 @@ impl Fake {
         *self.refusals.delay.lock().unwrap() = delay;
     }
 
-    /// Closes all open connections.
+    /// Closes all open connections, see [`close_gracefully`].
     pub(crate) fn close_all(&self) {
         let _ = self.close.send(());
     }
@@ -267,13 +269,15 @@ async fn serve(
         let mut register = false;
         let mut pause = Duration::ZERO;
         let out = tokio::select! {
-            _ = close.recv() => return,
+            _ = close.recv() => {
+                close_gracefully(write, lines, &seen).await;
+                return;
+            }
             line = lines.next_line() => {
                 let Ok(Some(line)) = line else {
                     return;
                 };
-                let line = line.trim_end_matches('\r').to_owned();
-                seen.lock().unwrap().push(line.clone());
+                let line = record(&seen, &line);
                 if name(&line) == REGISTER {
                     let refused = refusals
                         .count
@@ -314,6 +318,37 @@ async fn serve(
         }
     }
 }
+
+/// Adds a received command line to `seen`, without `\r`, and returns it.
+fn record(seen: &Mutex<Vec<String>>, line: &str) -> String {
+    let line = line.trim_end_matches('\r').to_owned();
+    seen.lock().unwrap().push(line.clone());
+    line
+}
+
+/// Closes like a device does: the end of the stream comes after the data
+/// that was sent. A socket that is dropped with unread data sends a reset,
+/// and on some systems the client then loses data it has not read yet. So
+/// this reads and records what the client still sends, until the client
+/// closes or [`DRAIN_WAIT`] passes.
+async fn close_gracefully(
+    mut write: OwnedWriteHalf,
+    mut lines: Lines<BufReader<OwnedReadHalf>>,
+    seen: &Mutex<Vec<String>>,
+) {
+    let _ = tokio::time::timeout(DRAIN_WAIT, async {
+        if write.shutdown().await.is_err() {
+            return;
+        }
+        while let Ok(Some(line)) = lines.next_line().await {
+            record(seen, &line);
+        }
+    })
+    .await;
+}
+
+/// How long [`close_gracefully`] waits for the client to close.
+const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
 /// Connects to the fake device with [`config`].
 pub(crate) async fn connect(fake: &Fake) -> Heos {
