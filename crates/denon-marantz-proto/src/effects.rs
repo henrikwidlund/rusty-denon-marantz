@@ -3,7 +3,7 @@
 
 use crate::state::{Setting, State};
 use crate::telnet::{Command, Query};
-use crate::{DiracFilter, SoundModeGroup, Zone};
+use crate::{DiracFilter, SoundModeGroup, SoundSettingValue, Zone};
 
 /// Values that a speaker preset change sets again. The values after the
 /// first two are the ones that a Dirac filter change sets again.
@@ -134,6 +134,12 @@ pub const BLOCK_RULES: &[BlockRule] = &[
         allow: Command::ToneControl(true),
         blocks: &[Query::Bass, Query::Treble],
         allowed: |state| state.device().tone_control,
+    },
+    BlockRule {
+        by: Query::TactileTransducer,
+        allow: Command::SetSoundSetting(SoundSettingValue::TactileTransducer(true)),
+        blocks: &[Query::TactileChannel],
+        allowed: |state| state.device().sound_settings.tactile_transducer,
     },
     // The Auro settings work in the Auro-3D and Auro 2D Surround modes.
     // `allow` selects Auro-3D.
@@ -293,6 +299,7 @@ mod tests {
             ("PSDIRAC 3", Query::DiracFilter),
             ("PSDYNEQ OFF", Query::DynamicEq),
             ("PSTONE CTRL OFF", Query::ToneControl),
+            ("SSTTR OFF", Query::TactileTransducer),
             ("MSSTEREO", Query::SoundMode),
             ("MSDOLBY AUDIO-DSUR", Query::SoundMode),
         ] {

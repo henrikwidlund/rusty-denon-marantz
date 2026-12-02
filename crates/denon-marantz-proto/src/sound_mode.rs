@@ -283,6 +283,19 @@ impl SoundModeGroup {
         }
     }
 
+    /// The group whose [`Self::select_code`] is `code`. Case and extra
+    /// spaces do not matter. `None` for an unknown code and for
+    /// [`Self::AllZoneStereo`], which has no select code. [`Self::from_code`]
+    /// reads the exact code, also of [`Self::AllZoneStereo`].
+    #[must_use]
+    pub fn from_select_code(code: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|group| {
+            group
+                .select_code()
+                .is_some_and(|select| words_eq_ignore_case(select, code))
+        })
+    }
+
     /// Finds the group of a raw sound mode reported by the receiver.
     #[must_use]
     pub fn from_raw(raw: &str) -> Option<Self> {
@@ -441,6 +454,24 @@ pub(crate) fn words_eq_ignore_case(expected: &str, actual: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_select_code_finds_each_group_with_a_code() {
+        for &group in SoundModeGroup::ALL {
+            let found = group
+                .select_code()
+                .and_then(SoundModeGroup::from_select_code);
+            let expected = group.select_code().map(|_| group);
+            assert_eq!(found, expected, "{group:?}");
+        }
+        assert_eq!(
+            SoundModeGroup::from_select_code(" dolby  Digital "),
+            Some(SoundModeGroup::DolbyDigital)
+        );
+        assert_eq!(SoundModeGroup::from_select_code("ALL ZONE STEREO"), None);
+        assert_eq!(SoundModeGroup::from_select_code("DOLBY"), None);
+        assert_eq!(SoundModeGroup::from_select_code(""), None);
+    }
 
     #[test]
     fn words_compare_without_case_and_extra_space() {

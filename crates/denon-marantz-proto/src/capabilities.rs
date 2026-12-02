@@ -224,11 +224,9 @@ impl DeviceRanges {
             _ => None,
         };
         if let Some((volume, what)) = volume {
-            // The volume is in steps of 0.5 dB, the range in tenths. Only the
-            // highest value is checked: it is the end of the scale.
-            let tenths = i32::from(volume.half_db_above_min()) * 5;
+            // Only the highest value is checked: it is the end of the scale.
             return match zone_ranges.volume {
-                Some(range) if tenths > i32::from(range.max_tenths) => {
+                Some(range) if volume.clamped_to(range) != volume => {
                     Err(Error::ValueOutOfRange { what })
                 }
                 _ => Ok(()),

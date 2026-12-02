@@ -60,7 +60,7 @@ pub struct TunerFrequency {
 
 impl TunerFrequency {
     /// The frequency in hundredths: of kHz for AM, of MHz for FM. For
-    /// example 8750 for 87.50 MHz or 105000 for 1050.00 kHz. `None` for 0 and
+    /// example 8750 for 87.50 MHz or 105000 for 1050 kHz. `None` for 0 and
     /// for more than six digits.
     #[must_use]
     pub const fn from_hundredths(hundredths: u32) -> Option<Self> {
@@ -72,12 +72,11 @@ impl TunerFrequency {
     }
 
     /// Reads the six digits of the report, for example `105000` or `008750`.
+    /// `None` for `000000`, which means the tuner is not tuned, as for
+    /// [`TunerFrequency::from_hundredths`].
     #[must_use]
     pub fn from_digits(digits: &str) -> Option<Self> {
-        if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        digits.parse().ok().map(|hundredths| Self { hundredths })
+        Self::from_hundredths(read_digits(digits)?)
     }
 
     /// The band that the frequency belongs to: AM or FM.
@@ -99,8 +98,8 @@ impl TunerFrequency {
 
 impl TunerFrequency {
     /// Reads the frequency of the status page, for example `106.80`. `None`
-    /// for text that is not a frequency and for zero, which the page shows
-    /// when the tuner is not tuned.
+    /// for text that is not a frequency, for more than six digits, and for
+    /// zero, which the page shows when the tuner is not tuned.
     fn from_page(text: &str) -> Option<Self> {
         let (whole, fraction) = text.trim().split_once('.')?;
         let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
@@ -112,23 +111,20 @@ impl TunerFrequency {
             .ok()?
             .checked_mul(100)?
             .checked_add(fraction.parse::<u32>().ok()?)?;
-        (hundredths > 0).then_some(Self { hundredths })
+        Self::from_hundredths(hundredths)
     }
 }
 
 impl fmt::Display for TunerFrequency {
-    /// For example `87.50 MHz` or `1050.00 kHz`.
+    /// For example `87.50 MHz` or `1050 kHz`. AM is in whole kHz; an AM
+    /// value with hundredths keeps them, for example `1050.50 kHz`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let unit = match self.band() {
-            TunerBand::Am => "kHz",
-            _ => "MHz",
-        };
-        write!(
-            f,
-            "{}.{:02} {unit}",
-            self.hundredths / 100,
-            self.hundredths % 100
-        )
+        let (whole, fraction) = (self.hundredths / 100, self.hundredths % 100);
+        match self.band() {
+            TunerBand::Am if fraction == 0 => write!(f, "{whole} kHz"),
+            TunerBand::Am => write!(f, "{whole}.{fraction:02} kHz"),
+            _ => write!(f, "{whole}.{fraction:02} MHz"),
+        }
     }
 }
 
@@ -140,7 +136,7 @@ pub struct TunerState {
     pub band: Option<TunerBand>,
     /// Tuning mode.
     pub mode: Option<TunerMode>,
-    /// Frequency.
+    /// Frequency. `None` also while the tuner is not tuned (`000000`).
     pub frequency: Option<TunerFrequency>,
     /// Preset number from 1 to 56. `None` if the tuner is not on a preset.
     pub preset: Option<u8>,
@@ -264,7 +260,7 @@ impl DabState {
 pub struct TunerPreset {
     /// Name. `None` if the preset has no name.
     pub name: Option<String>,
-    /// Frequency.
+    /// Frequency. `None` for an empty preset (`000000`).
     pub frequency: Option<TunerFrequency>,
 }
 
@@ -277,7 +273,7 @@ pub struct HdRadioState {
     pub band: Option<HdRadioBand>,
     /// Tuning mode.
     pub mode: Option<HdTuningMode>,
-    /// Frequency.
+    /// Frequency. `None` also while the tuner is not tuned (`000000`).
     pub frequency: Option<TunerFrequency>,
     /// Multicast channel from 1 to 8, or 0 for the analog broadcast.
     pub multicast_channel: Option<u8>,
@@ -354,10 +350,11 @@ impl HdRadioState {
             Some((digits, channel)) => (digits, Some(channel)),
             None => (rest, None),
         };
+        // `Some(None)` is `000000`: not tuned.
         let frequency = if digits.is_empty() {
             None
         } else {
-            Some(TunerFrequency::from_digits(digits)?)
+            Some(TunerFrequency::from_hundredths(read_digits(digits)?))
         };
         let channel = match channel {
             Some(channel) => Some(digit(channel).filter(|channel| *channel <= MAX_MULTICAST)?),
@@ -366,10 +363,19 @@ impl HdRadioState {
         if frequency.is_none() && channel.is_none() {
             return None;
         }
-        let frequency = frequency.is_some_and(|f| replace(&mut self.frequency, Some(f)));
+        let frequency = frequency.is_some_and(|f| replace(&mut self.frequency, f));
         let channel = channel.is_some_and(|c| replace(&mut self.multicast_channel, Some(c)));
         Some(frequency | channel)
     }
+}
+
+/// Reads the six digits of a frequency report as hundredths. `None` for
+/// text that is not six digits.
+fn read_digits(digits: &str) -> Option<u32> {
+    if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 /// Reads one digit.
@@ -403,9 +409,10 @@ impl TunerState {
             let name = (!name.is_empty()).then(|| name.to_owned());
             return Some(replace(&mut self.station_name, name));
         }
-        let frequency = TunerFrequency::from_digits(rest)?;
-        let band = replace(&mut self.band, Some(frequency.band()));
-        Some(replace(&mut self.frequency, Some(frequency)) | band)
+        // `000000` means the tuner is not tuned: the band stays.
+        let frequency = TunerFrequency::from_hundredths(read_digits(rest)?);
+        let band = frequency.is_some_and(|f| replace(&mut self.band, Some(f.band())));
+        Some(replace(&mut self.frequency, frequency) | band)
     }
 
     /// Applies the text of an `OPTPN` answer without `OPTPN`, for example
@@ -772,7 +779,7 @@ mod tests {
         let hundredths = |text| TunerFrequency::from_page(text).map(TunerFrequency::hundredths);
         assert_eq!(hundredths(" 87.50"), Some(8750));
         assert_eq!(hundredths("1050.00"), Some(105_000));
-        assert_eq!(hundredths("42949672.95"), Some(u32::MAX));
+        assert_eq!(hundredths("9999.99"), Some(999_999));
         for text in [
             "",
             " 0.00",
@@ -782,6 +789,8 @@ mod tests {
             ".50",
             "87.5x",
             "-1.00",
+            "10000.00",
+            "42949672.95",
             "42949672.96",
             "42949673.00",
         ] {
@@ -899,9 +908,11 @@ mod tests {
         assert_eq!(fm.to_string(), "87.50 MHz");
         let am = TunerFrequency::from_digits("105000").unwrap();
         assert_eq!(am.band(), TunerBand::Am);
-        assert_eq!(am.to_string(), "1050.00 kHz");
+        assert_eq!(am.to_string(), "1050 kHz");
+        let odd_am = TunerFrequency::from_digits("105050").unwrap();
+        assert_eq!(odd_am.to_string(), "1050.50 kHz");
         assert_eq!(am.hundredths(), 105_000);
-        for digits in ["", "10500", "1050000", "10500x", "-10500"] {
+        for digits in ["", "000000", "10500", "1050000", "10500x", "-10500"] {
             assert_eq!(TunerFrequency::from_digits(digits), None, "{digits:?}");
         }
     }
@@ -915,6 +926,12 @@ mod tests {
         assert_eq!(state.band, Some(TunerBand::Fm));
         assert_eq!(state.apply_frequency("AN105000"), Some(true));
         assert_eq!(state.band, Some(TunerBand::Am));
+        // Not tuned: no frequency, the band stays.
+        assert_eq!(state.apply_frequency("AN000000"), Some(true));
+        assert_eq!(state.frequency, None);
+        assert_eq!(state.band, Some(TunerBand::Am));
+        assert_eq!(state.apply_frequency("AN000000"), Some(false));
+        assert_eq!(state.apply_frequency("AN105000"), Some(true));
         assert_eq!(state.apply_frequency("ANNAMEBBC_R2__"), Some(true));
         assert_eq!(state.station_name.as_deref(), Some("BBC R2"));
         assert_eq!(state.apply_frequency("ANNAME________"), Some(true));
@@ -983,6 +1000,10 @@ mod tests {
         assert_eq!(state.apply_frequency("HD008750"), Some(true));
         assert_eq!(state.apply_frequency("HD008750"), Some(false));
         assert_eq!(state.apply_frequency("HDMC2"), Some(true));
+        assert_eq!(state.apply_frequency("HD010110MC3"), Some(true));
+        assert_eq!(state.apply_frequency("HD000000MC3"), Some(true));
+        assert_eq!(state.hd.frequency, None);
+        assert_eq!(state.hd.multicast_channel, Some(3));
         assert_eq!(state.apply_frequency("HD010110MC3"), Some(true));
         assert_eq!(state.hd.frequency.unwrap().hundredths(), 10110);
         assert_eq!(state.hd.multicast_channel, Some(3));

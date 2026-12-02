@@ -509,6 +509,17 @@ impl Info {
         self.offered().offers(query)
     }
 
+    /// Returns true if the receiver may have the toggle: [`Info::offers`]
+    /// for [`Toggle::query`]. [`Toggle::Subwoofer`] also counts when
+    /// [`Query::ChannelVolume`] is offered, for receivers that use `CVSW`.
+    /// The power of the main zone always counts.
+    #[must_use]
+    pub fn offers_toggle(&self, toggle: Toggle) -> bool {
+        let offered = self.offered();
+        toggle.query().is_none_or(|query| offered.offers(query))
+            || (toggle == Toggle::Subwoofer && offered.offers(Query::ChannelVolume))
+    }
+
     /// The rule of [`Info::offers`], as a copy that tasks can keep.
     pub(crate) fn offered(&self) -> Offered {
         Offered {
@@ -2047,8 +2058,9 @@ impl Avr {
     /// of the toggle, [`Error::AudysseyBlockedByDirac`] for the toggles of
     /// [`Toggle::is_audyssey`] while a Dirac Live filter is on, as
     /// [`Audyssey::set_dynamic_eq`] does, and [`Error::ToggleStateUnknown`]
-    /// if the state does not know the value. Nothing is sent then. Else the
-    /// errors of [`Avr::send`].
+    /// if the state does not know the value (never for
+    /// [`Toggle::SetupMenu`], see [`Toggle::command`]). Nothing is sent then.
+    /// Else the errors of [`Avr::send`].
     pub async fn toggle(&self, toggle: Toggle) -> Result<Command<'static>, Error> {
         let command = self
             .channels
@@ -3663,6 +3675,40 @@ mod tests {
             ..info.offered()
         };
         assert!(offered.offers(Query::Zone2Bass));
+    }
+
+    #[test]
+    fn offers_toggle_is_offers_of_the_query_for_each_brand() {
+        for brand in [Brand::Denon, Brand::Marantz] {
+            let info = test_info("0301", brand, None);
+            for &toggle in Toggle::ALL {
+                if let (Some(query), false) = (toggle.query(), toggle == Toggle::Subwoofer) {
+                    assert_eq!(
+                        info.offers_toggle(toggle),
+                        info.offers(query),
+                        "{brand:?} {toggle:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn offers_toggle_follows_the_query_and_both_subwoofer_forms() {
+        let mut info = test_info("0301", Brand::Denon, None);
+        info.absent = QuerySet::EMPTY
+            .with(Query::Zone2Power)
+            .with(Query::GraphicEq)
+            .with(Query::Subwoofer);
+        assert!(info.offers_toggle(Toggle::Power(Zone::Main)));
+        assert!(!info.offers_toggle(Toggle::Power(Zone::Zone2)));
+        assert!(info.offers_toggle(Toggle::Power(Zone::Zone3)));
+        assert!(!info.offers_toggle(Toggle::GraphicEq));
+        assert!(info.offers_toggle(Toggle::HeadphoneEq));
+        // `CVSW` is in the `CV?` answer.
+        assert!(info.offers_toggle(Toggle::Subwoofer));
+        info.absent = info.absent.with(Query::ChannelVolume);
+        assert!(!info.offers_toggle(Toggle::Subwoofer));
     }
 
     #[test]

@@ -64,7 +64,7 @@ impl SoundModeGroup {
     /// code to send: some groups have none. See [`SoundModeEntry::code`].
     ///
     /// Some group codes are not list names, for example `MCH STEREO`: use
-    /// [`Self::from_code`] for an exact code, and [`Self::from_raw`] for the
+    /// [`Self::from_select_code`] for a code, and [`Self::from_raw`] for the
     /// sound mode that the receiver reports.
     #[must_use]
     pub fn from_list_name(name: &str) -> Option<Self> {

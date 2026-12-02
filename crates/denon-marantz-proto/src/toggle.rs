@@ -1,6 +1,6 @@
 //! Settings with two values, and the command that switches to the other one.
 
-use crate::telnet::Command;
+use crate::telnet::{Command, Query};
 use crate::{
     BluetoothOutputMode, DeviceSettingValue, ImaxAudio, ImaxMode, Power, SoundSettingValue,
     SpeakerPreset, State, Zone,
@@ -14,7 +14,8 @@ pub enum Toggle {
     /// Power of a zone: on, or standby. A zone that is off counts as
     /// standby.
     Power(Zone),
-    /// The setup menu: open or closed.
+    /// The setup menu: open or closed. Only telnet reports the menu, so an
+    /// unknown value counts as closed: [`Toggle::command`] opens the menu.
     SetupMenu,
     /// Speaker preset 1 or 2.
     SpeakerPreset,
@@ -115,8 +116,46 @@ impl Toggle {
         matches!(self, Self::DynamicEq | Self::Lfc)
     }
 
+    /// The query whose answer gives the value. `None` for the power of the
+    /// main zone: [`MAIN_ZONE_POWER_QUERY`](crate::telnet::MAIN_ZONE_POWER_QUERY)
+    /// or [`DEVICE_POWER_QUERY`](crate::telnet::DEVICE_POWER_QUERY) asks for
+    /// it, and neither is a [`Query`].
+    /// [`Toggle::Subwoofer`] gives `PSSWR ?`; receivers that use `CVSW`
+    /// report the value in the `CV?` answer ([`Query::ChannelVolume`]).
+    #[must_use]
+    pub const fn query(self) -> Option<Query> {
+        Some(match self {
+            Self::Power(Zone::Main) => return None,
+            Self::Power(Zone::Zone2) => Query::Zone2Power,
+            Self::Power(Zone::Zone3) => Query::Zone3Power,
+            Self::SetupMenu => Query::Menu,
+            Self::SpeakerPreset => Query::SpeakerPreset,
+            Self::BluetoothTransmitter | Self::BluetoothOutput => Query::BluetoothTransmitter,
+            Self::InstaPrevue => Query::InstaPrevue,
+            Self::DynamicEq => Query::DynamicEq,
+            Self::Lfc => Query::Lfc,
+            Self::TactileTransducer => Query::TactileTransducer,
+            Self::TactileChannel => Query::TactileChannel,
+            Self::GraphicEq => Query::GraphicEq,
+            Self::HeadphoneEq => Query::HeadphoneEq,
+            Self::NeuralX => Query::NeuralX,
+            Self::Imax => Query::Imax,
+            Self::ImaxAudio => Query::ImaxAudio,
+            Self::CinemaEq => Query::CinemaEq,
+            Self::CenterSpread => Query::CenterSpread,
+            Self::LoudnessManagement => Query::LoudnessManagement,
+            Self::SpeakerVirtualizer => Query::SpeakerVirtualizer,
+            Self::Subwoofer => Query::Subwoofer,
+            Self::FrontHeight => Query::FrontHeight,
+            Self::AutoFlagDetect => Query::AutoFlagDetect,
+            Self::DialogLevelAdjust => Query::DialogLevel,
+            Self::SubwooferLevelAdjust => Query::SubwooferLevel,
+        })
+    }
+
     /// The command that switches the setting to the other value than the
-    /// one in `state`. `None` if the state does not know the value.
+    /// one in `state`. `None` if the state does not know the value, except
+    /// for [`Toggle::SetupMenu`], which opens the menu then.
     #[must_use]
     pub fn command(self, state: &State) -> Option<Command<'static>> {
         let device = state.device();
@@ -131,7 +170,7 @@ impl Toggle {
                 Power::On => Command::PowerStandby,
                 Power::Standby | Power::Off => Command::PowerOn,
             },
-            Self::SetupMenu => Command::SetupMenu(!device.settings_menu?),
+            Self::SetupMenu => Command::SetupMenu(!device.settings_menu.unwrap_or(false)),
             Self::SpeakerPreset => sound_setting(SoundSettingValue::SpeakerPreset(
                 match device.speaker_preset? {
                     SpeakerPreset::One => SpeakerPreset::Two,
@@ -199,7 +238,7 @@ impl Toggle {
 mod tests {
     use super::*;
     use crate::Brand;
-    use crate::telnet::Message;
+    use crate::telnet::{Message, query_for_command};
 
     /// The line of the toggle command, or `None` if the state does not know
     /// the value.
@@ -217,6 +256,36 @@ mod tests {
         assert!(applied.is_some(), "{line}");
     }
 
+    /// For each toggle but IMAX: the value that the receiver reports, and
+    /// the line of the toggle. IMAX has its own test.
+    const CASES: [(Toggle, &str, &str); 25] = [
+        (Toggle::Power(Zone::Main), "ZMON", "ZMOFF"),
+        (Toggle::Power(Zone::Zone2), "Z2OFF", "Z2ON"),
+        (Toggle::Power(Zone::Zone3), "Z3ON", "Z3OFF"),
+        (Toggle::SetupMenu, "MNMEN OFF", "MNMEN ON"),
+        (Toggle::SpeakerPreset, "SPPR 1", "SPPR 2"),
+        (Toggle::BluetoothTransmitter, "BTTX ON", "BTTX OFF"),
+        (Toggle::BluetoothOutput, "BTTX SP", "BTTX BT"),
+        (Toggle::InstaPrevue, "MNPRV ON", "MNPRV OFF"),
+        (Toggle::DynamicEq, "PSDYNEQ OFF", "PSDYNEQ ON"),
+        (Toggle::Lfc, "PSLFC ON", "PSLFC OFF"),
+        (Toggle::TactileTransducer, "SSTTR ON", "SSTTR OFF"),
+        (Toggle::TactileChannel, "CVTTR ON", "CVTTR OFF"),
+        (Toggle::GraphicEq, "PSGEQ OFF", "PSGEQ ON"),
+        (Toggle::HeadphoneEq, "PSHEQ ON", "PSHEQ OFF"),
+        (Toggle::NeuralX, "PSNEURAL ON", "PSNEURAL OFF"),
+        (Toggle::ImaxAudio, "PSIMAXAUD AUTO", "PSIMAXAUD MANUAL"),
+        (Toggle::CinemaEq, "PSCINEMA EQ.OFF", "PSCINEMA EQ.ON"),
+        (Toggle::CenterSpread, "PSCES ON", "PSCES OFF"),
+        (Toggle::LoudnessManagement, "PSLOM OFF", "PSLOM ON"),
+        (Toggle::SpeakerVirtualizer, "PSSPV ON", "PSSPV OFF"),
+        (Toggle::Subwoofer, "PSSWR ON", "PSSWR OFF"),
+        (Toggle::FrontHeight, "PSFH:ON", "PSFH:OFF"),
+        (Toggle::AutoFlagDetect, "PSAFD ON", "PSAFD OFF"),
+        (Toggle::DialogLevelAdjust, "PSDIL ON", "PSDIL OFF"),
+        (Toggle::SubwooferLevelAdjust, "PSSWL OFF", "PSSWL ON"),
+    ];
+
     #[test]
     fn the_subwoofer_toggle_uses_the_reported_form() {
         let mut state = State::new(false);
@@ -225,43 +294,15 @@ mod tests {
     }
 
     #[test]
-    fn each_toggle_sends_the_other_value_and_needs_a_known_value() {
-        // The value that the receiver reports, and the line of the toggle.
-        let cases = [
-            (Toggle::Power(Zone::Main), "ZMON", "ZMOFF"),
-            (Toggle::Power(Zone::Zone2), "Z2OFF", "Z2ON"),
-            (Toggle::Power(Zone::Zone3), "Z3ON", "Z3OFF"),
-            (Toggle::SetupMenu, "MNMEN OFF", "MNMEN ON"),
-            (Toggle::SpeakerPreset, "SPPR 1", "SPPR 2"),
-            (Toggle::BluetoothTransmitter, "BTTX ON", "BTTX OFF"),
-            (Toggle::BluetoothOutput, "BTTX SP", "BTTX BT"),
-            (Toggle::InstaPrevue, "MNPRV ON", "MNPRV OFF"),
-            (Toggle::DynamicEq, "PSDYNEQ OFF", "PSDYNEQ ON"),
-            (Toggle::Lfc, "PSLFC ON", "PSLFC OFF"),
-            (Toggle::TactileTransducer, "SSTTR ON", "SSTTR OFF"),
-            (Toggle::TactileChannel, "CVTTR ON", "CVTTR OFF"),
-            (Toggle::GraphicEq, "PSGEQ OFF", "PSGEQ ON"),
-            (Toggle::HeadphoneEq, "PSHEQ ON", "PSHEQ OFF"),
-            (Toggle::NeuralX, "PSNEURAL ON", "PSNEURAL OFF"),
-            (Toggle::ImaxAudio, "PSIMAXAUD AUTO", "PSIMAXAUD MANUAL"),
-            (Toggle::CinemaEq, "PSCINEMA EQ.OFF", "PSCINEMA EQ.ON"),
-            (Toggle::CenterSpread, "PSCES ON", "PSCES OFF"),
-            (Toggle::LoudnessManagement, "PSLOM OFF", "PSLOM ON"),
-            (Toggle::SpeakerVirtualizer, "PSSPV ON", "PSSPV OFF"),
-            (Toggle::Subwoofer, "PSSWR ON", "PSSWR OFF"),
-            (Toggle::FrontHeight, "PSFH:ON", "PSFH:OFF"),
-            (Toggle::AutoFlagDetect, "PSAFD ON", "PSAFD OFF"),
-            (Toggle::DialogLevelAdjust, "PSDIL ON", "PSDIL OFF"),
-            (Toggle::SubwooferLevelAdjust, "PSSWL OFF", "PSSWL ON"),
-        ];
-        // Each toggle has a case; IMAX has its own test.
-        let mut covered: Vec<_> = cases.iter().map(|case| case.0).collect();
+    fn each_toggle_sends_the_other_value_and_needs_a_known_value_but_the_menu() {
+        let mut covered: Vec<_> = CASES.iter().map(|case| case.0).collect();
         covered.push(Toggle::Imax);
         assert!(Toggle::ALL.iter().all(|toggle| covered.contains(toggle)));
         assert_eq!(covered.len(), Toggle::ALL.len());
-        for (toggle, reported, expected) in cases {
+        for (toggle, reported, expected) in CASES {
             let mut state = State::new(false);
-            assert_eq!(line(toggle, &state), None, "{toggle:?}");
+            let unknown = (toggle == Toggle::SetupMenu).then_some("MNMEN ON");
+            assert_eq!(line(toggle, &state).as_deref(), unknown, "{toggle:?}");
             apply(&mut state, reported);
             assert_eq!(
                 line(toggle, &state).as_deref(),
@@ -277,6 +318,18 @@ mod tests {
                 Some(reported),
                 "{toggle:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_query_of_a_toggle_asks_for_the_value_that_its_command_sets() {
+        let imax = (Toggle::Imax, "PSIMAX ON", "PSIMAX OFF");
+        for (toggle, _, line) in CASES.into_iter().chain([imax]) {
+            if toggle == Toggle::Power(Zone::Main) {
+                assert_eq!(toggle.query(), None);
+            } else {
+                assert_eq!(query_for_command(line), toggle.query(), "{toggle:?}");
+            }
         }
     }
 

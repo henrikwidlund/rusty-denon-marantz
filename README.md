@@ -97,7 +97,9 @@ reads the state again.
 
 A command that the receiver would ignore without an answer is not sent when the
 state shows why. The call returns an error that names the reason, for example
-a Dirac filter that blocks tone control or Audyssey settings.
+a Dirac filter that blocks tone control or Audyssey settings. The tactile
+channel setters send anyway; `Avr::setting_status(Feature::TactileChannel)`
+tells if the tactile transducer is off.
 
 ## Supported receivers
 
@@ -231,6 +233,9 @@ To decide what to show, ask `Info`:
   brand has no query for counts as missing, and so does a value of
   `Info::absent` (see [Telnet probe](#telnet-probe)). What the receiver does
   not tell counts as present.
+- `offers_toggle(toggle)`: `offers` for the query of the toggle
+  (`Toggle::query`). The subwoofer toggle also counts when `CV?` is offered,
+  and the power of the main zone always counts.
 - `supports(feature)`: a spec of the receiver generation has the feature.
 - `readable_over_http(query)`: the receiver offers the value and an HTTP read
   gives it, so it is known without telnet.

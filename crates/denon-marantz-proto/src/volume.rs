@@ -2,6 +2,8 @@
 
 use core::fmt;
 
+use crate::capabilities::ValueRange;
+
 /// The volume that a zone has when it is switched on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -121,6 +123,25 @@ impl Volume {
         Self(self.0.next_multiple_of(2))
     }
 
+    /// The volume, lowered to the highest 0.5 dB step at or below the
+    /// highest value of `range` if it is above it. `range` is a volume range
+    /// of [`ZoneRanges`](crate::ZoneRanges): tenths of dB above -80 dB. The
+    /// lowest value of `range` is not used. A highest value below 0 gives
+    /// [`Volume::MIN`].
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Range is checked before the cast.
+    pub const fn clamped_to(self, range: ValueRange) -> Self {
+        // Steps of 0.5 dB are 5 tenths. A partial step rounds down.
+        let max = range.max_tenths / 5;
+        if max < 0 {
+            Self::MIN
+        } else if max < self.0 as i16 {
+            Self(max as u8)
+        } else {
+            self
+        }
+    }
+
     /// Parses a volume that is written as whole dB above -80 dB, with any
     /// number of digits: `35` and `035` are -45.0 dB. Zone volume settings
     /// use it. Returns `None` for text that is not a number, and for a number
@@ -198,6 +219,33 @@ impl fmt::Display for Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clamped_to_lowers_to_the_highest_value_of_the_range() {
+        let range = |max_tenths| ValueRange {
+            min_tenths: 0,
+            max_tenths,
+            step_tenths: Some(5),
+        };
+        let volume = |db| Volume::from_db_above_min_rounded(db).unwrap();
+        for (max_tenths, db, expected) in [
+            (980, 98.0, 98.0),
+            (800, 81.5, 80.0),
+            (800, 50.5, 50.5),
+            // A partial step rounds down.
+            (803, 81.0, 80.0),
+            (807, 81.0, 80.5),
+            (0, 10.0, 0.0),
+            (-10, 10.0, 0.0),
+            (i16::MAX, 98.0, 98.0),
+        ] {
+            assert_eq!(
+                volume(db).clamped_to(range(max_tenths)),
+                volume(expected),
+                "{max_tenths} {db}"
+            );
+        }
+    }
 
     #[test]
     fn db_works_in_const_context() {

@@ -1,7 +1,8 @@
 //! Lines of the sound mode list through the telnet parser and the state, then the codes
 //! and the group of each name, and for each line the entry as a reported mode and the
 //! group as a list name. Each name finds an entry with the same words, the categories
-//! split the list, and case does not change the group of a list name.
+//! split the list, and case does not change the group of a list name or of a
+//! select code. A select code never gives the all zone stereo group.
 #![no_main]
 
 use denon_marantz_proto::telnet::Message;
@@ -40,6 +41,15 @@ fuzz_target!(|data: &[u8]| {
             let lower = line.to_ascii_lowercase();
             assert_eq!(
                 SoundModeGroup::from_list_name(&lower),
+                Some(group),
+                "{line:?}"
+            );
+        }
+        if let Some(group) = SoundModeGroup::from_select_code(line) {
+            assert_ne!(group, SoundModeGroup::AllZoneStereo, "{line:?}");
+            let lower = line.to_ascii_lowercase();
+            assert_eq!(
+                SoundModeGroup::from_select_code(&lower),
                 Some(group),
                 "{line:?}"
             );

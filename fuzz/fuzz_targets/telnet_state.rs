@@ -1,7 +1,9 @@
 //! Text lines straight into the parser and the state. Names, levels and the
 //! quick select must stay in their documented ranges. A source is never empty
-//! and has no spaces at the end. Each toggle that the state knows writes one
-//! line, and the command applied with `State::apply_command` switches it.
+//! and has no spaces at the end. A Dirac slot name or kind is never blank and
+//! has no spaces at the ends. A tuner frequency is never zero. Each toggle
+//! that gives a command writes one line, and the command applied with
+//! `State::apply_command` switches it.
 //! Lines that start with `@` stand for HTTP values, so that telnet and HTTP
 //! source names mix: `@1Name` is the source name of zone 1 to 3 from an
 //! `AppCommand` answer, and `@RName=New` is a new name of a source. `@RName`
@@ -39,7 +41,7 @@ fuzz_target!(|data: &[u8]| {
     check_toggles(&state);
 });
 
-/// Asserts that each toggle that the state knows writes one line, and that
+/// Asserts that each toggle that gives a command writes one line, and that
 /// applying its command twice gives the first command again.
 fn check_toggles(state: &State) {
     let mut out = String::new();
@@ -96,6 +98,16 @@ fn check_ranges(state: &State) {
     assert!(device.quick_select_names.len() <= usize::from(MAX_QUICK_SELECT));
     for names in [&device.quick_select_names, &device.network_preset_names] {
         assert!(names.iter().flatten().all(|name| !name.is_empty()));
+    }
+    let tuner = &device.tuner;
+    let presets = tuner.presets.iter().filter_map(|preset| preset.frequency);
+    for frequency in tuner.frequency.into_iter().chain(tuner.hd.frequency).chain(presets) {
+        assert!(frequency.hundredths() > 0);
+    }
+    for slot in &device.dirac_slots {
+        for text in slot.name.iter().chain(&slot.kind) {
+            assert!(!text.is_empty() && text.trim() == text, "{text:?}");
+        }
     }
     let sound = &device.sound_settings;
     device

@@ -4349,6 +4349,40 @@ async fn a_sound_mode_of_the_list_is_selected_with_its_code() {
 }
 
 #[tokio::test]
+async fn the_tactile_transducer_blocks_the_tactile_channel_but_the_setter_sends() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected_known(&telnet, |_| {}).await;
+    telnet.send(b"SSTTR OFF\r");
+    wait_until("transducer off", || {
+        avr.snapshot().device().sound_settings.tactile_transducer == Some(false)
+    })
+    .await;
+    assert_eq!(
+        avr.setting_status(Feature::TactileChannel),
+        SettingStatus::Blocked(Blocker::TactileTransducerOff)
+    );
+    avr.sound().set_tactile_channel(true).await.unwrap();
+    wait_until("the command", || !commands_sent(&telnet).is_empty()).await;
+    assert_eq!(commands_sent(&telnet), ["CVTTR ON"]);
+}
+
+#[tokio::test]
+async fn the_tactile_channel_is_unsupported_when_the_device_information_lacks_it() {
+    for absent in [Query::TactileChannel, Query::TactileTransducer] {
+        let telnet = FakeTelnet::start().await;
+        let (avr, _http) = connected_known(&telnet, |info| {
+            info.absent = QuerySet::EMPTY.with(absent);
+        })
+        .await;
+        assert_eq!(
+            avr.setting_status(Feature::TactileChannel),
+            SettingStatus::Unsupported,
+            "{absent:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn auro_is_unsupported_when_the_device_information_lacks_it() {
     let telnet = FakeTelnet::start().await;
     let (avr, _http) = connected_known(&telnet, |info| {

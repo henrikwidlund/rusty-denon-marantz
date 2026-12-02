@@ -337,6 +337,8 @@ impl<'a> SoundControl<'a> {
     /// Sets the channel level of the tactile transducer (`CVTTR`). It is not
     /// the same value as the level of [`SoundControl::tactile_level_up`]. The
     /// receiver ignores it while the channel or the transducer is off.
+    /// [`Feature::TactileChannel`](crate::Feature::TactileChannel) tells if
+    /// the transducer is off before you send.
     ///
     /// # Errors
     ///
@@ -350,6 +352,8 @@ impl<'a> SoundControl<'a> {
     /// (`false`) (`CVTTR`). It is not the same switch as
     /// [`SoundControl::set_tactile_transducer`]. The receiver ignores it while
     /// the transducer is off.
+    /// [`Feature::TactileChannel`](crate::Feature::TactileChannel) tells if
+    /// the transducer is off before you send.
     ///
     /// # Errors
     ///
@@ -358,7 +362,10 @@ impl<'a> SoundControl<'a> {
         self.send(SoundSettingValue::TactileChannel(on)).await
     }
 
-    /// Raises the channel level of the tactile transducer by 0.5 dB.
+    /// Raises the channel level of the tactile transducer by 0.5 dB. The
+    /// receiver ignores it while the channel or the transducer is off.
+    /// [`Feature::TactileChannel`](crate::Feature::TactileChannel) tells if
+    /// the transducer is off before you send.
     ///
     /// # Errors
     ///
@@ -367,7 +374,10 @@ impl<'a> SoundControl<'a> {
         self.send(SoundSettingValue::TactileChannelUp).await
     }
 
-    /// Lowers the channel level of the tactile transducer by 0.5 dB.
+    /// Lowers the channel level of the tactile transducer by 0.5 dB. The
+    /// receiver ignores it while the channel or the transducer is off.
+    /// [`Feature::TactileChannel`](crate::Feature::TactileChannel) tells if
+    /// the transducer is off before you send.
     ///
     /// # Errors
     ///

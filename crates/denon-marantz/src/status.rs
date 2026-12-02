@@ -20,6 +20,8 @@ pub enum Feature {
     Dirac,
     /// The Auro-3D mode, and the Auro-Matic preset and strength.
     Auro,
+    /// The tactile transducer channel (`CVTTR`).
+    TactileChannel,
 }
 
 impl Feature {
@@ -33,6 +35,7 @@ impl Feature {
             // Not used: `Avr::setting_status` checks Dirac first.
             Self::Dirac => Query::DiracFilter,
             Self::Auro => Query::AuroPreset,
+            Self::TactileChannel => Query::TactileChannel,
         }
     }
 }
@@ -51,6 +54,9 @@ pub enum Blocker {
     /// The sound mode does not use the setting. The Auro settings work only
     /// in the Auro-3D and Auro 2D Surround modes.
     SoundMode,
+    /// The tactile transducer is off. The tactile channel works only while
+    /// it is on.
+    TactileTransducerOff,
 }
 
 impl Blocker {
@@ -61,6 +67,7 @@ impl Blocker {
             Query::DynamicEq => Some(Self::DynamicEqOff),
             Query::ToneControl => Some(Self::ToneControlOff),
             Query::SoundMode => Some(Self::SoundMode),
+            Query::TactileTransducer => Some(Self::TactileTransducerOff),
             _ => None,
         }
     }
@@ -73,6 +80,7 @@ impl std::fmt::Display for Blocker {
             Self::DynamicEqOff => "Dynamic EQ is off",
             Self::ToneControlOff => "tone control is off",
             Self::SoundMode => "the sound mode does not use it",
+            Self::TactileTransducerOff => "the tactile transducer is off",
         })
     }
 }
@@ -101,10 +109,11 @@ impl SettingStatus {
 }
 
 impl Avr {
-    /// Tells if a group of settings can be changed now, with the same rules
-    /// that the typed controls use before they send. Nothing is sent. The
-    /// answer comes from the state, so it is [`SettingStatus::Unknown`] until
-    /// the values that decide it are read.
+    /// Tells if a group of settings can be changed now, with the rules of
+    /// [`BLOCK_RULES`](denon_marantz_proto::BLOCK_RULES). Most typed controls
+    /// check them before they send. Nothing is sent. The answer comes from
+    /// the state, so it is [`SettingStatus::Unknown`] until the values that
+    /// decide it are read.
     ///
     /// A setting that is not covered, for example Dynamic Volume without
     /// Audyssey, is not checked by the controls either.
@@ -112,7 +121,10 @@ impl Avr {
     /// [`Feature::Auro`] is [`SettingStatus::Unsupported`] when the device
     /// information does not offer the Auro-Matic preset, see
     /// [`Info::offers`](crate::Info::offers). The setters then send without
-    /// this check.
+    /// this check. [`Feature::TactileChannel`] is
+    /// [`SettingStatus::Unsupported`] when the device information does not
+    /// offer the tactile channel or the tactile transducer. Its setters send
+    /// without this check.
     #[must_use]
     pub fn setting_status(&self, feature: Feature) -> SettingStatus {
         match feature {
@@ -120,6 +132,12 @@ impl Avr {
             Feature::Dirac => return SettingStatus::Unsupported,
             Feature::Auro if !self.info().offers(Query::AuroPreset) => {
                 return SettingStatus::Unsupported;
+            }
+            Feature::TactileChannel => {
+                let info = self.info();
+                if !info.offers(Query::TactileChannel) || !info.offers(Query::TactileTransducer) {
+                    return SettingStatus::Unsupported;
+                }
             }
             _ => {}
         }
@@ -197,7 +215,7 @@ mod tests {
     fn each_feature_query_has_the_rules_of_all_its_setters() {
         let rules =
             |query: Query| -> Vec<Query> { query.block_rules().map(|rule| rule.by).collect() };
-        let cases: [(Feature, &[Query]); 4] = [
+        let cases: [(Feature, &[Query]); 5] = [
             // Bass and treble turn tone control on first, so only the rules
             // of tone control count.
             (Feature::ToneControl, &[Query::ToneControl]),
@@ -215,6 +233,7 @@ mod tests {
                 Feature::Auro,
                 &[Query::AuroMode, Query::AuroPreset, Query::AuroStrength],
             ),
+            (Feature::TactileChannel, &[Query::TactileChannel]),
         ];
         for (feature, setters) in cases {
             for setter in setters {
@@ -302,6 +321,20 @@ mod tests {
                 let status = status_of(Feature::Auro.query(), &state, has_dirac);
                 assert_eq!(status, expected, "{lines:?} {has_dirac}");
             }
+        }
+    }
+
+    #[test]
+    fn the_tactile_transducer_blocks_the_tactile_channel() {
+        use SettingStatus::{Available, Blocked, Unknown};
+        for (lines, expected) in [
+            (&[][..], Unknown),
+            (&["SSTTR ON"][..], Available),
+            (&["SSTTR OFF"][..], Blocked(Blocker::TactileTransducerOff)),
+        ] {
+            let state = state_of(lines);
+            let status = status_of(Feature::TactileChannel.query(), &state, false);
+            assert_eq!(status, expected, "{lines:?}");
         }
     }
 }

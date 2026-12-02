@@ -45,6 +45,15 @@ impl PageStatus {
         matches!(self, Self::Read)
     }
 
+    /// Returns true if the receiver refused the page, did not answer, or
+    /// gave a page that the library cannot read. A later read can work, but
+    /// not always: see [`PageStatus::Refused`]. False for a page that the
+    /// receiver does not have, and for a page that was read or skipped.
+    #[must_use]
+    pub const fn is_failed(self) -> bool {
+        matches!(self, Self::Refused(_) | Self::NoAnswer | Self::Unreadable)
+    }
+
     /// Returns true if the state has the values of the page: it was read, or
     /// another request gave the values.
     #[must_use]
@@ -135,3 +144,25 @@ pub type VideoMenuDetails = PageResults<VideoMenuPage>;
 
 /// The pages of [`Avr::update_general_settings`](crate::Avr::update_general_settings).
 pub type GeneralDetails = PageResults<GeneralPage>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_refused_unreadable_and_unanswered_pages_failed() {
+        for (status, failed) in [
+            (PageStatus::Read, false),
+            (PageStatus::Skipped(SkipReason::DiracArt), false),
+            (PageStatus::Skipped(SkipReason::NoPlayingSource), false),
+            (PageStatus::Skipped(SkipReason::NotAsked), false),
+            (PageStatus::Skipped(SkipReason::AlreadyRead), false),
+            (PageStatus::NotFound, false),
+            (PageStatus::Refused(500), true),
+            (PageStatus::NoAnswer, true),
+            (PageStatus::Unreadable, true),
+        ] {
+            assert_eq!(status.is_failed(), failed, "{status:?}");
+        }
+    }
+}

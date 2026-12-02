@@ -286,11 +286,13 @@ pub struct ZoneState {
 /// A Dirac Live filter slot. Telnet reports it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DiracSlot {
-    /// Name that the filter was saved with. `None` if the slot has none.
+    /// Name that the filter was saved with, without spaces at the ends.
+    /// `None` if the slot has none; never blank.
     pub name: Option<String>,
     /// A filter is in the slot.
     pub imported: Option<bool>,
-    /// Kind of filter, as the receiver writes it, for example `ART`.
+    /// Kind of filter, as the receiver writes it, for example `ART`, without
+    /// spaces at the ends. `None` if the slot has none; never blank.
     pub kind: Option<String>,
 }
 
