@@ -1270,12 +1270,13 @@ impl Avr {
     }
 
     /// Reads all values again, in the way that fits. If the telnet connection
-    /// is open, it asks on telnet, as `Avr::telnet_refresh` does, and reads
-    /// over HTTP only what telnet does not report: the names of the zones, and
-    /// the dimmer, eco and auto standby if `TelnetConfig::query_groups` has
-    /// no `Device` group. If telnet is not open, it does what [`Avr::update`]
-    /// does, and then reads the settings over `AppCommand0300.xml` that the
-    /// start reads without telnet.
+    /// is open, it asks on telnet, as `Avr::telnet_refresh` does. On a
+    /// receiver with `AppCommand.xml`, it also reads over HTTP what telnet
+    /// does not report: the names of the zones, and the dimmer, eco and auto
+    /// standby if `TelnetConfig::query_groups` has no `Device` group. If
+    /// telnet is not open, it does what [`Avr::update`] does, and then reads
+    /// the settings over `AppCommand0300.xml` that the start reads without
+    /// telnet.
     ///
     /// Values from telnet arrive as events after the call returns. With
     /// telnet open both are tried, and the first error is returned. Use

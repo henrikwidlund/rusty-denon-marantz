@@ -142,12 +142,13 @@ pub struct TelnetConfig {
     /// `CommApiVers` 0301 or higher get checks, see
     /// [`Info::has_signal_check`](crate::Info::has_signal_check). The main
     /// zone counts as on when the state says so, for example after its power
-    /// line came. The video queries are left out while a video read waits
-    /// for its write or its answers. A query that was not answered three
-    /// times in a row is left out until a line for it comes. It must be above
-    /// [`TelnetConfig::answer_quiet`], so that a query usually counts as not
-    /// answered before the next check. A random wait of up to 0.5 s is added
-    /// to each time. `None` turns the checks off. The default is 5 s.
+    /// line came. The video queries are left out while a video read is due
+    /// or waits for its write or its answers. A query that was not answered
+    /// three times in a row is left out until a line for it comes. It must be
+    /// above [`TelnetConfig::answer_quiet`], so that a query usually counts as
+    /// not answered before the next check. A random wait of up to 0.5 s is
+    /// added to each wait before a check. `None` turns the checks off. The
+    /// default is 5 s.
     pub signal_check: Option<Duration>,
     /// The groups of queries that fill the state after a connect, in the order
     /// that they are sent. A group that is left out stays empty until the

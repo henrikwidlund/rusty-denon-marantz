@@ -154,7 +154,7 @@ let mut changes = avr.changes(); // subscribe before the start, so no change is 
 let mut started = avr.start().await?; // the zones are in the state when this returns
 
 avr.zone(Zone::Main)?.set_volume_db(-35.0).await?;
-let report = started.all_synced().await; // optional: wait for the telnet answers too
+let _report = started.all_synced().await; // optional: wait for the telnet answers too
 
 loop {
     match changes.recv().await {
@@ -225,6 +225,16 @@ The report lists the start queries that got no answer in
 - Queries that the library asks by itself, for example for a signal check, are
   not listed.
 
+### Close
+
+`avr.telnet_disconnect()` and `avr.heos_disconnect()` close the connections.
+They wait up to one second for the receiver to close its side, so that it does
+not lose the last command. `heos_disconnect` does not wait while a client from
+`HeosPlayer::client` is kept. Dropping the `Avr` closes them too, in the
+background, while the runtime runs. Call `Started::stop()` if the start still
+runs, then drop the `Started` value. The start task holds the `Avr` until it
+ends; with the `telnet` feature the `Started` value holds it too.
+
 ### What the receiver offers
 
 To decide what to show, ask `Info`:
@@ -265,9 +275,13 @@ avr.update_general_settings().await?; // language, firmware update, triggers
 avr.update_system_settings().await?;
 ```
 
-To read all values again, call `avr.refresh().await?`. If telnet is open, it
-asks on telnet and reads only the zone names over HTTP. If not, it reads
-everything over HTTP. Your code does not choose.
+To read the values again, call `avr.refresh().await?`. If telnet is open, it
+asks on telnet. On a receiver with `AppCommand.xml`, it also reads over HTTP
+what telnet does not report: the zone names, and the dimmer, eco and auto
+standby if `TelnetConfig::query_groups` has no `Device` group. If telnet is
+not open, it reads the zones over HTTP and then the
+[settings without telnet](#settings-without-telnet). The web interface pages
+have their own calls. Your code does not choose.
 
 ### Signal
 
@@ -412,6 +426,10 @@ The client keeps two connections: one for commands and one for events.
   waits longer after each refusal in a row. A refusal during `Heos::connect`
   can make the connect fail.
 - `HeosConfig` has the times.
+- `Heos::close` closes both connections and waits up to one second for the
+  device to close its side. On a shared `Heos`, `Heos::shutdown` closes them
+  without the wait. Dropping the `Heos` value closes them in the background,
+  while the runtime runs.
 
 The `denon-marantz-heos-proto` crate has the protocol without IO.
 
@@ -713,6 +731,10 @@ For `AvrBuilder::web_interface_config`, start from
 `HttpConfig::web_interface()`. For `DiscoveryConfig::http`, start from
 `HttpConfig::description()`.
 
+Each config has `check()`. `AvrBuilder::connect`, discovery and
+`Heos::connect_with` check the configs first and return an `InvalidConfig`
+error if a value is not valid.
+
 ### Settings without telnet
 
 When telnet is not connected, the start reads some settings over
@@ -873,8 +895,11 @@ mode does not answer are asked, but not waited for
 ends.
 
 The table lists the query groups in the order of `QueryGroup::DEFAULT_ORDER`.
-The counts are the queries for a Denon and for a Marantz receiver. Some queries
-are not sent:
+The counts are the queries for a Denon and for a Marantz receiver. The power
+query of the main zone (`ZM?`, or `PW?` on a receiver with one zone) is sent
+first after a connect and by `telnet_refresh` and `telnet_refresh_wait`. It is
+not in a group or in the counts. The start on a receiver with `AppCommand.xml`
+does not send it, because HTTP gives the power. Some queries are not sent:
 
 - A receiver from about 2016 lists its features in `Deviceinfo.xml`
   (`Info::features`). The queries of a feature that it does not list are not

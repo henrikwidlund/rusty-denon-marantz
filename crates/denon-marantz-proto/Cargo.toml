@@ -15,7 +15,8 @@ exclude = ["/tests", "/benches"]
 
 [features]
 # Serialize and Deserialize for the types that `denon-marantz` stores in `Info`,
-# and for `Source`, `ListedQuery`, `SamplingRate` and `PresetForm`.
+# and for `Source`, `ListedQuery`, `SamplingRate`, `PresetForm` and some other
+# value types.
 serde = ["dep:serde"]
 
 [dependencies]

@@ -21,6 +21,7 @@ Please do:
 
 - **DO** follow the style of the file you change, even if it differs from the general guidelines.
 - **DO** run `cargo fmt` and `cargo clippy` before you push.
+- **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for TCP connections. `clippy.toml` blocks the direct connect and write calls.
 - **DO** keep discussions focused. For a new topic, open a new issue.
 
 Please do not:
@@ -49,18 +50,22 @@ Describe breaking changes in the PR and explain why they are needed.
     - Follow [Commit Messages](#commit-messages).
 5. Add tests for your change, if applicable.
 6. Run these checks. CI runs them too, and more (other systems, the
-   minimum Rust version, an embedded build, coverage). CI runs
-   `cargo deny` and `cargo audit` when the dependencies change and once a
-   day. The checks:
+   minimum Rust version, an embedded build, a publish dry run, coverage with
+   at least 90 % of the lines). CI runs `cargo deny` and `cargo audit` when
+   the dependencies change and once a day. The checks:
     ```
     export RUSTFLAGS="-D warnings"
     cargo fmt --all --check
     cargo clippy --locked --workspace --all-targets --all-features
+    cargo clippy --locked -p denon-marantz-heos --all-targets
     cargo test --locked --workspace --all-features
+    cargo test --locked -p denon-marantz --test telnet logs_hide
+    cargo test --locked -p denon-marantz-heos --test client logs_hide
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
     RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features telnet,heos
     cargo deny check
     cargo audit
+    cargo audit --file fuzz/Cargo.lock
     for f in "" telnet http discovery mdns telnet,http serde http,serde heos telnet,heos; do
       cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
       cargo check --locked -p denon-marantz --no-default-features --features "$f"
@@ -137,7 +142,18 @@ only for a crate that exists, so the first release needs these steps:
 
 1. Do steps 1 to 3 above.
 2. Publish once by hand with a crates.io API token, from a clean checkout of
-   that commit on `main`: `cargo publish --locked --workspace`.
+   that commit on `main`. Do not store the token with `cargo login`, so that
+   no build code runs while the token is set. Run:
+    ```
+    cargo publish --dry-run --locked --workspace
+    read -rs TOKEN
+    CARGO_REGISTRY_TOKEN="$TOKEN" cargo publish --locked --workspace --no-verify
+    unset TOKEN
+    ```
+   crates.io limits how many new crates one account can publish in a short
+   time. If the publish stops there, wait, then publish each crate that is not
+   published yet the same way, with `-p <crate>` in place of `--workspace`, in
+   the order of the dependencies.
 3. On crates.io, add a trusted publisher to each of the six crates: owner
    `henrikwidlund`, repository `rusty-denon-marantz`, workflow `release.yml`,
    environment `release`.

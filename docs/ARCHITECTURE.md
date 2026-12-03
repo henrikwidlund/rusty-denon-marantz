@@ -35,8 +35,8 @@ flowchart TD
 2. `AvrBuilder::connect` reads `Deviceinfo.xml` and the device description
    over HTTP to find the kind of receiver, its HTTP port, brand and model.
    With `AvrBuilder::known` it sends no request.
-3. `Avr::start` reads the zones over HTTP. Telnet and the other HTTP reads
-   fill in the rest in the background.
+3. `Avr::start` reads the zones over HTTP. Telnet, the other HTTP reads and,
+   with the `heos` feature, HEOS fill in the rest in the background.
 4. Every receiver value goes through `Channels`, which keeps the `State` and
    sends a `Change` for each change. HEOS has its own state and its own
    changes.
@@ -96,7 +96,9 @@ flowchart LR
 
 ## Internals
 
-The README gives a short form of these parts of the telnet task.
+The README gives a short form of these parts:
+[Telnet queries](../README.md#telnet-queries),
+[Signal changes](../README.md#signal-changes) and [Close](../README.md#close).
 
 ### Subwoofer query
 
@@ -144,3 +146,23 @@ channels every `TelnetConfig::signal_check` (5 s, `None` turns it off).
   stay old.
 - A query that was not answered three times in a row is left out until a line
   for it comes.
+- The video queries are left out while a video read is due or waits for its
+  write or its answers.
+- A random wait of up to 0.5 s is added to each wait before a check.
+
+### Close and connect again
+
+Telnet and HEOS connect again by themselves after a lost connection. The wait
+grows after each failed try (`reconnect_min` to `reconnect_max` in
+`TelnetConfig` and `HeosConfig`). A lost connection is dropped at once,
+without `tcp::close`.
+
+A stop closes the connection with `tcp::close`: it shuts down the write side
+and reads until the receiver closes its side, for at most `CLOSE_LIMIT` (1 s).
+A socket that is closed with unread data sends a reset, and the receiver can
+then lose the last command. A stop comes from `Avr::telnet_disconnect`,
+`Avr::heos_disconnect`, `Heos::shutdown`, `Heos::close`, or the drop of an
+`Avr` or a `Heos`. The disconnect calls and `Heos::close` wait for the close,
+except `Avr::heos_disconnect` while a client from `HeosPlayer::client` is kept.
+A drop only tells the task to stop, and the task closes in the background while
+the runtime runs. `probe_tuner` closes its connection the same way.

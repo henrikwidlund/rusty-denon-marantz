@@ -50,7 +50,7 @@
 //!
 //! // Optional: wait until the start has read everything and the receiver has
 //! // answered the telnet queries (`basic_synced` does not wait for telnet).
-//! let report = started.all_synced().await;
+//! let _report = started.all_synced().await;
 //!
 //! loop {
 //!     match changes.recv().await {

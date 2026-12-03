@@ -9,6 +9,10 @@ Protocol for Denon and Marantz AV receivers.
 
 The crate does no I/O.
 
+Feature `serde`: `Serialize` and `Deserialize` for the types that
+`denon-marantz` stores in `Info`, and for `Source`, `ListedQuery`,
+`SamplingRate`, `PresetForm` and some other value types.
+
 Most users want the [`denon-marantz`](https://crates.io/crates/denon-marantz)
 crate, which runs this crate with tokio. It re-exports this crate as
 `denon_marantz::proto`.
