@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use denon_marantz_heos_proto::Failure;
+use denon_marantz_heos_proto::{ErrorCode, Failure};
 
 /// The rule of [`HeosConfig`](crate::HeosConfig) that
 /// [`Error::InvalidConfig`] names.
@@ -156,15 +156,31 @@ impl Error {
 
     /// Returns true if another try can work: the device did not answer in
     /// time or could not be reached, the connection ended before the answer,
-    /// the connection is not open now, or too many commands wait.
+    /// the connection is not open now, too many commands wait, or the device
+    /// answered that it is busy ([`ErrorCode::ProcessingPreviousCommand`] or
+    /// [`ErrorCode::TooManyCommands`]).
     #[must_use]
     pub const fn is_transient(&self) -> bool {
         self.is_timeout()
             || self.is_network()
-            || matches!(self, Self::NotConnected | Self::QueueFull)
+            || matches!(
+                self,
+                Self::NotConnected
+                    | Self::QueueFull
+                    | Self::Failed {
+                        failure: Failure {
+                            code: Some(
+                                ErrorCode::ProcessingPreviousCommand | ErrorCode::TooManyCommands
+                            ),
+                            ..
+                        },
+                        ..
+                    }
+            )
     }
 
-    /// Returns true if the device answered that the command failed.
+    /// Returns true if the device answered that the command failed, also if
+    /// it answered that it is busy, see [`Error::is_transient`].
     #[must_use]
     pub const fn is_rejected(&self) -> bool {
         matches!(self, Self::Failed { .. })
@@ -229,8 +245,6 @@ impl std::fmt::Display for FailureText<'_> {
 
 #[cfg(test)]
 mod tests {
-    use denon_marantz_heos_proto::ErrorCode;
-
     use super::*;
 
     #[test]
@@ -369,6 +383,34 @@ mod tests {
         assert!(!Error::QueueFull.is_not_connected());
         assert!(Error::InvalidConfig(ConfigRule::ZeroTime).is_invalid_config());
         assert!(!Error::NotConnected.is_invalid_config());
+    }
+
+    #[test]
+    fn a_busy_device_is_transient_and_rejected() {
+        let failed = |code| Error::Failed {
+            command: "player/play_next",
+            failure: Failure {
+                code,
+                text: "".into(),
+                system_code: None,
+            },
+        };
+        for code in [
+            ErrorCode::ProcessingPreviousCommand,
+            ErrorCode::TooManyCommands,
+        ] {
+            let error = failed(Some(code));
+            assert!(error.is_transient() && error.is_rejected(), "{error}");
+            assert!(!error.is_not_sent() && !error.is_timeout(), "{error}");
+        }
+        for code in [
+            None,
+            Some(ErrorCode::ResourceNotAvailable),
+            Some(ErrorCode::Other(13_000)),
+        ] {
+            let error = failed(code);
+            assert!(!error.is_transient() && error.is_rejected(), "{error}");
+        }
     }
 
     #[test]

@@ -112,9 +112,10 @@ impl<'a> Response<'a> {
         Ok(serde_json::from_str(payload)?)
     }
 
-    /// Total number of items from the `count` field of `get_queue` and
-    /// `browse`, or `None` if it is missing or not valid. For `browse`, 0 can
-    /// mean that the number is not known.
+    /// Total number of items from the `count` field, or `None` if it is
+    /// missing or not valid. The specification lists `count` only for browse
+    /// and search. Some receivers also send it for `get_queue`. For `browse`,
+    /// 0 can mean that the number is not known.
     #[must_use]
     pub fn count(&self) -> Option<u32> {
         self.message().parse_optional("count")
@@ -192,6 +193,15 @@ pub struct Failure<'a> {
     /// Error text. It can be empty.
     pub text: Cow<'a, str>,
     /// System error number, for [`ErrorCode::SystemError`].
+    ///
+    /// The specification lists these numbers, and its list is not complete:
+    /// - `-9`: the remote service got the action and returned an error.
+    /// - `-1061`: the user has not registered this service.
+    /// - `-1063`: the user is not logged in.
+    /// - `-1056`: user not found.
+    /// - `-1201`: general authentication error of the content services.
+    /// - `-1232`: user authorization error of the content services.
+    /// - `-1239`: parameters of the user account are not valid.
     pub system_code: Option<i32>,
 }
 

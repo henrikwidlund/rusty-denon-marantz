@@ -43,8 +43,10 @@ impl Controls {
     /// specification.
     ///
     /// Only some stations have fewer controls. An unknown source, a song, or a
-    /// station that the table has no entry for allows all controls. `AirPlay`
-    /// is a station of [`SourceId::LOCAL_MUSIC`] and allows all controls.
+    /// station that the table has no entry for allows all controls. Stations
+    /// of HEOS Favorites and HEOS History also allow all controls: the table
+    /// says that their controls depend on the playing service. `AirPlay` is a
+    /// station of [`SourceId::LOCAL_MUSIC`] and allows all controls.
     #[must_use]
     pub fn for_media(sid: Option<SourceId>, media_type: MediaType) -> Self {
         if media_type != MediaType::Station {

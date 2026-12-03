@@ -525,7 +525,8 @@ impl Error {
 
     /// Returns true if another try can work: the receiver could not be
     /// reached, the telnet connection is not open now and the task opens it
-    /// again, or too many lines wait. For HEOS, see
+    /// again, or too many lines wait. For HEOS, also a command that failed
+    /// because the device is busy, see
     /// [`heos::Error::is_transient`](denon_marantz_heos::Error::is_transient).
     #[must_use]
     pub const fn is_transient(&self) -> bool {
@@ -575,7 +576,8 @@ impl Error {
     }
 
     /// Returns true if the receiver answered that it did not do the request:
-    /// an HTTP error status, or a HEOS command that failed.
+    /// an HTTP error status, or a HEOS command that failed, also if it failed
+    /// because the device is busy, see [`Error::is_transient`].
     #[must_use]
     pub const fn is_rejected(&self) -> bool {
         self.is_status() || matches!(self.heos(), Some(error) if error.is_rejected())
@@ -887,7 +889,7 @@ mod tests {
     #[test]
     fn checks_look_into_heos_errors() {
         use denon_marantz_heos::Error as HeosError;
-        use denon_marantz_heos::proto::{Error as HeosProto, Failure};
+        use denon_marantz_heos::proto::{Error as HeosProto, ErrorCode, Failure};
         let timeout = |sent| HeosError::Timeout {
             request: "connect".to_owned(),
             limit: Duration::from_secs(1),
@@ -909,6 +911,14 @@ mod tests {
                 command: "player/play_next",
                 failure: Failure {
                     code: None,
+                    text: "".into(),
+                    system_code: None,
+                },
+            },
+            HeosError::Failed {
+                command: "player/play_next",
+                failure: Failure {
+                    code: Some(ErrorCode::ProcessingPreviousCommand),
                     text: "".into(),
                     system_code: None,
                 },
@@ -935,6 +945,7 @@ mod tests {
             None,
             Some("player/play_next"),
             None,
+            Some("player/play_next"),
             Some("player/play_next"),
             Some("player/get_players"),
             None,

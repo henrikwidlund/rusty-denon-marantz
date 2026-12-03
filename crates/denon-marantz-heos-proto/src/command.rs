@@ -14,7 +14,9 @@ const MAX_VOLUME_STEP: u8 = 10;
 
 /// A command to the CLI.
 ///
-/// Group membership, sign-in and service browsing are not here.
+/// Group membership, sign-in and service browsing are not here. Reboot,
+/// pretty JSON, save and move of queue items, set quick select, update check,
+/// playlists, add to queue and service options are also not here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Command<'a> {
