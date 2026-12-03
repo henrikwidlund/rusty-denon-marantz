@@ -19,8 +19,8 @@ use tokio::time::{Instant, timeout, timeout_at};
 use tracing::Instrument;
 
 use super::{
-    Info, Missing, UpdateMethod, definitions_body, read_appcommand, read_settings_request,
-    read_status_pages, settings_request,
+    Asked0300, Info, Missing, UpdateMethod, definitions_body, read_appcommand,
+    read_settings_request, read_status_pages,
 };
 use crate::channels::Channels;
 use crate::command::{ReadBits, Reads};
@@ -189,12 +189,11 @@ impl Request {
     fn useful(&self, reader: &Reader) -> bool {
         match self.reads {
             Reads::Tone => !reader.missing.tone_control.load(Ordering::Relaxed),
-            // A receiver can answer blank Audyssey values, which would clear
-            // the values that telnet reported.
-            Reads::Audyssey => {
+            // A receiver can answer blank Audyssey values or a blank HDMI
+            // output, which would clear the values that telnet reported.
+            Reads::Audyssey | Reads::HdmiOutput => {
                 !reader.missing.appcommand0300.load(Ordering::Relaxed) && !reader.telnet_open()
             }
-            Reads::HdmiOutput => !reader.missing.appcommand0300.load(Ordering::Relaxed),
             _ => true,
         }
     }
@@ -215,7 +214,7 @@ impl FollowUp {
         channels: &Channels,
         info: &Info,
         missing: &Arc<Missing>,
-        appcommand0300: &[Definition],
+        asked0300: Asked0300<'_>,
         #[cfg(feature = "telnet")] telnet: &Telnet,
     ) -> Result<Option<Self>, Error> {
         let Some(config) = config else {
@@ -228,13 +227,15 @@ impl FollowUp {
             channels: channels.clone(),
             zones: info.zones.clone().into_boxed_slice(),
             method: info.update_method,
-            audyssey: appcommand0300.contains(&appcommand::GET_AUDYSSEY),
-            hdmi_output: appcommand0300.contains(&appcommand::GET_OUTPUT_SETTINGS),
+            audyssey: asked0300.commands.contains(&appcommand::GET_AUDYSSEY),
+            hdmi_output: asked0300
+                .commands
+                .contains(&appcommand::GET_OUTPUT_SETTINGS),
             settings: [
-                (Reads::Settings, settings_request(info, SettingsPart::Fast)),
+                (Reads::Settings, asked0300.settings.get(SettingsPart::Fast)),
                 (
                     Reads::SlowSettings,
-                    settings_request(info, SettingsPart::Slow),
+                    asked0300.settings.get(SettingsPart::Slow),
                 ),
             ],
             missing: Arc::clone(missing),
@@ -346,7 +347,9 @@ async fn run(
             }
             match timeout(wait, queue.recv()).await {
                 Ok(Some(bits)) => wanted |= bits,
-                Ok(None) | Err(_) => break,
+                // The `Avr` is dropped: nobody reads the state.
+                Ok(None) => return,
+                Err(_) => break,
             }
         }
         tracing::debug!(wanted, "read after commands over HTTP");
@@ -567,5 +570,45 @@ mod tests {
         assert_eq!(late_settings(Reads::Source.bit() | settings), settings);
         assert_eq!(late_settings(Reads::Power.bit() | settings), 0);
         assert_eq!(late_settings(sound_mode), 0);
+    }
+
+    #[cfg(feature = "telnet")]
+    #[tokio::test]
+    async fn audyssey_and_hdmi_output_are_not_read_while_telnet_is_open() {
+        use crate::avr::MissingSources;
+        use crate::http::HttpConfig;
+        use denon_marantz_proto::ReceiverType;
+
+        let (status, telnet) = watch::channel(TelnetStatus::Disconnected);
+        let reader = Reader {
+            http: HttpClient::new("127.0.0.1", 80, HttpConfig::default()).unwrap(),
+            channels: Channels::new(State::new(true)),
+            zones: Box::new([Zone::Main]),
+            method: UpdateMethod::AppCommand,
+            audyssey: true,
+            hdmi_output: true,
+            settings: [(Reads::Settings, None), (Reads::SlowSettings, None)],
+            missing: Arc::new(Missing::new(
+                ReceiverType::AvrX2016,
+                None,
+                false,
+                MissingSources::default(),
+            )),
+            telnet,
+            brand: Brand::Denon,
+            telnet_groups: &[],
+            forget: Arc::new(AtomicBool::new(false)),
+        };
+        let on_0300 = |reads, commands| Request::on(Endpoint::AppCommand0300, reads, commands);
+        let audyssey = on_0300(Reads::Audyssey, &AUDYSSEY).unwrap();
+        let hdmi_output = on_0300(Reads::HdmiOutput, &HDMI_OUTPUT).unwrap();
+        let volume = Request::new(Reads::Volume, &VOLUME).unwrap();
+        for request in [&audyssey, &hdmi_output, &volume] {
+            assert!(request.useful(&reader), "{:?}", request.reads);
+        }
+        status.send_replace(TelnetStatus::Connected);
+        assert!(!audyssey.useful(&reader));
+        assert!(!hdmi_output.useful(&reader));
+        assert!(volume.useful(&reader));
     }
 }

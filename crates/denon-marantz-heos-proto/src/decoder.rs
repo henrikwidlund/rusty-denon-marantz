@@ -1,7 +1,8 @@
 //! Splits the HEOS byte stream into lines.
 
-/// Longest line that is kept. A longer line is dropped. A queue answer with
-/// 100 items is about 50 KiB.
+/// Longest line that is kept, in bytes. The `\r` at the end counts, the `\n`
+/// does not. A longer line is dropped. A queue answer with 100 items is about
+/// 50 KiB.
 const MAX_LINE: usize = 256 * 1024;
 
 /// Splits bytes from the CLI into lines that end with `\r\n`.

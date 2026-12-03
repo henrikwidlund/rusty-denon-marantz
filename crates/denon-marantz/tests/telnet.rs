@@ -8,30 +8,33 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    AVR_X_DIRAC_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO, FakeTelnet,
-    LOOPBACK_V6, LogBuffer, Reply, WAIT_LIMIT, appcommand0300_answer, assert_no_requests,
-    avr_x_receiver, avr_x_receiver_on, avr_x_receiver_with_info, avr_x_receiver_with_pages,
-    contains, count_lines, fake_builder, fake_group_queries, fake_receiver_gets,
-    output_settings_item, quick_follow_up, receiver_with_audyssey,
-    receiver_with_info_and_signal_answers, src, test_telnet_config, wait_until,
+    AUDIO_PAGE, AVR_X_DIRAC_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO,
+    CHANNEL_LEVELS_PAGE, DISTANCES_PAGE, FakeTelnet, LOOPBACK_V6, LogBuffer, Reply, TUNER_PAGE,
+    WAIT_LIMIT, appcommand0300_answer, assert_no_requests, avr_x_receiver, avr_x_receiver_on,
+    avr_x_receiver_with_info, avr_x_receiver_with_pages, contains, count_lines, fake_builder,
+    fake_group_queries, fake_receiver_gets, local_builder, output_settings_item, quick_follow_up,
+    receiver_with_audyssey, receiver_with_info_and_signal_answers, src, test_telnet_config,
+    wait_until,
 };
 use denon_marantz::{
     Argument, Ask, AskWait, Avr, AvrBuilder, Blocker, Command, ConfigRule, Error, Feature,
     PageStatus, Probe, Query, QueryGroup, QuerySet, SettingStatus, SkipReason, Source,
     TelnetConfig, TelnetEvent, TelnetStatus, Toggle, ToneBlocker,
 };
-use denon_marantz_proto::telnet::{Event, EventZone, group_queries, is_query_line, state_queries};
+use denon_marantz_proto::telnet::{
+    Event, EventZone, MAX_LINE_LEN, group_queries, is_query_line, state_queries,
+};
 use denon_marantz_proto::{
-    AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, AutoStandby, BluetoothOutputMode,
-    Brand, Channel, ChannelLevel, DabDrc, DabStationOrder, DeviceFeature, DeviceFeatures,
-    DigitalCodec, DimmerMode, DiracFilter, DynamicCompression, DynamicVolume, EcoMode,
-    FrontSpeakers, HdRadioBand, HdTuningMode, HdmiAudioDecode, HdmiOutput, HdmiUpscaler,
+    AUDIO_CHANNELS_PATH, AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, AutoStandby,
+    BluetoothOutputMode, Brand, Channel, ChannelLevel, DabDrc, DabStationOrder, DeviceFeature,
+    DeviceFeatures, DigitalCodec, DimmerMode, DiracFilter, DynamicCompression, DynamicVolume,
+    EcoMode, FrontSpeakers, HdRadioBand, HdTuningMode, HdmiAudioDecode, HdmiOutput, HdmiUpscaler,
     Illumination, InputMode, Mdax, MultiEq, MuteLevel, NoiseReduction, PanelLock, PictureMode,
     PliizHeightGain, Power, PowerOnVolume, PresetForm, ProLogicMode, ReceiverType,
     ReferenceLevelOffset, RemoteKey, RoomSize, Setting, Sleep, SoundModeGroup, SoundSettingValue,
     SpeakerPreset, SpecGeneration, SurroundBackMode, ToneLevel, Trigger, TunerBand, TunerBands,
-    TunerFrequency, TunerInfo, TunerMode, ValueRange, VideoProcessingMode, Volume, VolumeDisplay,
-    VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio,
+    TunerFrequency, TunerInfo, TunerMode, VIDEO_SIGNAL_PATH, ValueRange, VideoProcessingMode,
+    Volume, VolumeDisplay, VolumeMode, Zone, ZoneChannelMode, ZoneHdmiAudio,
 };
 use tokio::time::timeout;
 
@@ -50,18 +53,19 @@ fn start_order_config(port: u16) -> TelnetConfig {
     config
 }
 
-/// An `Avr` with a telnet connection to `telnet`.
+/// An `Avr` with a telnet connection to the port of `config`.
 async fn connected(config: TelnetConfig) -> (Avr, common::Fake) {
     connected_with_pause(config, Duration::ZERO).await
 }
 
-/// An `Avr` with a telnet connection to `telnet` and the pause after a command.
+/// An `Avr` with a telnet connection to the port of `config` and the pause
+/// after a command.
 async fn connected_with_pause(config: TelnetConfig, pause: Duration) -> (Avr, common::Fake) {
     connected_with(config, |builder| builder.background_pause(pause)).await
 }
 
-/// An `Avr` with a telnet connection to `telnet`, with `build` applied to
-/// its builder.
+/// An `Avr` with a telnet connection to the port of `config`, with `build`
+/// applied to its builder.
 async fn connected_with(
     config: TelnetConfig,
     build: impl FnOnce(AvrBuilder) -> AvrBuilder,
@@ -250,8 +254,7 @@ async fn a_connect_after_a_dropped_disconnect_opens_a_new_connection() {
     wait_until("the second connection", || telnet.connections() == 2).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(*avr.telnet_status().borrow(), TelnetStatus::Connected);
-    wait_until("the client to close", || telnet.closed_by_client() == 1).await;
-    assert_eq!(telnet.graceful(), 1);
+    telnet.assert_closes(1).await;
 }
 
 #[tokio::test]
@@ -268,8 +271,7 @@ async fn dropping_the_avr_after_a_dropped_disconnect_closes_gracefully() {
     }
     tokio::time::sleep(Duration::from_millis(10)).await;
     drop(avr);
-    wait_until("the client to close", || telnet.closed_by_client() == 1).await;
-    assert_eq!(telnet.graceful(), 1);
+    telnet.assert_closes(1).await;
 }
 
 #[tokio::test]
@@ -537,8 +539,7 @@ async fn disconnect_stops_the_task() {
 
     avr.telnet_disconnect().await;
     status_is(&avr, TelnetStatus::Disconnected).await;
-    wait_until("the client to close", || telnet.closed_by_client() == 1).await;
-    assert_eq!(telnet.graceful(), 1);
+    telnet.assert_closes(1).await;
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(
         telnet.connections(),
@@ -571,8 +572,7 @@ async fn dropping_the_avr_closes_the_connection() {
     })
     .await;
     drop(avr);
-    wait_until("the client to close", || telnet.closed_by_client() == 1).await;
-    assert_eq!(telnet.graceful(), 1);
+    telnet.assert_closes(1).await;
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(telnet.connections(), 1, "the task is gone");
     drop(http);
@@ -729,7 +729,7 @@ async fn assert_sent_after(telnet: &FakeTelnet, before: usize, expected: &[Strin
     assert_eq!(sent_lines(telnet)[before..], *expected);
 }
 
-/// A connection that fetched nothing at connect, and what it sent so far.
+/// An `Avr` with a connection that fetched nothing at connect.
 async fn connected_without_queries(telnet: &FakeTelnet) -> Avr {
     connected_without_queries_with(telnet, telnet_config(telnet.port)).await
 }
@@ -1478,8 +1478,11 @@ async fn too_many_waiting_commands_are_refused() {
         }
     }
     assert!(written <= 1, "{written} written");
-    // 256 wait at most.
-    assert!(full >= 300 - 256 - written, "{full} refused");
+    // 256 wait at most, and the queue is full before a send is refused.
+    assert!(
+        (300 - 256 - written..=300 - 256).contains(&full),
+        "{full} refused"
+    );
     assert_eq!(sends.len(), 300 - full - written);
 }
 
@@ -1680,7 +1683,9 @@ async fn nothing_is_sent_while_the_connection_is_not_open() {
 async fn invalid_commands_are_refused_before_anything_is_sent() {
     let telnet = FakeTelnet::start().await;
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
-    wait_until("the queries", || sent_lines(&telnet).len() >= 79).await;
+    // `ZM?` and the queries that fill the state.
+    let queries = 1 + current_state_queries().count();
+    wait_until("the queries", || sent_lines(&telnet).len() >= queries).await;
     for text in ["", "A\rMVUP", "A\nB"] {
         let error = avr
             .telnet_send(Zone::Main, Command::Raw(text))
@@ -2393,7 +2398,7 @@ async fn the_factory_reset_needs_the_last_key_once() {
     device.factory_reset(key).await.unwrap();
     wait_until("the reset", || !commands_sent(&telnet).is_empty()).await;
     assert_eq!(commands_sent(&telnet), ["SYRST"]);
-    // A key works once.
+    // The next reset needs a new key.
     let used = device.reset_key();
     device.factory_reset(used).await.unwrap();
     wait_until("the second reset", || commands_sent(&telnet).len() >= 2).await;
@@ -3312,12 +3317,6 @@ async fn setting_status_without_dirac_needs_no_filter_value() {
     );
 }
 
-const DISTANCES_PAGE: &[u8] =
-    include_bytes!("../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-speakers-distances.xml");
-const CHANNEL_LEVELS_PAGE: &[u8] = include_bytes!(
-    "../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-option-channel-levels.xml"
-);
-
 #[tokio::test]
 async fn the_channel_level_page_is_not_asked_for_while_dirac_art_is_active() {
     let receiver = avr_x_receiver().await;
@@ -3545,8 +3544,6 @@ async fn source_events_fill_the_source_list() {
 
 const NET_AUDIO_PAGE: &[u8] =
     include_bytes!("../../denon-marantz-proto/tests/data/xml/AVR-3312-formNetAudio_StatusXml.xml");
-const TUNER_PAGE: &[u8] =
-    include_bytes!("../../denon-marantz-proto/tests/data/xml/Own-formTuner_TunerXml-fm.xml");
 const HD_RADIO_PAGE: &[u8] =
     include_bytes!("../../denon-marantz-proto/tests/data/xml/Own-formTuner_HdXml-playing.xml");
 
@@ -3809,8 +3806,7 @@ async fn the_status_is_reset_when_the_avr_is_dropped_before_the_task_runs() {
         *status.borrow() == TelnetStatus::Disconnected
     })
     .await;
-    wait_until("the client to close", || telnet.closed_by_client() == 1).await;
-    assert_eq!(telnet.graceful(), 1);
+    telnet.assert_closes(1).await;
 }
 
 #[tokio::test]
@@ -3819,11 +3815,12 @@ async fn the_status_is_reset_when_the_avr_is_dropped_before_the_task_runs() {
     ignore = "a Windows loopback socket takes 16 MiB without blocking"
 )]
 async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
-    // A port that takes the connection and never reads, so a large write blocks.
+    // A port that takes the connection and never reads, so the writes block
+    // when the buffers are full.
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     // Accepted sockets keep the small buffer.
     socket.set_recv_buffer_size(4096).unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    socket.bind(common::LOOPBACK.parse().unwrap()).unwrap();
     let listener = socket.listen(1).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (written, first_bytes) = tokio::sync::oneshot::channel();
@@ -3847,32 +3844,48 @@ async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
             .unwrap(),
     );
     avr.telnet_connect().await.unwrap();
-    // More than the buffers of both sockets hold.
-    let huge = "A".repeat(16 * 1024 * 1024);
+    // Lines of the longest size, until the buffers of both sockets are full.
+    let line = "A".repeat(MAX_LINE_LEN - 1);
+    let sent = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let sender = tokio::spawn({
-        let avr = avr.clone();
-        async move { avr.telnet_send(Zone::Main, Command::Raw(&huge)).await }
+        let (avr, sent) = (avr.clone(), sent.clone());
+        async move {
+            loop {
+                if let Err(error) = avr.telnet_send(Zone::Main, Command::Raw(&line)).await {
+                    return error;
+                }
+                sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
     });
     timeout(WAIT_LIMIT, first_bytes)
         .await
         .expect("the write did not start")
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The write is blocked when no more lines are sent. Two checks in a
+    // row, so that one pause of the test process does not count.
+    let count = || sent.load(std::sync::atomic::Ordering::Relaxed);
+    timeout(WAIT_LIMIT, async {
+        let (mut before, mut same) = (count(), 0);
+        while same < 2 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let now = count();
+            same = if now == before { same + 1 } else { 0 };
+            before = now;
+        }
+    })
+    .await
+    .expect("the write did not block");
     assert!(!sender.is_finished());
 
     let stopped = std::time::Instant::now();
     avr.telnet_disconnect().await;
     assert!(stopped.elapsed() < Duration::from_secs(2));
-    // Part of the line was written.
-    let error = sender.await.unwrap().unwrap_err();
+    // The line that was blocked may be written in part.
+    let error = sender.await.unwrap();
     assert!(error.is_network() && !error.is_not_sent(), "{error:?}");
     holder.abort();
 }
-
-const VIDEO_PATH: &str = "/ajax/info/get_config?type=3";
-const CHANNELS_PATH: &str = "/ajax/info/get_config?type=2";
-const CHANNELS_PAGE: &[u8] =
-    include_bytes!("../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-audio-channels.xml");
 
 #[tokio::test]
 async fn repeated_group_requests_do_not_grow_the_queue() {
@@ -4269,11 +4282,11 @@ async fn the_answer_to_an_own_sound_mode_query_is_not_a_signal_hint() {
 async fn a_page_does_not_hide_the_next_telnet_event_with_the_old_value() {
     let telnet = FakeTelnet::start().await;
     let web = common::Fake::start(|seen| match seen.path.as_str() {
-        VIDEO_PATH => Reply::Body(
+        VIDEO_SIGNAL_PATH => Reply::Body(
             b"<Video><Resolution><Input>1080p60</Input><Output>1080p60</Output></Resolution></Video>"
                 .to_vec(),
         ),
-        CHANNELS_PATH => Reply::Body(CHANNELS_PAGE.to_vec()),
+        AUDIO_CHANNELS_PATH => Reply::Body(AUDIO_PAGE.to_vec()),
         _ => Reply::Status(404),
     })
     .await;
@@ -5014,7 +5027,7 @@ async fn probe_of_a_marantz_receiver_uses_its_texts() {
         .as_ref()
         .clone();
     info.brand = Brand::Marantz;
-    let avr = probe_avr(&telnet, Avr::builder("127.0.0.1").known(info)).await;
+    let avr = probe_avr(&telnet, local_builder().known(info)).await;
     main_zone_on_in_stereo(&telnet, &avr).await;
     let (probe, before) = run_probe(&telnet, &avr, &SILENT).await;
     assert!(probe.complete);
@@ -5023,4 +5036,13 @@ async fn probe_of_a_marantz_receiver_uses_its_texts() {
     let lines = &sent_lines(&telnet)[before..];
     assert!(lines.iter().any(|line| line == "MSSMART ?"));
     assert!(!lines.iter().any(|line| line == "MSQUICK ?"));
+}
+
+#[tokio::test]
+async fn is_telnet_connected_follows_the_connection() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    assert!(avr.is_telnet_connected());
+    avr.telnet_disconnect().await;
+    assert!(!avr.is_telnet_connected());
 }

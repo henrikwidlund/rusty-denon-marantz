@@ -54,9 +54,9 @@ impl<'a> Message<'a> {
         self.fields().any(|(name, _)| name == key)
     }
 
-    /// Parses a required field with [`FromStr`]. Spaces around it are ignored.
+    /// Parses a required field with [`FromStr`].
     pub(crate) fn parse<T: FromStr>(self, key: &'static str) -> Result<T, Error> {
-        self.parse_with(key, |value| value.trim().parse().ok())
+        self.parse_with(key, |value| value.parse().ok())
     }
 
     /// Parses a required `on` or `off` field.
@@ -76,14 +76,21 @@ impl<'a> Message<'a> {
         })
     }
 
-    /// Parses a required field with `parse`.
+    /// Parses an optional field with [`FromStr`]. Spaces around the value are
+    /// ignored. A missing or invalid value gives `None`.
+    pub(crate) fn parse_optional<T: FromStr>(self, key: &str) -> Option<T> {
+        self.get(key)?.trim().parse().ok()
+    }
+
+    /// Parses a required field with `parse`. Spaces around the value are
+    /// ignored. All parsers of required fields use this.
     pub(crate) fn parse_with<T>(
         self,
         key: &'static str,
         parse: impl FnOnce(&str) -> Option<T>,
     ) -> Result<T, Error> {
         let value = self.get(key).ok_or(Error::MissingField { field: key })?;
-        parse(&value).ok_or(Error::InvalidValue { field: key })
+        parse(value.trim()).ok_or(Error::InvalidValue { field: key })
     }
 }
 

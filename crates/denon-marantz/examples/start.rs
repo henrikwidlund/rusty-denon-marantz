@@ -124,6 +124,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("RESULT changes_while_listening={count}");
     print_state(&avr);
+    avr.telnet_disconnect().await;
+    #[cfg(feature = "heos")]
+    avr.heos_disconnect().await;
     Ok(())
 }
 

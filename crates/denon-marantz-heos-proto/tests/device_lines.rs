@@ -146,9 +146,10 @@ fn quick_selects() {
 
 #[test]
 fn play_state_and_progress() {
-    assert!(find("player/get_play_state").any(|response| {
-        PlayState::from_name(&response.message().get("state").unwrap()) == Some(PlayState::Play)
-    }));
+    assert!(
+        find("player/get_play_state")
+            .any(|response| { response.play_state() == Ok(Some(PlayState::Play)) })
+    );
 
     let progress = find("event/player_now_playing_progress").next().unwrap();
     assert!(matches!(

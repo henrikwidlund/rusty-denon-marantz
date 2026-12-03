@@ -234,6 +234,55 @@ fn invalid(document: &[u8], position: u64, what: &'static str) -> Error {
     }
 }
 
+/// Checks the body and returns the root element.
+pub(crate) fn root(body: &[u8]) -> Result<Child<'_>, Error> {
+    check_well_formed(body)?;
+    let root = Node::new(body)
+        .children()
+        .next()
+        .ok_or(Error::HtmlResponse)?;
+    if root.is("html") {
+        return Err(Error::HtmlResponse);
+    }
+    Ok(root)
+}
+
+/// Like [`root`], and the root element must be named `name`.
+pub(crate) fn named_root<'a>(body: &'a [u8], name: &'static str) -> Result<Child<'a>, Error> {
+    let root = root(body)?;
+    if root.is(name) {
+        Ok(root)
+    } else {
+        Err(Error::UnexpectedDocument { expected: name })
+    }
+}
+
+/// Number in the text of the child `name`.
+pub(crate) fn number<T: std::str::FromStr>(node: Node<'_>, name: &str) -> Option<T> {
+    node.child(name)
+        .and_then(|child| child.node().text())
+        .and_then(|text| text.trim().parse().ok())
+}
+
+/// The number of the child `name` as a switch: `1` is on and `2` is off.
+pub(crate) fn on_off_number(node: Node<'_>, name: &str) -> Option<bool> {
+    match number::<u8>(node, name)? {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+/// Reads the trimmed text of the child `name` with `read`, without a copy.
+pub(crate) fn child_with<T>(
+    node: Node<'_>,
+    name: &str,
+    read: impl FnOnce(&str) -> Option<T>,
+) -> Option<T> {
+    let text = node.child(name)?.node().text()?;
+    read(text.trim())
+}
+
 /// The text without white space at the start and the end. It does not
 /// allocate.
 pub(crate) fn trimmed(value: Cow<'_, str>) -> Cow<'_, str> {

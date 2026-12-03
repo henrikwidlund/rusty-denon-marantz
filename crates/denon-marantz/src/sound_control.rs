@@ -269,7 +269,8 @@ impl<'a> SoundControl<'a> {
 
     /// Sets the level of a speaker channel of the main zone. The receiver does
     /// not accept a change while a Dirac ART filter is active. Other Dirac
-    /// filters do not stop it.
+    /// filters do not stop it. The library does not check the filter: the
+    /// command is always sent.
     ///
     /// # Errors
     ///
@@ -283,8 +284,9 @@ impl<'a> SoundControl<'a> {
             .await
     }
 
-    /// Raises the level of a speaker channel of the main zone by 0.5 dB. Dirac
-    /// Live must be off for the receiver to accept a change.
+    /// Raises the level of a speaker channel of the main zone by 0.5 dB. The
+    /// rule of [`SoundControl::set_channel_volume`] for Dirac filters holds
+    /// here too.
     ///
     /// # Errors
     ///
@@ -293,8 +295,9 @@ impl<'a> SoundControl<'a> {
         self.channel_volume(ChannelVolumeCommand::Up(channel)).await
     }
 
-    /// Lowers the level of a speaker channel of the main zone by 0.5 dB. Dirac
-    /// Live must be off for the receiver to accept a change.
+    /// Lowers the level of a speaker channel of the main zone by 0.5 dB. The
+    /// rule of [`SoundControl::set_channel_volume`] for Dirac filters holds
+    /// here too.
     ///
     /// # Errors
     ///

@@ -32,6 +32,8 @@ pub enum Argument {
     QuickSelect,
     /// The auto standby time of a zone.
     AutoStandby,
+    /// The minutes of the sleep timer of a zone.
+    SleepTimer,
     /// The number of a tuner preset.
     TunerPreset,
     /// A multicast channel of HD Radio.
@@ -115,6 +117,7 @@ impl Argument {
             Self::MainZoneTone => "main zone bass or treble",
             Self::QuickSelect => "quick select",
             Self::AutoStandby => "auto standby",
+            Self::SleepTimer => "sleep timer",
             Self::TunerPreset => "tuner preset",
             Self::HdMulticastChannel => "HD Radio multicast channel",
             Self::NetworkAudioPreset => "network audio preset",
@@ -161,9 +164,10 @@ impl fmt::Display for Argument {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// Text for a command is empty or has a control character. A carriage
-    /// return would end the command and start a new one.
-    #[error("command text is empty or contains a control character")]
+    /// Text for a command is empty or has a control character: a carriage
+    /// return would end the command and start a new one. Or the telnet
+    /// command is longer than [`MAX_LINE_LEN`](crate::telnet::MAX_LINE_LEN).
+    #[error("command text is empty, too long or contains a control character")]
     InvalidCommandText,
     /// The source has no known telnet name, so it cannot be selected on
     /// telnet, for example [`Source::AirPlay`](crate::Source::AirPlay).
@@ -180,7 +184,7 @@ pub enum Error {
     /// The brand or the zone of the receiver has no such remote key.
     #[error("the receiver has no such remote key")]
     UnsupportedKey,
-    /// The setting exists for zone 2 and zone 3 only.
+    /// The zone does not have the setting.
     #[error("the setting is not available for this zone")]
     UnsupportedZone,
     /// A device description is not from a supported receiver.
@@ -189,6 +193,10 @@ pub enum Error {
     /// The name of an XML element is not valid.
     #[error("XML element name is not valid")]
     InvalidName,
+    /// The commands of one `AppCommand` request are not all for the same
+    /// endpoint.
+    #[error("the commands of the request have different endpoints")]
+    MixedEndpoints,
     /// A document is not valid XML or has a DTD.
     #[error("invalid XML ({what}) at byte {position}, document starts with {start}")]
     InvalidXml {
@@ -226,7 +234,8 @@ pub enum Error {
 }
 
 impl Error {
-    /// Returns true if the error comes from text that the caller gave.
+    /// Returns true if the error comes from a value that the caller gave:
+    /// text, a number, a source, a key, a zone or a list of commands.
     #[must_use]
     pub const fn is_invalid_input(&self) -> bool {
         matches!(
@@ -234,6 +243,7 @@ impl Error {
             Self::InvalidCommandText
                 | Self::NoTelnetSource
                 | Self::InvalidName
+                | Self::MixedEndpoints
                 | Self::ValueOutOfRange { .. }
                 | Self::UnsupportedKey
                 | Self::UnsupportedZone

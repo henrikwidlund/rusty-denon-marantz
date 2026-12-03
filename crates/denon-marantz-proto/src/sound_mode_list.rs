@@ -15,6 +15,10 @@ code_enum! {
     }
 }
 
+/// Most sound modes of a list that are kept. A receiver has less than 100,
+/// and a mode that comes after this is ignored.
+const MAX_MODES: usize = 256;
+
 /// One sound mode that the receiver offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundModeEntry {
@@ -155,11 +159,7 @@ impl SoundModeList {
         let rest = parameter.strip_prefix("SMLALL ")?.trim_end();
         if is_end(rest) {
             let list = mem::take(&mut self.pending);
-            if list.is_empty() || list == self.modes {
-                return Some(false);
-            }
-            self.modes = list;
-            return Some(true);
+            return Some(!list.is_empty() && crate::shared::set(&mut self.modes, list));
         }
         if let Some(entry) = parse_entry(rest) {
             // The same place again means that a new list has started, and the
@@ -171,7 +171,9 @@ impl SoundModeList {
             {
                 self.pending.clear();
             }
-            self.pending.push(entry);
+            if self.pending.len() < MAX_MODES {
+                self.pending.push(entry);
+            }
         }
         Some(false)
     }
@@ -245,6 +247,17 @@ mod tests {
         );
         let names: Vec<_> = list.as_slice().iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, ["Stereo", "Jazz Club"]);
+    }
+
+    #[test]
+    fn the_number_of_modes_is_limited() {
+        let mut list = SoundModeList::default();
+        for index in 0..MAX_MODES + 50 {
+            list.apply_op(&format!("SMLALL MOV{index:03}Mode {index}"));
+        }
+        assert_eq!(list.apply_op("SMLALL END"), Some(true));
+        assert_eq!(list.as_slice().len(), MAX_MODES);
+        assert_eq!(list.as_slice()[MAX_MODES - 1].name, "Mode 255");
     }
 
     #[test]

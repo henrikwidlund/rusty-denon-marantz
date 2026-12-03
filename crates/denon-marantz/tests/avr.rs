@@ -6,11 +6,12 @@
 mod common;
 
 use common::{
-    AUDIO_INFO_ONLY_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, Fake, LogBuffer, Reply,
-    UPDATE_ANSWER, appcommand0300_answer, appcommand0300_item, appcommand0300_requests,
-    avr_x_receiver, avr_x_receiver_with_info, fake_builder, friendly_name_answer,
-    is_friendly_name_request, output_settings_item, receiver_with_audyssey,
-    receiver_with_blank_ids, receiver_with_info_and_signal_answers,
+    AUDIO_INFO_ONLY_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, CHANNEL_LEVELS_PAGE,
+    DISTANCES_PAGE, Fake, LogBuffer, OLD_STATUS, OLD_ZONE_PAGE, Reply, UPDATE_ANSWER,
+    appcommand0300_answer, appcommand0300_item, appcommand0300_requests, avr_x_receiver,
+    avr_x_receiver_with_info, avr_x_receiver_without_appcommand, fake_builder,
+    friendly_name_answer, is_friendly_name_request, local_builder, output_settings_item,
+    receiver_with_audyssey, receiver_with_blank_ids, receiver_with_info_and_signal_answers,
     receiver_with_info_that_refuses_tone_control, receiver_with_signal_answers, src,
     test_http_config, web_interface_with_pages,
 };
@@ -22,12 +23,6 @@ use denon_marantz_proto::{
     ReceiverType, SettingsGroup, Source, ToneLevel, Volume, Zone, setting_names,
 };
 
-const OLD_STATUS: &[u8] = include_bytes!(
-    "../../denon-marantz-proto/tests/data/xml/AVR-3313-formMainZone_MainZoneXmlStatus.xml"
-);
-const OLD_ZONE_PAGE: &[u8] = include_bytes!(
-    "../../denon-marantz-proto/tests/data/xml/AVR-3313-formMainZone_MainZoneXml.xml"
-);
 const OLD_ZONE2_STATUS: &[u8] = include_bytes!(
     "../../denon-marantz-proto/tests/data/xml/AVR-3313-formZone2_Zone2XmlStatus.xml"
 );
@@ -202,17 +197,7 @@ async fn zone_pages_use_the_zone_name() {
 
 #[tokio::test]
 async fn avr_x_without_appcommand_uses_status_pages() {
-    let fake = Fake::start(|seen| {
-        let path = seen.path.split('?').next().unwrap_or_default();
-        match path {
-            "/goform/Deviceinfo.xml" => Reply::Body(AVR_X_INFO.to_vec()),
-            // `AppCommand.xml` is not found: the wildcard answers 404.
-            "/goform/formMainZone_MainZoneXmlStatus.xml" => Reply::Body(OLD_STATUS.to_vec()),
-            "/goform/formMainZone_MainZoneXml.xml" => Reply::Body(OLD_ZONE_PAGE.to_vec()),
-            _ => Reply::Status(404),
-        }
-    })
-    .await;
+    let fake = avr_x_receiver_without_appcommand().await;
     let avr = connect(&fake, ReceiverType::AvrX).await.unwrap();
     assert_eq!(avr.info().receiver_type, ReceiverType::AvrX);
     assert_eq!(avr.info().update_method, UpdateMethod::StatusPages);
@@ -388,8 +373,7 @@ async fn description_is_tried_again_unless_it_timed_out() {
 #[tokio::test]
 async fn nothing_answering_is_an_error() {
     let port = common::CLOSED_PORT;
-    let error = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
+    let error = local_builder()
         .probes(&[(ReceiverType::AvrX, port)])
         .description_port(port)
         .connect()
@@ -522,11 +506,6 @@ async fn update_reads_tone_control(receiver_type: ReceiverType) {
     assert_eq!(state.zone(Zone::Main).power, Some(Power::On));
 }
 
-const DISTANCES_PAGE: &[u8] =
-    include_bytes!("../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-speakers-distances.xml");
-const CHANNEL_LEVELS_PAGE: &[u8] = include_bytes!(
-    "../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-option-channel-levels.xml"
-);
 const BASS_PAGE: &[u8] =
     include_bytes!("../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-speakers-bass.xml");
 const CROSSOVERS_PAGE: &[u8] =
@@ -1356,8 +1335,7 @@ async fn an_update_that_is_refused_with_tone_control_drops_it() {
     assert_eq!(update_sizes(&fake), [13, 12, 12]);
     assert!(avr.missing_sources().tone_control);
     // A new connection with the stored sources does not ask it.
-    let avr = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
+    let avr = local_builder()
         .known(avr.info().as_ref().clone())
         .missing(avr.missing_sources())
         .connect()
@@ -1449,12 +1427,7 @@ async fn known_values_connect_without_a_request() {
         .as_ref()
         .clone();
     let before = fake.seen.lock().unwrap().len();
-    let avr = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
-        .known(info.clone())
-        .connect()
-        .await
-        .unwrap();
+    let avr = local_builder().known(info.clone()).connect().await.unwrap();
     assert_eq!(fake.seen.lock().unwrap().len(), before);
     assert_eq!(*avr.info(), info);
     // The receiver gives the same values.
@@ -1471,12 +1444,7 @@ async fn known_values_keep_the_firmware_and_the_absent_values() {
         .as_ref()
         .clone();
     info.absent = QuerySet::EMPTY.with(Query::AudioDelay);
-    let avr = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
-        .known(info.clone())
-        .connect()
-        .await
-        .unwrap();
+    let avr = local_builder().known(info.clone()).connect().await.unwrap();
     assert!(!avr.info().offers(Query::AudioDelay));
     let firmware = avr.firmware();
     assert_eq!(firmware.description.as_deref(), Some("1.544.240"));
@@ -1484,8 +1452,7 @@ async fn known_values_keep_the_firmware_and_the_absent_values() {
     // The description is not read again: the stored values stay.
     assert_eq!(avr.verify().await.unwrap(), None);
     // The builder value replaces the known one.
-    let avr = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
+    let avr = local_builder()
         .known(info)
         .absent(QuerySet::EMPTY)
         .connect()
@@ -1504,12 +1471,7 @@ async fn verify_logs_in_the_avr_span() {
         .info()
         .as_ref()
         .clone();
-    let avr = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
-        .known(info)
-        .connect()
-        .await
-        .unwrap();
+    let avr = local_builder().known(info).connect().await.unwrap();
     let before = logs.line_count();
     avr.verify().await.unwrap();
     // The span of this `Avr`, not the one of the first connect.
@@ -1536,12 +1498,7 @@ async fn verify_gives_the_values_that_changed() {
     old.zones = vec![Zone::Main];
     old.zone_count = Some(1);
     old.host = "not used".to_owned();
-    let avr = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
-        .known(old)
-        .connect()
-        .await
-        .unwrap();
+    let avr = local_builder().known(old).connect().await.unwrap();
     // The host of the builder wins.
     assert_eq!(avr.info().host, "127.0.0.1");
     // The result has the set of `set_absent`.
@@ -1563,12 +1520,7 @@ async fn verify_keeps_what_only_the_description_gives() {
     let mut known = info.clone();
     known.model_name = Some("Stored model".to_owned());
     known.serial_number = None;
-    let avr = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
-        .known(known)
-        .connect()
-        .await
-        .unwrap();
+    let avr = local_builder().known(known).connect().await.unwrap();
     assert_eq!(avr.verify().await.unwrap(), None);
 }
 
@@ -1582,14 +1534,10 @@ async fn verify_reports_a_receiver_that_does_not_answer() {
         .as_ref()
         .clone();
     // Nothing listens on this port.
-    info.port = 9;
-    let avr = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
-        .known(info)
-        .connect()
-        .await
-        .unwrap();
-    assert!(avr.verify().await.is_err());
+    info.port = common::CLOSED_PORT;
+    let avr = local_builder().known(info).connect().await.unwrap();
+    let error = avr.verify().await.unwrap_err();
+    assert!(error.is_network() && error.is_not_sent(), "{error:?}");
 }
 
 #[tokio::test]
@@ -1603,12 +1551,7 @@ async fn verify_does_not_report_a_device_information_that_fails() {
         .clone();
     let failing = Fake::start(|_| Reply::Status(500)).await;
     info.port = failing.port;
-    let avr = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
-        .known(info)
-        .connect()
-        .await
-        .unwrap();
+    let avr = local_builder().known(info).connect().await.unwrap();
     assert!(matches!(avr.verify().await, Err(Error::NothingRead)));
 }
 

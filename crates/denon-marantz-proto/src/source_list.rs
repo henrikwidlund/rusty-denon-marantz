@@ -4,6 +4,7 @@
 
 use crate::MAX_SOURCES;
 use crate::input_pages::{InputAssignment, SourceNameEntry, SourceNames};
+use crate::shared::{set, set_text};
 use crate::source::Source;
 
 /// One input source.
@@ -149,11 +150,7 @@ impl SourceList {
     /// Sets if the source with the name `source` is in use. Returns true if
     /// the list changed.
     pub(crate) fn set_in_use(&mut self, source: &str, in_use: bool) -> bool {
-        self.source_named(source, |info| {
-            let changed = info.in_use != Some(in_use);
-            info.in_use = Some(in_use);
-            changed
-        })
+        self.source_named(source, |info| set(&mut info.in_use, Some(in_use)))
     }
 
     /// Stores the physical inputs of the sources of the input assign page.
@@ -279,21 +276,6 @@ fn split_code(text: &str) -> Option<(&str, &str)> {
         None => text.split_once(' ')?,
     };
     (!code.is_empty()).then_some((code, rest))
-}
-
-/// Replaces the text. Returns true if it was different.
-fn set_text(slot: &mut Option<String>, value: Option<&str>) -> bool {
-    if slot.as_deref() == value {
-        return false;
-    }
-    match (slot.as_mut(), value) {
-        (Some(buffer), Some(value)) => {
-            buffer.clear();
-            buffer.push_str(value);
-        }
-        (_, value) => *slot = value.map(str::to_owned),
-    }
-    true
 }
 
 #[cfg(test)]

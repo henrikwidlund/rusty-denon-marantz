@@ -3,23 +3,16 @@
 /// A value of a page. A page can leave a value out, and a state keeps its
 /// value then. That is not the same as a value that is empty or has no
 /// signal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Reading<T> {
     /// The page does not have the value.
+    #[default]
     Absent,
     /// The page has the value, and it is empty or has no signal.
     Empty,
     /// The page has the value.
     Value(T),
-}
-
-// Not derived: a derive would need `T: Default`.
-#[allow(clippy::derivable_impls)]
-impl<T> Default for Reading<T> {
-    fn default() -> Self {
-        Self::Absent
-    }
 }
 
 impl<T> Reading<T> {
@@ -47,12 +40,7 @@ impl<T: Copy + PartialEq> Reading<T> {
             Self::Empty => None,
             Self::Value(value) => Some(value),
         };
-        if *slot == value {
-            false
-        } else {
-            *slot = value;
-            true
-        }
+        crate::shared::set(slot, value)
     }
 }
 
@@ -65,23 +53,7 @@ impl Reading<String> {
             Self::Empty => None,
             Self::Value(value) => Some(value.as_str()),
         };
-        match (slot.as_mut(), value) {
-            (Some(current), Some(value)) if current == value => false,
-            (Some(current), Some(value)) => {
-                current.clear();
-                current.push_str(value);
-                true
-            }
-            (None, Some(value)) => {
-                *slot = Some(value.to_owned());
-                true
-            }
-            (Some(_), None) => {
-                *slot = None;
-                true
-            }
-            (None, None) => false,
-        }
+        crate::shared::set_text(slot, value)
     }
 
     /// Reads the text as another value. A text that is not known is

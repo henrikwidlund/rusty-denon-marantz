@@ -107,27 +107,32 @@ impl<'a> Response<'a> {
             return None;
         }
 
-        let (mut location, mut target, mut usn, mut server) = (None, None, None, None);
-        let mut alive = false;
+        let (mut location, mut target, mut usn, mut server, mut nts) =
+            (None, None, None, None, None);
         for line in lines.take_while(|line| !line.trim().is_empty()) {
             let Some((name, value)) = line.split_once(':') else {
                 continue;
             };
             let value = value.trim();
-            let slot = match name.trim().to_ascii_uppercase().as_str() {
-                "LOCATION" => &mut location,
-                "ST" | "NT" => &mut target,
-                "USN" => &mut usn,
-                "SERVER" => &mut server,
-                "NTS" => {
-                    alive = value.eq_ignore_ascii_case("ssdp:alive");
-                    continue;
-                }
-                _ => continue,
+            let name = name.trim();
+            let is = |header: &str| name.eq_ignore_ascii_case(header);
+            let slot = if is("LOCATION") {
+                &mut location
+            } else if is("ST") || is("NT") {
+                &mut target
+            } else if is("USN") {
+                &mut usn
+            } else if is("SERVER") {
+                &mut server
+            } else if is("NTS") {
+                &mut nts
+            } else {
+                continue;
             };
             // The first header of a name counts.
             slot.get_or_insert(value);
         }
+        let alive = nts.is_some_and(|value| value.eq_ignore_ascii_case("ssdp:alive"));
         if is_notification && !alive {
             return None;
         }
@@ -277,6 +282,9 @@ mod tests {
     fn other_datagrams_are_not_answers() {
         let leaving = "NOTIFY * HTTP/1.1\r\nNT: upnp:rootdevice\r\nNTS: ssdp:byebye\r\n\
             LOCATION: http://10.0.0.5/d.xml\r\n\r\n";
+        // The first header of a name counts.
+        let leaving_first = "NOTIFY * HTTP/1.1\r\nNTS: ssdp:byebye\r\nNTS: ssdp:alive\r\n\
+            LOCATION: http://10.0.0.5/d.xml\r\n\r\n";
         let no_nts = "NOTIFY * HTTP/1.1\r\nLOCATION: http://10.0.0.5/d.xml\r\n\r\n";
         let search = std::str::from_utf8(SearchTarget::All.request()).unwrap();
         let not_found = "HTTP/1.1 404 Not Found\r\nLOCATION: http://10.0.0.5/d.xml\r\n\r\n";
@@ -286,6 +294,7 @@ mod tests {
         let late = "HTTP/1.1 200 OK\r\n\r\nLOCATION: http://10.0.0.5/d.xml\r\n";
         for text in [
             leaving,
+            leaving_first,
             no_nts,
             search,
             not_found,

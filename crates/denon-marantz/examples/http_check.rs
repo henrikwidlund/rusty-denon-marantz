@@ -24,10 +24,10 @@
 //!
 //! - `effects`: mute, the volume by one step, the source, the sound mode, bass,
 //!   Dynamic EQ and all zone stereo, one after the other. Telnet shows what
-//!   happened.
+//!   happened. The mute is skipped if the receiver is muted.
 //! - `http-effects`: mute, volume, source and sound mode, without telnet. The
 //!   state changes by the read after the command, so the time is the time of
-//!   that read.
+//!   that read. The mute is skipped if the receiver is muted.
 //! - `rate INTERVAL_MS COUNT`: `COUNT` commands, one each `INTERVAL_MS`, as
 //!   volume up and down in turns, so the volume is never more than one step off.
 //!   `INTERVAL_MS` is above 0, and `COUNT` up to 100000.
@@ -195,9 +195,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let report = started.basic_synced().await;
     println!("RESULT telnet={:?}", report.telnet);
     if telnet && !matches!(report.telnet, TelnetStart::Open) {
+        disconnect(&avr).await;
         return Err("telnet is needed to see what the commands did".into());
     }
-    let original = original(&avr.snapshot()).ok_or("the receiver did not report its values")?;
+    let Some(original) = original(&avr.snapshot()) else {
+        disconnect(&avr).await;
+        return Err("the receiver did not report its values".into());
+    };
     println!(
         "RESULT original volume_db={} muted={} source={:?} sound_mode={:?}",
         original.volume.db(),
@@ -256,7 +260,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await;
     }
+    disconnect(&avr).await;
     result
+}
+
+/// Closes the connections that the start opened.
+async fn disconnect(avr: &Avr) {
+    avr.telnet_disconnect().await;
+    #[cfg(feature = "heos")]
+    avr.heos_disconnect().await;
 }
 
 fn original(state: &State) -> Option<Original> {
@@ -298,7 +310,10 @@ async fn queries(host: &str) -> Result<(), Box<dyn std::error::Error>> {
     let avr = Avr::builder(host).connect().await?;
     avr.telnet_connect().await?;
     let begin = Instant::now();
-    avr.telnet_send(Zone::Main, Command::Raw(query)).await?;
+    if let Err(error) = avr.telnet_send(Zone::Main, Command::Raw(query)).await {
+        avr.telnet_disconnect().await;
+        return Err(error.into());
+    }
     let answer = wait_for(&avr, |s| s.device().all_zone_stereo.is_some()).await;
     let value = avr.snapshot().device().all_zone_stereo;
     println!(
@@ -386,15 +401,21 @@ async fn effects(
     let volume = |s: &State| s.zone(Zone::Main).volume.map(Volume::db);
     let up = volume(&avr.snapshot()).unwrap_or_default() + 0.5;
     let at = original.volume.db();
-    effect(
-        avr,
-        "mute",
-        Command::Mute(!original.muted),
-        Command::Mute(original.muted),
-        |s| s.zone(Zone::Main).muted == Some(!original.muted),
-        |s| s.zone(Zone::Main).muted == Some(original.muted),
-    )
-    .await;
+    // The mute effect turns the mute on and then off. A receiver that is
+    // muted stays muted.
+    if original.muted {
+        println!("RESULT effect mute: skipped, the receiver is muted");
+    } else {
+        effect(
+            avr,
+            "mute",
+            Command::Mute(true),
+            Command::Mute(false),
+            |s| s.zone(Zone::Main).muted == Some(true),
+            |s| s.zone(Zone::Main).muted == Some(false),
+        )
+        .await;
+    }
     effect(
         avr,
         "volume up",
@@ -531,7 +552,8 @@ fn percentile(sorted: &[f64], part: f64) -> f64 {
 }
 
 /// Sends `count` commands, one each `every`, volume up and down in turns.
-/// Returns the time of each send in milliseconds, and the number of errors.
+/// Stops at `deadline` if there is one. Prints the times of the sends in
+/// milliseconds and the number of errors.
 async fn rate(
     avr: &Avr,
     every: Duration,
@@ -712,8 +734,9 @@ async fn power(avr: &Avr) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Sends two source commands, the second one `delay` after the first, while the
-/// receiver still switches. Says which source the receiver ends on.
+/// Sends two source commands, the second one a short time after the first,
+/// while the receiver still switches. Says which source the receiver ends on.
+/// It does this once for each of a list of delays.
 async fn switch(
     avr: &Avr,
     original: &Original,

@@ -1,4 +1,5 @@
-//! A fake receiver: a small HTTP server that answers with what a test says.
+//! Fake receivers for tests: an HTTP server, a telnet port and an SSDP port.
+//! They answer with what a test says.
 
 #![allow(dead_code)] // Each test file uses a part of this.
 #![allow(clippy::unwrap_used, reason = "test code")]
@@ -7,7 +8,7 @@
     reason = "fake receivers write and close without the shared helpers"
 )]
 
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,12 +21,35 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 
+#[path = "../../../denon-marantz-heos/tests/common/closes.rs"]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
+)]
+mod closes;
+#[path = "../../../denon-marantz-heos/tests/common/local.rs"]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
+)]
+mod local;
+#[path = "../../../denon-marantz-heos/tests/common/logs.rs"]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
+)]
+mod logs;
 #[path = "../../../denon-marantz-heos/tests/common/wait.rs"]
 #[allow(
     clippy::duplicate_mod,
     reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
 )]
 mod wait;
+use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
+#[allow(unused_imports, reason = "each test file uses a part of this")]
+pub(crate) use local::{CLOSED_PORT, LOOPBACK, LOOPBACK_V6};
+#[allow(unused_imports, reason = "each test file uses a part of this")]
+pub(crate) use logs::LogBuffer;
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use wait::{WAIT_LIMIT, wait_until};
 
@@ -111,7 +135,6 @@ pub(crate) enum Reply {
 }
 
 pub(crate) struct Fake {
-    pub(crate) addr: SocketAddr,
     pub(crate) port: u16,
     pub(crate) seen: Arc<Mutex<Vec<Seen>>>,
     pub(crate) connections: Arc<AtomicUsize>,
@@ -128,7 +151,7 @@ impl Fake {
         handler: impl Fn(&Seen) -> Reply + Send + Sync + 'static,
     ) -> Self {
         let listener = TcpListener::bind(bind).await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let connections = Arc::new(AtomicUsize::new(0));
         let handler = Arc::new(handler);
@@ -143,8 +166,7 @@ impl Fake {
             }
         });
         Self {
-            addr,
-            port: addr.port(),
+            port,
             seen,
             connections,
         }
@@ -261,17 +283,30 @@ async fn read_request(socket: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<Se
 // ---------------------------------------------------------------------------
 // A receiver for `Avr`
 
-/// The address that the fakes listen on.
-pub(crate) const LOOPBACK: &str = "127.0.0.1:0";
-
-/// The IPv6 address that the fakes can listen on.
-pub(crate) const LOOPBACK_V6: &str = "[::1]:0";
-
 pub(crate) const DESCRIPTION: &[u8] =
     include_bytes!("../../../denon-marantz-proto/tests/data/xml/AVR-X1600H-description.xml");
 pub(crate) const AVR_X_INFO: &[u8] =
     b"<Device_Info><CommApiVers>0301</CommApiVers><ModelName>AVC-X3700H</ModelName>\
     <DeviceZones>2</DeviceZones><MacAddress>0123456789AB</MacAddress></Device_Info>";
+/// Status pages of the main zone of an older receiver.
+pub(crate) const OLD_STATUS: &[u8] = include_bytes!(
+    "../../../denon-marantz-proto/tests/data/xml/AVR-3313-formMainZone_MainZoneXmlStatus.xml"
+);
+pub(crate) const OLD_ZONE_PAGE: &[u8] = include_bytes!(
+    "../../../denon-marantz-proto/tests/data/xml/AVR-3313-formMainZone_MainZoneXml.xml"
+);
+/// Pages of the web interface.
+pub(crate) const DISTANCES_PAGE: &[u8] = include_bytes!(
+    "../../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-speakers-distances.xml"
+);
+pub(crate) const CHANNEL_LEVELS_PAGE: &[u8] = include_bytes!(
+    "../../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-option-channel-levels.xml"
+);
+pub(crate) const AUDIO_PAGE: &[u8] =
+    include_bytes!("../../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-audio-channels.xml");
+/// A status page of the tuner on FM 87.50 MHz.
+pub(crate) const TUNER_PAGE: &[u8] =
+    include_bytes!("../../../denon-marantz-proto/tests/data/xml/Own-formTuner_TunerXml-fm.xml");
 /// The device information of a receiver that lists the settings queries
 /// of `AppCommand0300.xml` and no signal queries.
 pub(crate) const AVR_X_SETTINGS_INFO: &[u8] =
@@ -479,6 +514,22 @@ pub(crate) fn zone_names_with_device_answer() -> Vec<u8> {
 /// An AVR-X receiver that has all the pages.
 pub(crate) async fn avr_x_receiver() -> Fake {
     avr_x_receiver_with_info(AVR_X_INFO).await
+}
+
+/// An AVR-X receiver without `AppCommand.xml`. It has the status pages of
+/// the main zone.
+pub(crate) async fn avr_x_receiver_without_appcommand() -> Fake {
+    Fake::start(|seen| {
+        let path = seen.path.split('?').next().unwrap_or_default();
+        match path {
+            "/goform/Deviceinfo.xml" => Reply::Body(AVR_X_INFO.to_vec()),
+            // `AppCommand.xml` is not found: the wildcard answers 404.
+            "/goform/formMainZone_MainZoneXmlStatus.xml" => Reply::Body(OLD_STATUS.to_vec()),
+            "/goform/formMainZone_MainZoneXml.xml" => Reply::Body(OLD_ZONE_PAGE.to_vec()),
+            _ => Reply::Status(404),
+        }
+    })
+    .await
 }
 
 /// A receiver whose serial number and MAC address are only white space.
@@ -826,11 +877,17 @@ pub(crate) fn bodies_after(fake: &Fake, known: usize, keep: impl Fn(&Seen) -> bo
 /// The settings for an `Avr` that talks to `fake`, with no pause after a
 /// command.
 pub(crate) fn fake_builder(fake: &Fake, receiver_type: ReceiverType) -> AvrBuilder {
-    let builder = Avr::builder("127.0.0.1")
-        .http_config(test_http_config())
+    local_builder()
         .background_pause(Duration::ZERO)
         .probes(&[(receiver_type, fake.port)])
-        .description_port(fake.port);
+        .description_port(fake.port)
+}
+
+/// The settings for an `Avr` at the local address, with
+/// [`test_http_config`]. HEOS fails fast, see [`no_heos`], so that a start
+/// does not connect to the default HEOS port.
+pub(crate) fn local_builder() -> AvrBuilder {
+    let builder = Avr::builder("127.0.0.1").http_config(test_http_config());
     #[cfg(feature = "heos")]
     let builder = builder.heos_config(no_heos());
     builder
@@ -872,8 +929,9 @@ enum Control {
 }
 
 /// A fake telnet port. It sends and closes on command and records what the
-/// client sends. The commands go to the newest connection. A clone controls
-/// the same port.
+/// client sends. The commands go to the newest connection. An older
+/// connection stays open until the client closes it. A clone controls the
+/// same port.
 #[derive(Clone)]
 pub(crate) struct FakeTelnet {
     pub(crate) port: u16,
@@ -882,7 +940,9 @@ pub(crate) struct FakeTelnet {
     client_closes: Arc<ClientCloses>,
     received: Arc<Mutex<Vec<u8>>>,
     control: Arc<Mutex<Option<mpsc::UnboundedSender<Control>>>>,
-    /// Commands that came before the first connection was accepted.
+    /// Commands for the next connection: they came before the first
+    /// connection, after a close command, or after the newest connection
+    /// ended.
     backlog: Arc<Mutex<Vec<Control>>>,
 }
 
@@ -921,10 +981,18 @@ impl FakeTelnet {
                 let (sender, commands) = mpsc::unbounded_channel();
                 // The lock order is the same as in `FakeTelnet::control`.
                 let mut newest = control.lock().unwrap();
-                for command in backlog.lock().unwrap().drain(..) {
+                // The commands up to the first close. The later ones wait
+                // for the next connection.
+                let mut backlog = backlog.lock().unwrap();
+                let close = backlog
+                    .iter()
+                    .position(|command| matches!(command, Control::Close));
+                let end = close.map_or(backlog.len(), |close| close + 1);
+                for command in backlog.drain(..end) {
                     let _ = sender.send(command);
                 }
-                *newest = Some(sender);
+                drop(backlog);
+                *newest = close.is_none().then_some(sender);
                 drop(newest);
                 tokio::spawn(serve_telnet(
                     socket,
@@ -938,22 +1006,33 @@ impl FakeTelnet {
         fake
     }
 
-    /// Sends bytes to the newest connection.
+    /// Sends bytes to the newest connection. If there is none or the newest
+    /// one ended, the next connection gets them. Bytes sent after
+    /// [`Self::close`] go to the connection after the one that it closes.
     pub(crate) fn send(&self, bytes: &[u8]) {
         self.control(Control::Send(bytes.to_vec()));
     }
 
-    /// Closes the newest connection from this side.
+    /// Closes the newest connection from this side. If there is none or the
+    /// newest one ended, the next connection is closed. A second close before
+    /// that closes the connection after it.
     pub(crate) fn close(&self) {
         self.control(Control::Close);
     }
 
     fn control(&self, command: Control) {
-        match self.control.lock().unwrap().as_ref() {
-            Some(sender) => {
-                let _ = sender.send(command);
-            }
-            None => self.backlog.lock().unwrap().push(command),
+        // The lock order is the same as in the accept loop of `start_on`.
+        let mut newest = self.control.lock().unwrap();
+        let closes = matches!(command, Control::Close);
+        let unsent = match newest.as_ref() {
+            Some(sender) => sender.send(command).err().map(|error| error.0),
+            None => Some(command),
+        };
+        if closes || unsent.is_some() {
+            *newest = None;
+        }
+        if let Some(command) = unsent {
+            self.backlog.lock().unwrap().push(command);
         }
     }
 
@@ -972,14 +1051,19 @@ impl FakeTelnet {
     /// Connections that the client closed gracefully, see
     /// [`client_waits_for_close`].
     pub(crate) fn graceful(&self) -> usize {
-        self.client_closes.graceful.load(Ordering::SeqCst)
+        self.client_closes.graceful()
+    }
+
+    /// Waits until the client has closed `count` connections, and fails if
+    /// one of these closes was not graceful, see
+    /// [`ClientCloses::assert_closes`].
+    pub(crate) async fn assert_closes(&self, count: usize) {
+        self.client_closes.assert_closes(count).await;
     }
 
     /// Lets the client close connections without a graceful close.
     pub(crate) fn allow_plain_close(&self) {
-        self.client_closes
-            .plain_allowed
-            .store(true, Ordering::SeqCst);
+        self.client_closes.allow_plain();
     }
 
     /// Everything that the client sent, as text.
@@ -1011,42 +1095,10 @@ pub(crate) fn count_lines(sent: &[&str], query: &str) -> usize {
     sent.iter().filter(|line| **line == query).count()
 }
 
+/// Each clone of a [`FakeTelnet`] checks the closes when it is dropped.
 impl Drop for FakeTelnet {
     fn drop(&mut self) {
         self.client_closes.check();
-    }
-}
-
-/// How the client closed the connections. A fake panics when it is dropped
-/// after a close that was not graceful, unless the test allows it. Closes
-/// that end after the fake is dropped are not checked; a test waits for them
-/// to check them. Each clone of a [`FakeTelnet`] checks when it is dropped.
-#[derive(Default)]
-struct ClientCloses {
-    graceful: AtomicUsize,
-    plain: AtomicUsize,
-    plain_allowed: AtomicBool,
-}
-
-impl ClientCloses {
-    /// Counts a close by the client, see [`client_waits_for_close`].
-    fn add(&self, graceful: bool) {
-        let count = if graceful {
-            &self.graceful
-        } else {
-            &self.plain
-        };
-        count.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// Panics if a close was not graceful and the test does not allow it.
-    fn check(&self) {
-        let plain = self.plain.load(Ordering::SeqCst);
-        let allowed = self.plain_allowed.load(Ordering::SeqCst) || std::thread::panicking();
-        assert!(
-            plain == 0 || allowed,
-            "the client closed {plain} connection(s) without a graceful close"
-        );
     }
 }
 
@@ -1058,11 +1110,15 @@ async fn serve_telnet(
     client_closes: Arc<ClientCloses>,
 ) {
     let mut buffer = [0_u8; 1024];
+    // False when a newer connection gets the commands.
+    let mut newest = true;
     loop {
         tokio::select! {
             read = socket.read(&mut buffer) => match read {
                 Ok(0) => {
-                    client_closes.add(client_waits_for_close(&mut socket).await);
+                    // Later commands go to the next connection.
+                    control.close();
+                    client_closes.add(client_waits_for_close(&mut socket, b"\r").await);
                     closed_by_client.fetch_add(1, Ordering::SeqCst);
                     return;
                 }
@@ -1073,7 +1129,7 @@ async fn serve_telnet(
                 }
                 Ok(count) => received.lock().unwrap().extend_from_slice(&buffer[..count]),
             },
-            command = control.recv() => match command {
+            command = control.recv(), if newest => match command {
                 Some(Control::Send(bytes)) => {
                     if socket.write_all(&bytes).await.is_err() {
                         client_closes.add(false);
@@ -1085,7 +1141,7 @@ async fn serve_telnet(
                     close_gracefully(socket, &received).await;
                     return;
                 }
-                None => return,
+                None => newest = false,
             },
         }
     }
@@ -1109,23 +1165,6 @@ async fn close_gracefully(mut socket: TcpStream, received: &Mutex<Vec<u8>>) {
     .await;
 }
 
-/// True if the client keeps reading after the end of its stream, as a
-/// graceful close does. The fake writes three times, 50 ms apart. A socket
-/// that the client closes answers the next write with a reset, so a later
-/// write fails. A close in the last 50 ms is not seen.
-async fn client_waits_for_close(socket: &mut TcpStream) -> bool {
-    for _ in 0..2 {
-        if socket.write_all(b"\r").await.is_err() {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    socket.write_all(b"\r").await.is_ok()
-}
-
-/// How long [`close_gracefully`] waits for the client to close.
-const DRAIN_WAIT: Duration = Duration::from_secs(1);
-
 // ---------------------------------------------------------------------------
 // A fake SSDP port
 
@@ -1138,7 +1177,7 @@ pub(crate) struct FakeSsdp {
 
 impl FakeSsdp {
     pub(crate) async fn start(answers: Vec<Vec<u8>>) -> Self {
-        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let socket = UdpSocket::bind(LOOPBACK).await.unwrap();
         let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, socket.local_addr().unwrap().port());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = requests.clone();
@@ -1179,131 +1218,5 @@ pub(crate) const SOUND_BAR_INFO: &[u8] = b"<Device_Info><CommApiVers>0301</CommA
 pub(crate) const AV_RECEIVER_INFO: &[u8] = b"<Device_Info><CommApiVers>0301</CommApiVers>\
     <ModelName>AVC-X3700H</ModelName><CategoryName>AV RECEIVER</CategoryName></Device_Info>";
 
-/// A local port that refuses connections. Test servers bind port 0 and get a
-/// port from the ephemeral range, so no test can take this port.
-pub(crate) const CLOSED_PORT: u16 = 1;
-
 /// A second port like [`CLOSED_PORT`], for tests that need two of them.
 pub(crate) const OTHER_CLOSED_PORT: u16 = 2;
-
-/// Collects the log output of a test.
-#[derive(Clone, Default)]
-pub(crate) struct LogBuffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogBuffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl LogBuffer {
-    /// Collects the logs that `filter` lets through, until the guard is
-    /// dropped. Only for a test runtime with one thread: the subscriber is
-    /// set for this thread, so tasks on other threads do not use it.
-    pub(crate) fn capture(filter: &str) -> (Self, impl Sized) {
-        use tracing_subscriber::util::SubscriberInitExt;
-        // With only one dispatcher, `tracing` asks the dispatcher of the
-        // thread that first logs at a place in the code (a callsite) if that
-        // place is on. A test thread without a dispatcher then turns the place
-        // off for all threads. A second dispatcher that stays alive stops this.
-        static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
-        SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
-        let logs = Self::default();
-        let writer = logs.clone();
-        let guard = tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_ansi(false)
-            .without_time()
-            .with_writer(move || writer.clone())
-            .finish()
-            .set_default();
-        // A thread that starts to register a callsite before the first fmt
-        // dispatcher exists can store "off" after the rebuild that the new
-        // dispatcher runs. A second rebuild turns such callsites on again.
-        tracing::callsite::rebuild_interest_cache();
-        (logs, guard)
-    }
-
-    pub(crate) fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
-    }
-
-    /// The span `name{...}` of the first line, after line `after`, with the
-    /// message `message`. `message` can end with fields. A message with more
-    /// words after `message` does not match.
-    pub(crate) fn span_of(&self, message: &str, after: usize, name: &str) -> String {
-        let text = self.text();
-        let line = text
-            .lines()
-            .skip(after)
-            .find(|line| has_message(line, message))
-            .unwrap_or_else(|| panic!("no line with message {message:?} in:\n{text}"));
-        span_in(line, name)
-            .unwrap_or_else(|| panic!("no {name} span in: {line}"))
-            .to_owned()
-    }
-
-    /// Checks that each line after line `after` is in one of `spans`
-    /// (values from [`Self::span_of`]).
-    pub(crate) fn assert_all_in(&self, after: usize, spans: &[&str]) {
-        let text = self.text();
-        for line in text.lines().skip(after) {
-            assert!(
-                spans.iter().any(|span| line.contains(span)),
-                "line not in {spans:?}: {line}"
-            );
-        }
-    }
-
-    pub(crate) fn line_count(&self) -> usize {
-        self.text().lines().count()
-    }
-}
-
-/// Splits a log line into its level with spans, and its message with fields.
-/// The line is `LEVEL spans: target: message fields`, or
-/// `LEVEL target: message fields` without a span. Spans must have fields: a
-/// span without fields is not found. `None` if the line has another layout.
-fn split_line(line: &str) -> Option<(Option<&str>, &str)> {
-    let (spans, after) = match line.find("}: ") {
-        Some(end) if !line[..end].contains(": ") => (Some(&line[..=end]), &line[end + 3..]),
-        _ => (None, line.trim_start().split_once(' ')?.1),
-    };
-    let (_, message) = after.split_once(": ")?;
-    Some((spans, message))
-}
-
-/// Whether the message of a log line is `message`, maybe followed by fields.
-fn has_message(line: &str, message: &str) -> bool {
-    split_line(line).is_some_and(|(_, line_message)| {
-        line_message.strip_prefix(message).is_some_and(|rest| {
-            rest.is_empty()
-                || rest.strip_prefix(' ').is_some_and(|rest| {
-                    rest.split(' ')
-                        .next()
-                        .is_some_and(|field| field.contains('='))
-                })
-        })
-    })
-}
-
-/// The `name{...}` span of a log line. With nested spans of the same name,
-/// the outer one.
-fn span_in<'a>(line: &'a str, name: &str) -> Option<&'a str> {
-    let spans = split_line(line)?.0?;
-    let open = format!("{name}{{");
-    // The name starts after the level or after the span before it.
-    let (start, _) = spans.match_indices(&open).find(|&(start, _)| {
-        matches!(
-            spans.as_bytes().get(start.wrapping_sub(1)),
-            Some(b' ' | b':')
-        )
-    })?;
-    let end = start + spans[start..].find('}')?;
-    Some(&spans[start..=end])
-}

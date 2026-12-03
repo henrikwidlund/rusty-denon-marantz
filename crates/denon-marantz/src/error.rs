@@ -82,6 +82,9 @@ pub enum ConfigRule {
     AdaptiveThresholdOrIntervalNotAboveZero,
     /// `FollowUpRead`: a time that must be above 0 is 0.
     FollowUpZeroTime,
+    /// `identify_on` and `AvrBuilder::probes`: the list of types and ports
+    /// is empty.
+    NoProbes,
     /// A rule of the HEOS settings.
     #[cfg(feature = "heos")]
     Heos(denon_marantz_heos::ConfigRule),
@@ -112,6 +115,7 @@ impl ConfigRule {
                 "threshold and adjust_interval must be above 0"
             }
             Self::FollowUpZeroTime => "quiet, longest_wait and retry_every must be above 0",
+            Self::NoProbes => "the list of types and ports to try must not be empty",
             #[cfg(feature = "heos")]
             Self::Heos(rule) => rule.as_str(),
         }
@@ -803,6 +807,10 @@ mod tests {
             );
         }
         assert!(Error::InvalidConfig(ConfigRule::FollowUpZeroTime).is_invalid_config());
+        assert_eq!(
+            Error::InvalidConfig(ConfigRule::NoProbes).to_string(),
+            "invalid setting: the list of types and ports to try must not be empty"
+        );
         assert!(!Error::InvalidConfig(ConfigRule::FollowUpZeroTime).is_invalid_input());
         assert_eq!(
             ToneBlocker::DiracFilter.to_string(),

@@ -4,6 +4,7 @@
 use core::fmt::Write as _;
 
 use crate::error::{Argument, Error};
+use crate::shared::put;
 use crate::values::{NoiseReduction, PictureMode};
 
 /// Highest enhancer level.
@@ -65,13 +66,6 @@ impl PictureSettings {
             put(&mut self.mode, PictureMode::from_telnet(parameter))
         }
     }
-}
-
-fn put<T: PartialEq>(slot: &mut Option<T>, value: Option<T>) -> Option<bool> {
-    let value = value?;
-    let changed = slot.as_ref() != Some(&value);
-    *slot = Some(value);
-    Some(changed)
 }
 
 /// A picture setting with the value to set.

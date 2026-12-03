@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use crate::brand::Brand;
 use crate::error::Error;
-use crate::xml::{Child, Node, check_well_formed, non_blank, trimmed};
+use crate::xml::{Child, Node, non_blank, root, trimmed};
 
 /// Device types that carry the model and serial number of a receiver.
 const DEVICE_TYPES: [&str; 2] = [
@@ -48,15 +48,7 @@ impl<'a> DeviceDescription<'a> {
     /// [`Error::UnsupportedDevice`] if the device is not from a supported
     /// manufacturer or has no media renderer or media server part.
     pub fn parse(body: &'a [u8]) -> Result<Self, Error> {
-        check_well_formed(body)?;
-        let root = Node::new(body)
-            .children()
-            .next()
-            .ok_or(Error::HtmlResponse)?;
-        if root.is("html") {
-            return Err(Error::HtmlResponse);
-        }
-        let device = root
+        let device = root(body)?
             .node()
             .child("device")
             .ok_or(Error::UnsupportedDevice)?;

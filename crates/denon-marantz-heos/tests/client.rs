@@ -9,10 +9,9 @@ use common::{
     connect, connect_with, counter, event, failure, from_data, name, next_change, now_playing,
     test_heos_config, under_process, wait_for_registers, wait_until,
 };
-use denon_marantz_heos::proto::ErrorCode;
 use denon_marantz_heos::{
-    Change, Command, ConfigRule, Error, Event, Heos, HeosStatus, PlayState, PlayerId, PlayerState,
-    Progress, RepeatMode,
+    Change, Command, ConfigRule, Error, ErrorCode, Event, Heos, HeosStatus, PlayState, PlayerId,
+    PlayerState, Progress, RepeatMode,
 };
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
@@ -67,8 +66,7 @@ async fn a_drop_closes_both_connections_gracefully() {
     let fake = Fake::start(from_data).await;
     let heos = connect(&fake).await;
     drop(heos);
-    wait_until("both closes", || fake.closed() == 2).await;
-    assert_eq!(fake.graceful(), 2);
+    fake.assert_closes(2).await;
 }
 
 #[tokio::test]
@@ -79,8 +77,7 @@ async fn a_drop_after_a_shutdown_closes_both_connections_gracefully() {
     // The task is in its close when the value is dropped.
     tokio::time::sleep(Duration::from_millis(10)).await;
     drop(heos);
-    wait_until("both closes", || fake.closed() == 2).await;
-    assert_eq!(fake.graceful(), 2);
+    fake.assert_closes(2).await;
 }
 
 #[tokio::test]
@@ -271,6 +268,7 @@ async fn huge_times_in_the_config_keep_the_connection_working() {
 async fn players_changed_reads_the_players_again() {
     let fake = Fake::start(from_data).await;
     let heos = connect(&fake).await;
+    wait_for_registers(&fake, 1).await;
     fake.push(event("players_changed", ""));
     wait_until("the second player list", || {
         fake.count("player/get_players") == 2
@@ -283,6 +281,31 @@ async fn players_changed_reads_the_players_again() {
     heos.refresh().await.unwrap();
     assert_eq!(fake.count("player/get_players"), 3);
     assert_eq!(fake.count("player/get_play_state"), 3);
+}
+
+#[tokio::test]
+async fn groups_changed_reads_the_group_ids_of_the_players() {
+    // The player is in a group from the second read of the players.
+    let reads = counter();
+    let fake = Fake::start(move |line| match from_data(line) {
+        Reply::Lines(lines) if name(line) == "player/get_players" && reads() > 0 => Reply::Lines(
+            lines
+                .into_iter()
+                .map(|line| line.replace("\"pid\": 1234567,", "\"pid\": 1234567, \"gid\": 7,"))
+                .collect(),
+        ),
+        reply => reply,
+    })
+    .await;
+    let heos = connect(&fake).await;
+    wait_for_registers(&fake, 1).await;
+    assert_eq!(heos.players()[0].player.gid, None);
+    let mut changes = heos.changes();
+
+    fake.push(event("groups_changed", ""));
+    while next_change(&mut changes).await != Change::Players {}
+    assert_eq!(heos.players()[0].player.gid, Some(PlayerId(7)));
+    assert_eq!(fake.count("player/get_players"), 2);
 }
 
 #[tokio::test]
@@ -691,8 +714,7 @@ async fn receivers_close_after_close() {
     until_closed(&mut changes).await;
     until_closed(&mut events).await;
     until_watch_closed(&mut players).await;
-    wait_until("both closes", || fake.closed() == 2).await;
-    assert_eq!(fake.graceful(), 2);
+    fake.assert_closes(2).await;
 }
 
 #[tokio::test]

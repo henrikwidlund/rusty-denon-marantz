@@ -8,10 +8,10 @@
 
 use crate::error::Error;
 use crate::input_pages::source_for_index;
+use crate::shared::{keep_or_set, set};
 use crate::source::Source;
-use crate::speaker_tables::{number, root};
 use crate::values::Trigger;
-use crate::xml::Node;
+use crate::xml::{Node, named_root, number, on_off_number};
 
 /// Most items of a trigger page that are kept.
 const MAX_ITEMS: usize = 64;
@@ -133,13 +133,7 @@ impl GeneralPage {
     /// the page that was asked for, or has no value that is known. A page
     /// without content must not replace what the state has.
     pub fn parse(self, body: &[u8]) -> Result<GeneralPart, Error> {
-        let root = root(body)?;
-        if !root.is(self.root_name()) {
-            return Err(Error::UnexpectedDocument {
-                expected: self.root_name(),
-            });
-        }
-        let node = root.node();
+        let node = named_root(body, self.root_name())?.node();
         let part = match self {
             Self::Language => GeneralPart::Language(
                 node.text()
@@ -148,13 +142,13 @@ impl GeneralPage {
             Self::Firmware => {
                 let auto = node.child("AutoUpdate").map(|auto| auto.node());
                 GeneralPart::Firmware {
-                    auto_update: auto.and_then(|auto| on_off(auto, "Enable")),
+                    auto_update: auto.and_then(|auto| on_off_number(auto, "Enable")),
                     time_zone: auto
                         .and_then(|auto| number::<u8>(auto, "TimeZone"))
                         .filter(|zone| (1..=43).contains(zone)),
                 }
             }
-            Self::UsageData => GeneralPart::UsageData(on_off(node, "Send")),
+            Self::UsageData => GeneralPart::UsageData(on_off_number(node, "Send")),
             Self::Trigger(trigger) => GeneralPart::Trigger(TriggerAssignment {
                 trigger,
                 items: trigger_items(node),
@@ -229,51 +223,29 @@ impl GeneralSettings {
         self.triggers.iter().find(|known| known.trigger == trigger)
     }
 
-    /// Stores what a page told. Returns true if something was different.
+    /// Stores what a page told. Returns true if something was different. A
+    /// part that lacks a value keeps the value that is known.
     pub(crate) fn apply(&mut self, part: GeneralPart) -> bool {
-        fn put<T: PartialEq>(slot: &mut T, value: T) -> bool {
-            if *slot == value {
-                false
-            } else {
-                *slot = value;
-                true
-            }
-        }
         match part {
-            GeneralPart::Language(value) => put(&mut self.language, value),
+            GeneralPart::Language(value) => keep_or_set(&mut self.language, value),
             GeneralPart::Firmware {
                 auto_update,
                 time_zone,
             } => {
-                // A page that lacks one value keeps the value that is known.
-                let mut changed = false;
-                if auto_update.is_some() {
-                    changed |= put(&mut self.auto_update, auto_update);
-                }
-                if time_zone.is_some() {
-                    changed |= put(&mut self.time_zone, time_zone);
-                }
-                changed
+                // Both values are stored, so no short-circuit.
+                keep_or_set(&mut self.auto_update, auto_update)
+                    | keep_or_set(&mut self.time_zone, time_zone)
             }
-            GeneralPart::UsageData(value) => put(&mut self.usage_data, value),
+            GeneralPart::UsageData(value) => keep_or_set(&mut self.usage_data, value),
             GeneralPart::Trigger(new) => {
                 if let Some(current) = self.triggers.iter_mut().find(|k| k.trigger == new.trigger) {
-                    put(current, new)
+                    set(current, new)
                 } else {
                     self.triggers.push(new);
                     true
                 }
             }
         }
-    }
-}
-
-/// `1` is on and `2` is off.
-fn on_off(node: Node<'_>, name: &str) -> Option<bool> {
-    match number::<u8>(node, name)? {
-        1 => Some(true),
-        2 => Some(false),
-        _ => None,
     }
 }
 
@@ -290,7 +262,7 @@ fn trigger_items(node: Node<'_>) -> Vec<TriggerItem> {
         let (Some(group), Some(index), Some(enabled)) = (
             attribute("group"),
             attribute("index"),
-            on_off(item.node(), "Enable"),
+            on_off_number(item.node(), "Enable"),
         ) else {
             continue;
         };
@@ -325,6 +297,27 @@ mod tests {
 
     fn part(page: GeneralPage, body: &[u8]) -> GeneralPart {
         page.parse(body).unwrap()
+    }
+
+    #[test]
+    fn a_part_without_a_value_keeps_the_known_value() {
+        let mut settings = GeneralSettings::default();
+        assert!(settings.apply(GeneralPart::Language(Some(Language::English))));
+        assert!(settings.apply(GeneralPart::UsageData(Some(true))));
+        assert!(settings.apply(GeneralPart::Firmware {
+            auto_update: Some(true),
+            time_zone: Some(28),
+        }));
+        assert!(!settings.apply(GeneralPart::Language(None)));
+        assert!(!settings.apply(GeneralPart::UsageData(None)));
+        assert!(!settings.apply(GeneralPart::Firmware {
+            auto_update: None,
+            time_zone: None,
+        }));
+        assert_eq!(settings.language, Some(Language::English));
+        assert_eq!(settings.usage_data, Some(true));
+        assert_eq!(settings.auto_update, Some(true));
+        assert_eq!(settings.time_zone, Some(28));
     }
 
     #[test]

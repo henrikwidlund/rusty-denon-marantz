@@ -119,10 +119,13 @@ fn encoding_and_tables_do_not_allocate() {
         name: "multeq",
         text: "1",
     }];
-    let commands = [Cmd::get("GetDimmer"), Cmd::set_audyssey(&params)];
+    // One request for each endpoint.
+    let requests = [[Cmd::get("GetDimmer")], [Cmd::set_audyssey(&params)]];
     let mut body = Vec::with_capacity(1024);
     assert_no_allocation("write request body", || {
-        write_body(&commands, &mut body).unwrap();
+        for commands in &requests {
+            write_body(commands, &mut body).unwrap();
+        }
         black_box(&body);
     });
 }

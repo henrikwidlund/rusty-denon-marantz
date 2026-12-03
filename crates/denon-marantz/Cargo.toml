@@ -18,13 +18,13 @@ default = ["telnet", "http", "discovery"]
 # to identify the receiver.
 telnet = ["http", "dep:denon-marantz-shared", "tokio/io-util", "tokio/macros", "tokio/rt"]
 # AppCommand XML over HTTP.
-http = ["dep:bytes", "dep:denon-marantz-shared", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tracing"]
+http = ["dep:bytes", "dep:denon-marantz-shared", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio", "tokio/rt", "dep:tracing"]
 # Find receivers with SSDP.
 discovery = ["http", "tokio/macros", "tokio/rt", "dep:denon-marantz-discovery", "dep:if-addrs", "dep:socket2"]
 # Find receivers with mDNS too. Opens its own multicast sockets and a thread.
 mdns = ["discovery", "dep:mdns-sd"]
 # The HEOS player of the receiver, for playback. See `Avr::heos`.
-heos = ["http", "dep:denon-marantz-heos"]
+heos = ["http", "tokio/macros", "dep:denon-marantz-heos"]
 # Full message dumps in trace logs. Can contain personal data.
 sensitive-logs = ["denon-marantz-heos?/sensitive-logs"]
 # Serialize and Deserialize for `Info`, `MissingSources`, `Probe`,

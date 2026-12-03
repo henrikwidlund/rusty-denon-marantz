@@ -716,7 +716,8 @@ impl Avr {
     }
 
     /// Asks on telnet for the signal values that the pages did not give, and
-    /// for the colorimetry last.
+    /// for the colorimetry last. Only for a receiver that is read with
+    /// `AppCommand`: `AppCommand0300.xml` is asked for it.
     #[cfg(feature = "telnet")]
     async fn ask_for_signal(&self, web_interface: &Result<StartPages, Error>) {
         let brand = self.info().brand;
@@ -730,8 +731,9 @@ impl Avr {
         // pages are not read.
         channels |= self.channels_from_appcommand();
         let mut queries = Vec::new();
-        // The first queries left these out for a receiver with `AppCommand0300.xml`.
-        if self.has_appcommand0300() && !self.audio_info_from_appcommand() {
+        // `AppCommand0300.xml` is asked, so the first queries left out the
+        // audio values. They are asked here if its answer did not have them.
+        if !self.audio_info_from_appcommand() {
             queries.extend(signal_queries(brand, SignalPart::AudioInfo));
         }
         if !channels {
@@ -746,14 +748,6 @@ impl Avr {
         if self.telnet.ask(queries).await.is_err() {
             tracing::debug!(host = %self.info().host, "signal queries not sent, telnet closed");
         }
-    }
-
-    /// The receiver is read with `AppCommand`, so `AppCommand0300.xml` is
-    /// asked. The first queries leave out the audio values for it, and
-    /// `update_signal_and_settings` or the fallback after it gives them.
-    #[cfg(feature = "telnet")]
-    fn has_appcommand0300(&self) -> bool {
-        self.info().update_method == UpdateMethod::AppCommand
     }
 
     /// Reads the video signal page. After a 404 it is not asked again.
@@ -865,7 +859,7 @@ impl Avr {
     /// Does the work of [`Avr::refresh_signal`].
     async fn refresh_signal_in(&self) -> Result<(), Error> {
         #[cfg(feature = "telnet")]
-        if self.telnet_connected() {
+        if self.is_telnet_connected() {
             // The group asks BT.2020 last, so that its answer comes after the
             // video values.
             match self.telnet.refresh_group(QueryGroup::Signal).await {

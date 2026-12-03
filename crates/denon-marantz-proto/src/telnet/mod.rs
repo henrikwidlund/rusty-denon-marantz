@@ -13,7 +13,7 @@ mod query;
 mod query_set;
 
 pub use answers::{AnswerLine, AnswerTracker, Oldest, answer_prefix, answered_query};
-pub use command::Command;
+pub use command::{Command, MAX_LINE_LEN};
 pub use decoder::LineDecoder;
 pub use event::{DuplicateFilter, Event, EventZone, Message};
 pub use probe::ProbeConditions;

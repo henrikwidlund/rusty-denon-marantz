@@ -8,7 +8,7 @@
 use crate::channel::Channel;
 use crate::error::Error;
 use crate::speaker_setup::SpeakerGroup;
-use crate::xml::{Node, check_well_formed};
+use crate::xml::{Node, named_root, number};
 
 /// Port of the web interface.
 pub const WEB_INTERFACE_PORT: u16 = 11080;
@@ -281,46 +281,14 @@ impl SpeakerTable<SpeakerGroup> {
     }
 }
 
-/// Checks the body and returns the root element.
-pub(crate) fn root(body: &[u8]) -> Result<crate::xml::Child<'_>, Error> {
-    check_well_formed(body)?;
-    let root = Node::new(body)
-        .children()
-        .next()
-        .ok_or(Error::HtmlResponse)?;
-    if root.is("html") {
-        return Err(Error::HtmlResponse);
-    }
-    Ok(root)
-}
-
-/// Like [`root`], and the root element must be named `name`.
-pub(crate) fn named_root<'a>(
-    body: &'a [u8],
-    name: &'static str,
-) -> Result<crate::xml::Child<'a>, Error> {
-    let root = root(body)?;
-    if root.is(name) {
-        Ok(root)
-    } else {
-        Err(Error::UnexpectedDocument { expected: name })
-    }
-}
-
-/// Number in the text of the child `name`.
-pub(crate) fn number<T: std::str::FromStr>(node: Node<'_>, name: &str) -> Option<T> {
-    node.child(name)
-        .and_then(|child| child.node().text())
-        .and_then(|text| text.trim().parse().ok())
-}
-
 /// Reads the `Speaker` elements of a `List`. Entries that are not known or
-/// have no number are skipped.
-pub(crate) fn read_entries<K>(
+/// have no number are skipped. A speaker is listed once, and the first entry
+/// counts.
+pub(crate) fn read_entries<K: PartialEq>(
     list: Node<'_>,
     key: impl Fn(usize) -> Option<K>,
 ) -> Vec<TableEntry<K>> {
-    let mut entries = Vec::new();
+    let mut entries: Vec<TableEntry<K>> = Vec::new();
     for speaker in list.children().filter(|c| c.is("Speaker")) {
         let index = speaker
             .attribute("index")
@@ -330,6 +298,9 @@ pub(crate) fn read_entries<K>(
             .text()
             .and_then(|text| text.trim().parse().ok());
         if let (Some(key), Some(value)) = (index.and_then(&key), value) {
+            if entries.iter().any(|known| known.key == key) {
+                continue;
+            }
             if entries.len() == MAX_ENTRIES {
                 break;
             }
@@ -354,7 +325,7 @@ fn read_choices(list: Node<'_>) -> Vec<i32> {
         .collect()
 }
 
-fn parse<K>(
+fn parse<K: PartialEq>(
     body: &[u8],
     root_name: &'static str,
     key: impl Fn(usize) -> Option<K>,
@@ -699,13 +670,32 @@ mod tests {
     }
 
     #[test]
+    fn a_speaker_is_listed_once_and_the_first_entry_counts() {
+        let xml = br#"<Crossovers><List>
+            <Speaker index="0">80</Speaker>
+            <Speaker index="0">90</Speaker>
+            <Speaker index="1">60</Speaker>
+            <Speaker index="0">100</Speaker>
+        </List></Crossovers>"#;
+        let table = SpeakerTable::parse_crossovers(xml).unwrap();
+        let entries: Vec<_> = table.entries.iter().map(|e| (e.key, e.value)).collect();
+        assert_eq!(
+            entries,
+            [(SpeakerGroup::Front, 80), (SpeakerGroup::Center, 60)]
+        );
+    }
+
+    #[test]
     fn the_number_of_entries_is_limited() {
-        let mut xml = String::from("<Crossovers><List>");
-        for _ in 0..200 {
-            xml.push_str(r#"<Speaker index="0">80</Speaker>"#);
+        use std::fmt::Write as _;
+
+        let mut xml = String::from("<List>");
+        for index in 0..200 {
+            write!(xml, r#"<Speaker index="{index}">80</Speaker>"#).unwrap();
         }
-        xml.push_str("</List></Crossovers>");
-        let table = SpeakerTable::parse_crossovers(xml.as_bytes()).unwrap();
-        assert_eq!(table.entries.len(), MAX_ENTRIES);
+        xml.push_str("</List>");
+        let list = named_root(xml.as_bytes(), "List").unwrap();
+        let entries = read_entries(list.node(), Some);
+        assert_eq!(entries.len(), MAX_ENTRIES);
     }
 }

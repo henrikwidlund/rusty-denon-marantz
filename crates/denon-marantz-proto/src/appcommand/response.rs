@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use super::pattern::Definition;
 use crate::error::Error;
-use crate::xml::{Child, Children, Node, check_well_formed};
+use crate::xml::{Child, Children, Node, non_blank};
 use crate::zone::Zone;
 
 /// A checked answer. It borrows the body.
@@ -64,14 +64,7 @@ impl<'a> Response<'a> {
     }
 
     fn check(body: &'a [u8]) -> Result<Self, Error> {
-        check_well_formed(body)?;
-        let root = Node::new(body)
-            .children()
-            .next()
-            .ok_or(Error::HtmlResponse)?;
-        if root.is("html") {
-            return Err(Error::HtmlResponse);
-        }
+        let root = crate::xml::root(body)?;
         let mut count = 0;
         for (index, child) in root.node().children().enumerate() {
             if !child.is("cmd") && !child.is("error") {
@@ -215,11 +208,7 @@ impl<'a> Item<'a> {
             return;
         };
         for entry in wrapper.node().children().filter(|child| child.is("list")) {
-            let text = |name: &str| {
-                let child = entry.node().child(name)?;
-                let text = child.node().text()?;
-                Some(text.trim().to_owned()).filter(|text| !text.is_empty())
-            };
+            let text = |name: &str| non_blank(entry.node().child(name)?.node().text()?);
             if let Some(name) = text("name") {
                 on_entry(&name, text(value).as_deref());
             }

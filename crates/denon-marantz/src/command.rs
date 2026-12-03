@@ -75,9 +75,23 @@ pub(crate) enum Reads {
 }
 
 impl Reads {
-    /// The values that an HTTP read after the command in `zone` can show.
+    /// Returns true if the read shows the values of the zone of the command
+    /// only: the read has nothing new if the HTTP reads do not have the zone.
+    pub(crate) const fn is_of_one_zone(self, command: &Command<'_>) -> bool {
+        match self {
+            Self::Volume | Self::Source => true,
+            // The power of the device is the power of all zones.
+            Self::Power => !matches!(
+                command,
+                Command::DevicePowerOn | Command::DevicePowerStandby
+            ),
+            _ => false,
+        }
+    }
+
+    /// The values that an HTTP read after the command can show.
     /// `None` if no HTTP read has what the command changes.
-    pub(crate) const fn after(zone: Zone, command: &Command<'_>) -> Option<Self> {
+    pub(crate) const fn after(command: &Command<'_>) -> Option<Self> {
         match command {
             Command::PowerOn
             | Command::PowerStandby
@@ -93,26 +107,19 @@ impl Reads {
                 Some(Self::SoundMode)
             }
             Command::SetDeviceSetting(_) => Some(Self::Device),
-            // The reads of tone control and Audyssey have the main zone only.
+            // These commands are of the main zone, whatever the zone of the
+            // call.
             Command::ToneControl(_)
             | Command::SetBass(_)
             | Command::BassUp
             | Command::BassDown
             | Command::SetTreble(_)
             | Command::TrebleUp
-            | Command::TrebleDown
-                if matches!(zone, Zone::Main) =>
-            {
-                Some(Self::Tone)
-            }
+            | Command::TrebleDown => Some(Self::Tone),
             Command::DynamicEq(_)
             | Command::SetMultiEq(_)
             | Command::SetReferenceLevelOffset(_)
-            | Command::SetDynamicVolume(_)
-                if matches!(zone, Zone::Main) =>
-            {
-                Some(Self::Audyssey)
-            }
+            | Command::SetDynamicVolume(_) => Some(Self::Audyssey),
             // The tuner page has the band and frequency of the analog tuner
             // only. Tuning mode, storing a preset and HD Radio leave them as
             // they are.
@@ -157,6 +164,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn power_volume_and_source_reads_are_of_one_zone() {
+        assert!(Reads::Volume.is_of_one_zone(&Command::VolumeUp));
+        assert!(Reads::Source.is_of_one_zone(&Command::VolumeUp));
+        assert!(Reads::Power.is_of_one_zone(&Command::PowerOn));
+        assert!(!Reads::Power.is_of_one_zone(&Command::DevicePowerOn));
+        assert!(!Reads::Power.is_of_one_zone(&Command::DevicePowerStandby));
+        assert!(!Reads::Device.is_of_one_zone(&Command::VolumeUp));
+        assert!(!Reads::Settings.is_of_one_zone(&Command::VolumeUp));
+    }
+
+    #[test]
     fn the_path_has_the_text_of_the_command() {
         assert_eq!(http_path("PWON\r"), "/goform/formiPhoneAppDirect.xml?PWON");
         assert_eq!(
@@ -176,7 +194,7 @@ mod tests {
 
     #[test]
     fn commands_say_what_to_read_afterwards() {
-        let main = |command| Reads::after(Zone::Main, &command);
+        let main = |command| Reads::after(&command);
         assert_eq!(main(Command::PowerOn), Some(Reads::Power));
         assert_eq!(main(Command::VolumeUp), Some(Reads::Volume));
         assert_eq!(main(Command::Mute(true)), Some(Reads::Volume));
@@ -223,13 +241,14 @@ mod tests {
             ))),
             Some(Reads::HdmiOutput)
         );
-        // The reads of tone control and Audyssey have the main zone only.
-        assert_eq!(Reads::after(Zone::Zone2, &Command::BassUp), None);
-        assert_eq!(Reads::after(Zone::Zone2, &Command::DynamicEq(true)), None);
+        // Tone control and Audyssey commands are of the main zone, whatever
+        // the zone of the call.
+        assert_eq!(Reads::after(&Command::BassUp), Some(Reads::Tone));
         assert_eq!(
-            Reads::after(Zone::Zone2, &Command::VolumeUp),
-            Some(Reads::Volume)
+            Reads::after(&Command::DynamicEq(true)),
+            Some(Reads::Audyssey)
         );
+        assert_eq!(Reads::after(&Command::VolumeUp), Some(Reads::Volume));
         let bits: Vec<ReadBits> = [
             Reads::Power,
             Reads::Volume,

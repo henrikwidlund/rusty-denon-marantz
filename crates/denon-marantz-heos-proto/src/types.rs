@@ -205,7 +205,7 @@ pub struct Player<'a> {
     /// Network type: `wired`, `wifi` or `unknown`.
     #[serde(default, borrow, deserialize_with = "de::option_text")]
     pub network: Option<Cow<'a, str>>,
-    /// Line out level type: 1 variable, 2 fixed.
+    /// Line out level type: 1 variable, 2 fixed. The AVC-A10H sends 0.
     #[serde(default, deserialize_with = "de::lenient_number")]
     pub lineout: Option<u8>,
     /// Line out control when the level is fixed: 1 none, 2 IR, 3 trigger,
@@ -246,38 +246,97 @@ impl Player<'_> {
 ///
 /// After a stop, the CLI can still send the last item. An optional number that
 /// is not valid is `None`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NowPlaying<'a> {
     /// Media type.
-    #[serde(rename = "type")]
     pub media_type: MediaType,
     /// Track title. For a station it can be the stream description.
-    #[serde(default, borrow, deserialize_with = "de::text")]
     pub song: Cow<'a, str>,
     /// Station name, for a station.
-    #[serde(default, borrow, deserialize_with = "de::option_text")]
     pub station: Option<Cow<'a, str>>,
     /// Album.
-    #[serde(default, borrow, deserialize_with = "de::text")]
     pub album: Cow<'a, str>,
     /// Artist.
-    #[serde(default, borrow, deserialize_with = "de::text")]
     pub artist: Cow<'a, str>,
     /// URL of the cover image. It can be empty.
-    #[serde(default, borrow, deserialize_with = "de::text")]
     pub image_url: Cow<'a, str>,
     /// Album id.
-    #[serde(default, borrow, deserialize_with = "de::option_text")]
     pub album_id: Option<Cow<'a, str>>,
     /// Media id.
-    #[serde(default, borrow, deserialize_with = "de::option_text")]
     pub mid: Option<Cow<'a, str>>,
     /// Queue id.
-    #[serde(default, deserialize_with = "de::lenient_number")]
     pub qid: Option<QueueId>,
     /// Source id.
-    #[serde(default, deserialize_with = "de::lenient_number")]
     pub sid: Option<SourceId>,
+}
+
+/// The payload of `get_now_playing_media`. It has the fields of
+/// [`NowPlaying`], but the media type is missing or `null` when nothing
+/// plays.
+#[derive(Deserialize)]
+pub(crate) struct NowPlayingPayload<'a> {
+    #[serde(default, rename = "type")]
+    media_type: Option<MediaType>,
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
+    song: Cow<'a, str>,
+    #[serde(default, borrow, deserialize_with = "de::option_text")]
+    station: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
+    album: Cow<'a, str>,
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
+    artist: Cow<'a, str>,
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
+    image_url: Cow<'a, str>,
+    #[serde(default, borrow, deserialize_with = "de::option_text")]
+    album_id: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "de::option_text")]
+    mid: Option<Cow<'a, str>>,
+    #[serde(default, deserialize_with = "de::lenient_number")]
+    qid: Option<QueueId>,
+    #[serde(default, deserialize_with = "de::lenient_number")]
+    sid: Option<SourceId>,
+}
+
+impl<'a> NowPlayingPayload<'a> {
+    /// What plays, or `None` if the payload has no media type.
+    pub(crate) fn into_now_playing(self) -> Option<NowPlaying<'a>> {
+        let Self {
+            media_type,
+            song,
+            station,
+            album,
+            artist,
+            image_url,
+            album_id,
+            mid,
+            qid,
+            sid,
+        } = self;
+        Some(NowPlaying {
+            media_type: media_type?,
+            song,
+            station,
+            album,
+            artist,
+            image_url,
+            album_id,
+            mid,
+            qid,
+            sid,
+        })
+    }
+}
+
+/// The media type (`type`) is required. A JSON list is read field by field,
+/// as serde does for a struct: use
+/// [`Response::now_playing`](crate::Response::now_playing) for the payload of
+/// `get_now_playing_media`, which takes an object only.
+impl<'de: 'a, 'a> Deserialize<'de> for NowPlaying<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        NowPlayingPayload::deserialize(deserializer)?
+            .into_now_playing()
+            .ok_or_else(|| serde::de::Error::missing_field("type"))
+    }
 }
 
 impl NowPlaying<'_> {
@@ -349,16 +408,16 @@ pub struct QueueItem<'a> {
     /// Queue id.
     pub qid: QueueId,
     /// Track title.
-    #[serde(default, borrow, deserialize_with = "de::text")]
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
     pub song: Cow<'a, str>,
     /// Album.
-    #[serde(default, borrow, deserialize_with = "de::text")]
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
     pub album: Cow<'a, str>,
     /// Artist.
-    #[serde(default, borrow, deserialize_with = "de::text")]
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
     pub artist: Cow<'a, str>,
     /// URL of the cover image. It can be empty.
-    #[serde(default, borrow, deserialize_with = "de::text")]
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
     pub image_url: Cow<'a, str>,
     /// Media id.
     #[serde(default, borrow, deserialize_with = "de::option_text")]
@@ -394,7 +453,7 @@ pub struct BrowseItem<'a> {
     #[serde(rename = "type")]
     pub media_type: MediaType,
     /// URL of the image. It can be empty.
-    #[serde(default, borrow, deserialize_with = "de::text")]
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
     pub image_url: Cow<'a, str>,
     /// Media id.
     #[serde(default, borrow, deserialize_with = "de::option_text")]
@@ -466,6 +525,48 @@ mod tests {
             r#"{"type":"song","image_url":"http://a"}"#,
         ] {
             assert!(!parse(line).is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    fn null_text_is_like_a_missing_value() {
+        let items: Vec<QueueItem<'_>> = serde_json::from_str(
+            r#"[{"qid":1,"song":null,"album":null,"artist":null,"image_url":null,"mid":null,"album_id":null},{"qid":2,"song":"B"}]"#,
+        )
+        .unwrap();
+        assert_eq!(items.len(), 2);
+        let first = &items[0];
+        assert_eq!(
+            (
+                &*first.song,
+                &*first.album,
+                &*first.artist,
+                &*first.image_url
+            ),
+            ("", "", "", "")
+        );
+        assert_eq!((&first.mid, &first.album_id), (&None, &None));
+        assert_eq!(items[1].song, "B");
+
+        let item: BrowseItem<'_> =
+            serde_json::from_str(r#"{"name":"A","type":"station","image_url":null}"#).unwrap();
+        assert_eq!(item.image_url, "");
+        // A required text must be there.
+        for line in [r#"{"name":null,"type":"station"}"#, r#"{"type":"station"}"#] {
+            assert!(
+                serde_json::from_str::<BrowseItem<'_>>(line).is_err(),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn now_playing_needs_a_media_type() {
+        for line in [r"{}", r#"{"type":null}"#, r#"{"song":"A"}"#] {
+            assert!(
+                serde_json::from_str::<NowPlaying<'_>>(line).is_err(),
+                "{line}"
+            );
         }
     }
 

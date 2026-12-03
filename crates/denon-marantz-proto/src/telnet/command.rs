@@ -23,6 +23,10 @@ use crate::volume::Volume;
 use crate::zone::Zone;
 use crate::zone_settings::ZoneSettingValue;
 
+/// Most bytes of one command, with the carriage return at its end. The
+/// protocol specs say: "Communication data length: 135 bytes (maximum)".
+pub const MAX_LINE_LEN: usize = 135;
+
 /// A telnet command.
 ///
 /// Commands that depend on the zone are encoded with the zone given to
@@ -185,14 +189,23 @@ impl Command<'_> {
     /// # Errors
     ///
     /// Returns [`Error::InvalidCommandText`] if text in the command is empty
-    /// or has a control character.
+    /// or has a control character, or if the line is longer than
+    /// [`MAX_LINE_LEN`]. Returns [`Error::NoTelnetSource`] for a source
+    /// without a telnet name, [`Error::ValueOutOfRange`] for a value that the
+    /// receiver does not accept, [`Error::UnsupportedKey`] for a remote key
+    /// that the brand or the zone does not have, and
+    /// [`Error::UnsupportedZone`] for a setting that the zone does not have.
     pub fn write_line(&self, brand: Brand, zone: Zone, out: &mut String) -> Result<(), Error> {
         let start = out.len();
-        let result = self.write(brand, zone, out);
+        let mut result = self.write(brand, zone, out);
+        if result.is_ok() {
+            out.push('\r');
+            if out.len() - start > MAX_LINE_LEN {
+                result = Err(Error::InvalidCommandText);
+            }
+        }
         if result.is_err() {
             out.truncate(start);
-        } else {
-            out.push('\r');
         }
         result
     }
@@ -644,6 +657,40 @@ mod tests {
                 assert_eq!(out, "KEEP");
             }
         }
+    }
+
+    #[test]
+    fn rejects_a_line_longer_than_the_limit() {
+        let longest = "A".repeat(MAX_LINE_LEN - 1);
+        let mut out = String::from("KEEP");
+        Command::Raw(&longest)
+            .write_line(Brand::Denon, Zone::Main, &mut out)
+            .unwrap();
+        assert_eq!(out.len() - "KEEP".len(), MAX_LINE_LEN);
+        assert!(out.ends_with("A\r"));
+
+        let too_long = "A".repeat(MAX_LINE_LEN);
+        let source = Source::Other(too_long.as_str().into());
+        for command in [
+            Command::Raw(&too_long),
+            Command::SelectSoundMode(&too_long),
+            Command::SelectSource(&source),
+        ] {
+            let mut out = String::from("KEEP");
+            let error = command
+                .write_line(Brand::Denon, Zone::Main, &mut out)
+                .unwrap_err();
+            assert_eq!(error, Error::InvalidCommandText);
+            assert!(error.is_invalid_input());
+            assert_eq!(out, "KEEP");
+        }
+        // Two bytes for each character: the bytes count.
+        let wide = "\u{e4}".repeat(MAX_LINE_LEN / 2 + 1);
+        assert!(wide.chars().count() < MAX_LINE_LEN);
+        assert_eq!(
+            Command::Raw(&wide).write_line(Brand::Denon, Zone::Main, &mut String::new()),
+            Err(Error::InvalidCommandText)
+        );
     }
 
     #[test]

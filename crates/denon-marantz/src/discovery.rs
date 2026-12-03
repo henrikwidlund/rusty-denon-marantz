@@ -98,7 +98,10 @@ pub struct DiscoveryConfig {
     /// [`HttpConfig::description`]: start from it to change single fields.
     pub http: HttpConfig,
     /// Types and ports to ask for `Deviceinfo.xml` with, to see that a device is
-    /// an AV receiver. `None` uses the same list as [`identify`].
+    /// an AV receiver. `None` uses the same list as [`identify`]. With an
+    /// empty list `Deviceinfo.xml` is not asked: each device whose
+    /// description can be read is kept, with [`TypeProof::Failed`] and no MAC
+    /// address.
     pub probes: Option<Vec<(ReceiverType, u16)>>,
 }
 
@@ -193,7 +196,10 @@ impl DiscoveredReceiver {
 /// by address.
 ///
 /// A local address that cannot send is skipped. A device whose description
-/// cannot be read is skipped.
+/// cannot be read is skipped. If there is no local address to search from,
+/// nothing is sent and the result is empty at once, not an error: an empty
+/// [`DiscoveryConfig::interfaces`], or a computer with no IPv4 address
+/// other than loopback and link-local ones.
 ///
 /// On macOS a program needs the Local Network permission to send multicast.
 /// Without it every send fails with "No route to host" and this returns
@@ -206,7 +212,8 @@ impl DiscoveredReceiver {
 ///
 /// Returns [`Error::InvalidConfig`] if [`DiscoveryConfig::check`] fails;
 /// nothing is sent then. Returns [`Error::Network`] if the local addresses
-/// cannot be read, or if no search could be sent from any of them.
+/// cannot be read, or if there are local addresses and no search could be
+/// sent from any of them.
 pub async fn discover(config: &DiscoveryConfig) -> Result<Vec<DiscoveredReceiver>, Error> {
     discover_until(config, |_| false).await
 }

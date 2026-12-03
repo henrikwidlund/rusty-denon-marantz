@@ -5,8 +5,9 @@ use std::borrow::Cow;
 use crate::brand::Brand;
 use crate::capabilities::{self, DeviceFeatures, DeviceRanges};
 use crate::error::Error;
+use crate::shared::one_zero;
 use crate::values::TunerBand;
-use crate::xml::{Node, check_well_formed, non_blank};
+use crate::xml::{Node, non_blank, number, root};
 
 /// URL path of `Deviceinfo.xml`.
 pub const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
@@ -20,7 +21,7 @@ pub struct DeviceInfo<'a> {
     pub model_name: Option<Cow<'a, str>>,
     /// Number of zones. `1` means the receiver has only the main zone.
     pub device_zones: Option<u8>,
-    /// Returns true if the receiver supports Dirac Live.
+    /// True if the receiver supports Dirac Live.
     pub dirac_live: bool,
     /// Kind of device, for example `AV RECEIVER`. Older receivers have none.
     pub category: Option<Cow<'a, str>>,
@@ -218,7 +219,10 @@ impl ListedQueries {
                 else {
                     continue;
                 };
-                let listed = query.node().text().is_some_and(|text| text.trim() == "1")
+                let listed = query
+                    .node()
+                    .text()
+                    .is_some_and(|text| one_zero(&text) == Some(true))
                     && known.version().is_none_or(|version| {
                         query
                             .attribute("ver")
@@ -230,9 +234,12 @@ impl ListedQueries {
         if !has_status_info {
             return None;
         }
-        queries.tone_control = root
-            .descendants("GetToneControl")
-            .any(|query| query.node().text().is_some_and(|text| text.trim() == "1"));
+        queries.tone_control = root.descendants("GetToneControl").any(|query| {
+            query
+                .node()
+                .text()
+                .is_some_and(|text| one_zero(&text) == Some(true))
+        });
         Some(queries)
     }
 }
@@ -370,7 +377,7 @@ fn quick_select_count(root: Node<'_>) -> Option<u8> {
     if text("Control").as_deref().map(str::trim) == Some("0") {
         return Some(0);
     }
-    text("MaxQuickSelect").and_then(|count| count.trim().parse().ok())
+    number(block, "MaxQuickSelect")
 }
 
 /// Versions of the communication API that AVR-X receivers report.
@@ -393,21 +400,13 @@ impl<'a> DeviceInfo<'a> {
     ///
     /// Returns an error if the body is not valid XML or is an HTML page.
     pub fn parse(body: &'a [u8]) -> Result<Self, Error> {
-        check_well_formed(body)?;
-        let root = Node::new(body)
-            .children()
-            .next()
-            .ok_or(Error::HtmlResponse)?;
-        if root.is("html") {
-            return Err(Error::HtmlResponse);
-        }
-        let root = root.node();
+        let root = root(body)?.node();
         let text = |name: &str| root.child(name).and_then(|child| child.node().text());
         let (features, ranges) = capabilities::parse(root);
         Ok(Self {
             comm_api_version: text("CommApiVers"),
             model_name: text("ModelName"),
-            device_zones: text("DeviceZones").and_then(|zones| zones.trim().parse().ok()),
+            device_zones: number(root, "DeviceZones"),
             dirac_live: root.contains_descendant("DiracLive"),
             category: text("CategoryName"),
             mac_address: text("MacAddress").and_then(non_blank),

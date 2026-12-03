@@ -301,10 +301,11 @@ impl<'a> TunerControl<'a> {
     }
 
     /// Asks the receiver for the frequency, the preset and the tuning mode.
-    /// The answers fill the tuner state. The connection also asks once when
-    /// the source changes to the tuner. Call this again to follow changes
-    /// that the receiver does not report, for example the station name. The
-    /// receiver answers for the tuner source only. This always uses telnet.
+    /// The answers fill the tuner state. The connection also asks each time
+    /// the receiver reports the tuner as the source. Call this again to
+    /// follow changes that the receiver does not report, for example the
+    /// station name. The receiver answers for the tuner source only. This
+    /// always uses telnet.
     /// `Avr::refresh_now_playing` picks telnet or HTTP for you.
     ///
     /// # Errors
@@ -334,7 +335,8 @@ impl<'a> TunerControl<'a> {
 
     /// Asks the HD Radio tuner for its status, frequency, preset, band and
     /// tuning mode. The answers fill [`TunerState::hd`](denon_marantz_proto::TunerState::hd).
-    /// The connection also asks once when the source changes to HD Radio.
+    /// The connection also asks each time the receiver reports HD Radio as
+    /// the source.
     /// The receiver answers for the HD Radio source only. This always uses
     /// telnet.
     ///

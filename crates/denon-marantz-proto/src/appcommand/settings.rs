@@ -612,23 +612,28 @@ pub fn write_settings_request(
     part: SettingsPart,
     out: &mut Vec<u8>,
 ) -> Result<usize, Error> {
-    let queries = || asked_queries(listed).filter(move |query| query.part == part);
-    let params: Vec<Vec<Param<'static>>> = queries()
-        .map(|query| {
-            query
-                .settings
-                .iter()
-                .filter(|setting| setting.is_asked(brand, zones, features))
-                .map(|setting| Param {
-                    name: setting.name,
-                    text: "",
-                })
-                .collect()
-        })
-        .collect();
-    let mut cmds = Vec::with_capacity(params.len() + 1);
-    for (query, params) in queries().zip(&params) {
-        for chunk in params.chunks(PARAMS_PER_CMD) {
+    // The parameters of all queries in one list, and the end of each query
+    // in it.
+    let mut params: Vec<Param<'static>> = Vec::new();
+    let mut ends = Vec::new();
+    for query in asked_queries(listed).filter(|query| query.part == part) {
+        let asked = query
+            .settings
+            .iter()
+            .filter(|setting| setting.is_asked(brand, zones, features))
+            .map(|setting| Param {
+                name: setting.name,
+                text: "",
+            });
+        params.extend(asked);
+        ends.push((query, params.len()));
+    }
+    let mut cmds = Vec::with_capacity(ends.len() + 1);
+    let mut start = 0;
+    for (query, end) in ends {
+        let asked = &params[start..end];
+        start = end;
+        for chunk in asked.chunks(PARAMS_PER_CMD) {
             cmds.push(Cmd {
                 endpoint: Endpoint::AppCommand0300,
                 text: None,

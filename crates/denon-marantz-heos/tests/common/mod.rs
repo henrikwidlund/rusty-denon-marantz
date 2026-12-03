@@ -9,7 +9,7 @@
     reason = "the fake device writes and closes without the shared helpers"
 )]
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,7 +19,15 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 
+mod closes;
+mod local;
+mod logs;
 mod wait;
+use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
+#[allow(unused_imports, reason = "each test file uses a part of this")]
+pub(crate) use local::{CLOSED_PORT, LOOPBACK, LOOPBACK_V6};
+#[allow(unused_imports, reason = "each test file uses a part of this")]
+pub(crate) use logs::LogBuffer;
 pub(crate) use wait::{WAIT_LIMIT, wait_until};
 
 /// Lines that an AVC-A10H sent.
@@ -34,12 +42,6 @@ pub(crate) const IP: &str = "192.168.1.20";
 
 /// Name of the command that registers for change events.
 pub(crate) const REGISTER: &str = "system/register_for_change_events";
-
-/// The address that the fakes listen on.
-pub(crate) const LOOPBACK: &str = "127.0.0.1:0";
-
-/// The IPv6 address that the fakes can listen on.
-pub(crate) const LOOPBACK_V6: &str = "[::1]:0";
 
 /// Short times, so that tests are quick, and a keep-alive time that tests do
 /// not reach by chance.
@@ -246,14 +248,19 @@ impl Fake {
     /// How many connections the client closed gracefully, see
     /// [`client_waits_for_close`].
     pub(crate) fn graceful(&self) -> usize {
-        self.client_closes.graceful.load(Ordering::SeqCst)
+        self.client_closes.graceful()
+    }
+
+    /// Waits until the client has closed `count` connections, and fails if
+    /// one of these closes was not graceful, see
+    /// [`ClientCloses::assert_closes`].
+    pub(crate) async fn assert_closes(&self, count: usize) {
+        self.client_closes.assert_closes(count).await;
     }
 
     /// Lets the client close connections without a graceful close.
     pub(crate) fn allow_plain_close(&self) {
-        self.client_closes
-            .plain_allowed
-            .store(true, Ordering::SeqCst);
+        self.client_closes.allow_plain();
     }
 
     /// Sends a line on every connection that registered for events.
@@ -280,39 +287,6 @@ impl Fake {
 impl Drop for Fake {
     fn drop(&mut self) {
         self.client_closes.check();
-    }
-}
-
-/// How the client closed the connections. A fake panics when it is dropped
-/// after a close that was not graceful, unless the test allows it. Closes
-/// that end after the fake is dropped are not checked; a test waits for them
-/// to check them.
-#[derive(Default)]
-struct ClientCloses {
-    graceful: AtomicUsize,
-    plain: AtomicUsize,
-    plain_allowed: AtomicBool,
-}
-
-impl ClientCloses {
-    /// Counts a close by the client, see [`client_waits_for_close`].
-    fn add(&self, graceful: bool) {
-        let count = if graceful {
-            &self.graceful
-        } else {
-            &self.plain
-        };
-        count.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// Panics if a close was not graceful and the test does not allow it.
-    fn check(&self) {
-        let plain = self.plain.load(Ordering::SeqCst);
-        let allowed = self.plain_allowed.load(Ordering::SeqCst) || std::thread::panicking();
-        assert!(
-            plain == 0 || allowed,
-            "the client closed {plain} connection(s) without a graceful close"
-        );
     }
 }
 
@@ -344,7 +318,7 @@ async fn serve(
             }
             line = lines.next_line() => {
                 let Ok(Some(line)) = line else {
-                    client_closes.add(matches!(line, Ok(None)) && client_waits_for_close(&mut write).await);
+                    client_closes.add(matches!(line, Ok(None)) && client_waits_for_close(&mut write, b"\r\n").await);
                     return;
                 };
                 let line = record(&seen, &line);
@@ -418,23 +392,6 @@ async fn close_gracefully(
     .await;
 }
 
-/// True if the client keeps reading after the end of its stream, as a
-/// graceful close does. The fake writes three times, 50 ms apart. A socket
-/// that the client closes answers the next write with a reset, so a later
-/// write fails. A close in the last 50 ms is not seen.
-async fn client_waits_for_close(write: &mut OwnedWriteHalf) -> bool {
-    for _ in 0..2 {
-        if write.write_all(b"\r\n").await.is_err() {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    write.write_all(b"\r\n").await.is_ok()
-}
-
-/// How long [`close_gracefully`] waits for the client to close.
-const DRAIN_WAIT: Duration = Duration::from_secs(1);
-
 /// Connects to the fake device with [`test_heos_config`].
 pub(crate) async fn connect(fake: &Fake) -> Heos {
     connect_with(test_heos_config(fake.port)).await
@@ -458,130 +415,4 @@ pub(crate) async fn next_change(changes: &mut broadcast::Receiver<Change>) -> Ch
 /// test changes what the fake does with a register.
 pub(crate) async fn wait_for_registers(fake: &Fake, count: usize) {
     wait_until("the registers", || fake.count(REGISTER) == count).await;
-}
-
-/// A local port that refuses connections. Test servers bind port 0 and get a
-/// port from the ephemeral range, so no test can take this port.
-pub(crate) const CLOSED_PORT: u16 = 1;
-
-/// Collects the log output of a test.
-#[derive(Clone, Default)]
-pub(crate) struct LogBuffer(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for LogBuffer {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl LogBuffer {
-    /// Collects the logs that `filter` lets through, until the guard is
-    /// dropped. Only for a test runtime with one thread: the subscriber is
-    /// set for this thread, so tasks on other threads do not use it.
-    pub(crate) fn capture(filter: &str) -> (Self, impl Sized) {
-        use tracing_subscriber::util::SubscriberInitExt;
-        // With only one dispatcher, `tracing` asks the dispatcher of the
-        // thread that first logs at a place in the code (a callsite) if that
-        // place is on. A test thread without a dispatcher then turns the place
-        // off for all threads. A second dispatcher that stays alive stops this.
-        static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
-        SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
-        let logs = Self::default();
-        let writer = logs.clone();
-        let guard = tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_ansi(false)
-            .without_time()
-            .with_writer(move || writer.clone())
-            .finish()
-            .set_default();
-        // A thread that starts to register a callsite before the first fmt
-        // dispatcher exists can store "off" after the rebuild that the new
-        // dispatcher runs. A second rebuild turns such callsites on again.
-        tracing::callsite::rebuild_interest_cache();
-        (logs, guard)
-    }
-
-    pub(crate) fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
-    }
-
-    /// The span `name{...}` of the first line, after line `after`, with the
-    /// message `message`. `message` can end with fields. A message with more
-    /// words after `message` does not match.
-    pub(crate) fn span_of(&self, message: &str, after: usize, name: &str) -> String {
-        let text = self.text();
-        let line = text
-            .lines()
-            .skip(after)
-            .find(|line| has_message(line, message))
-            .unwrap_or_else(|| panic!("no line with message {message:?} in:\n{text}"));
-        span_in(line, name)
-            .unwrap_or_else(|| panic!("no {name} span in: {line}"))
-            .to_owned()
-    }
-
-    /// Checks that each line after line `after` is in one of `spans`
-    /// (values from [`Self::span_of`]).
-    pub(crate) fn assert_all_in(&self, after: usize, spans: &[&str]) {
-        let text = self.text();
-        for line in text.lines().skip(after) {
-            assert!(
-                spans.iter().any(|span| line.contains(span)),
-                "line not in {spans:?}: {line}"
-            );
-        }
-    }
-
-    pub(crate) fn line_count(&self) -> usize {
-        self.text().lines().count()
-    }
-}
-
-/// Splits a log line into its level with spans, and its message with fields.
-/// The line is `LEVEL spans: target: message fields`, or
-/// `LEVEL target: message fields` without a span. Spans must have fields: a
-/// span without fields is not found. `None` if the line has another layout.
-fn split_line(line: &str) -> Option<(Option<&str>, &str)> {
-    let (spans, after) = match line.find("}: ") {
-        Some(end) if !line[..end].contains(": ") => (Some(&line[..=end]), &line[end + 3..]),
-        _ => (None, line.trim_start().split_once(' ')?.1),
-    };
-    let (_, message) = after.split_once(": ")?;
-    Some((spans, message))
-}
-
-/// Whether the message of a log line is `message`, maybe followed by fields.
-fn has_message(line: &str, message: &str) -> bool {
-    split_line(line).is_some_and(|(_, line_message)| {
-        line_message.strip_prefix(message).is_some_and(|rest| {
-            rest.is_empty()
-                || rest.strip_prefix(' ').is_some_and(|rest| {
-                    rest.split(' ')
-                        .next()
-                        .is_some_and(|field| field.contains('='))
-                })
-        })
-    })
-}
-
-/// The `name{...}` span of a log line. With nested spans of the same name,
-/// the outer one.
-fn span_in<'a>(line: &'a str, name: &str) -> Option<&'a str> {
-    let spans = split_line(line)?.0?;
-    let open = format!("{name}{{");
-    // The name starts after the level or after the span before it.
-    let (start, _) = spans.match_indices(&open).find(|&(start, _)| {
-        matches!(
-            spans.as_bytes().get(start.wrapping_sub(1)),
-            Some(b' ' | b':')
-        )
-    })?;
-    let end = start + spans[start..].find('}')?;
-    Some(&spans[start..=end])
 }

@@ -92,8 +92,7 @@ async fn the_probe_closes_the_connection_gracefully() {
         probe_tuner_on("127.0.0.1", fake.port, WAIT).await,
         TunerInfo::Unknown
     );
-    wait_until("the close of the probe", || fake.closed_by_client() == 1).await;
-    assert_eq!(fake.graceful(), 1);
+    fake.assert_closes(1).await;
 }
 
 #[tokio::test]
@@ -147,4 +146,15 @@ async fn a_tuner_answer_after_the_queries_shows_the_band() {
         info,
         TunerInfo::Present(TunerBands::default().with(TunerBand::Am))
     );
+}
+
+#[tokio::test]
+async fn the_longest_timeout_is_accepted() {
+    let fake = FakeTelnet::start().await;
+    fake.send(b"PWON\rSICD\r");
+    let probe = probe_tuner_on("127.0.0.1", fake.port, Duration::MAX);
+    let found = tokio::time::timeout(WAIT_LIMIT, probe)
+        .await
+        .expect("the source answer did not end the probe");
+    assert_eq!(found, TunerInfo::Unknown);
 }

@@ -7,7 +7,8 @@ use core::fmt;
 pub enum Sleep {
     /// No timer.
     Off,
-    /// Minutes until standby, from 1 to 120.
+    /// Minutes until standby, from 1 to 120. A command with another number
+    /// is an error.
     Minutes(u8),
 }
 
@@ -18,10 +19,16 @@ impl Sleep {
     /// Creates a timer of 1 to 120 minutes.
     #[must_use]
     pub const fn minutes(minutes: u8) -> Option<Self> {
-        if minutes >= 1 && minutes <= Self::MAX_MINUTES {
-            Some(Self::Minutes(minutes))
-        } else {
-            None
+        let sleep = Self::Minutes(minutes);
+        if sleep.is_valid() { Some(sleep) } else { None }
+    }
+
+    /// Returns true for `Off` and for 1 to 120 minutes.
+    #[must_use]
+    pub const fn is_valid(self) -> bool {
+        match self {
+            Self::Off => true,
+            Self::Minutes(minutes) => minutes >= 1 && minutes <= Self::MAX_MINUTES,
         }
     }
 
@@ -86,5 +93,10 @@ mod tests {
         assert_eq!(Sleep::minutes(0), None);
         assert_eq!(Sleep::minutes(121), None);
         assert_eq!(Sleep::minutes(60), Some(Sleep::Minutes(60)));
+        assert!(Sleep::Off.is_valid());
+        assert!(Sleep::Minutes(1).is_valid());
+        assert!(Sleep::Minutes(120).is_valid());
+        assert!(!Sleep::Minutes(0).is_valid());
+        assert!(!Sleep::Minutes(121).is_valid());
     }
 }

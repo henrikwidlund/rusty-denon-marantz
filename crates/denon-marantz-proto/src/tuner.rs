@@ -2,11 +2,12 @@
 
 use core::fmt;
 use core::fmt::Write as _;
+use std::borrow::Cow;
 
 use crate::error::{Argument, Error};
-use crate::speaker_tables::root;
+use crate::shared::{set, set_text};
 use crate::values::{DabDrc, DabStationOrder, HdRadioBand, HdTuningMode, TunerBand, TunerMode};
-use crate::xml::Node;
+use crate::xml::{Node, root};
 
 /// Queries for the frequency, the preset and the tuning mode. A receiver
 /// answers them for the tuner source only.
@@ -222,10 +223,10 @@ impl DabState {
         let (name, value) = parameter.split_at_checked(3)?;
         let value = value.trim();
         let text = match name {
-            "DRC" => return Some(replace(&mut self.drc, Some(DabDrc::from_code(value)?))),
+            "DRC" => return Some(set(&mut self.drc, Some(DabDrc::from_code(value)?))),
             "ODR" => {
                 let order = DabStationOrder::from_code(value)?;
-                return Some(replace(&mut self.station_order, Some(order)));
+                return Some(set(&mut self.station_order, Some(order)));
             }
             "STN" => &mut self.station_name,
             "PTY" => &mut self.program_type,
@@ -239,20 +240,10 @@ impl DabState {
         if value == "?" {
             return None;
         }
-        Some(match text {
-            _ if value.is_empty() => text.take().is_some(),
-            Some(current) if current == value => false,
-            // Reuses the buffer.
-            Some(current) => {
-                current.clear();
-                current.push_str(value);
-                true
-            }
-            None => {
-                *text = Some(value.to_owned());
-                true
-            }
-        })
+        Some(set_text(
+            text,
+            Some(value).filter(|value| !value.is_empty()),
+        ))
     }
 }
 
@@ -312,14 +303,14 @@ impl HdRadioState {
     pub(crate) fn apply_status(&mut self, parameter: &str) -> Option<bool> {
         if let Some(level) = parameter.strip_prefix("SIG LEV ") {
             let level = digit(level).filter(|level| *level <= MAX_SIGNAL_LEVEL)?;
-            return Some(replace(&mut self.signal_level, Some(level)));
+            return Some(set(&mut self.signal_level, Some(level)));
         }
         if let Some(channel) = parameter.strip_prefix("MLT CURRCH ") {
             let channel = digit(channel).filter(|channel| *channel <= MAX_MULTICAST)?;
-            return Some(replace(&mut self.multicast_channel, Some(channel)));
+            return Some(set(&mut self.multicast_channel, Some(channel)));
         }
         if let Some(count) = parameter.strip_prefix("MLT CAST CH ") {
-            return Some(replace(&mut self.multicast_count, Some(digit(count)?)));
+            return Some(set(&mut self.multicast_count, Some(digit(count)?)));
         }
         if let Some(mode) = parameter.strip_prefix("MODE ") {
             let digital = match mode.trim() {
@@ -327,7 +318,7 @@ impl HdRadioState {
                 "ANALOG" => false,
                 _ => return None,
             };
-            return Some(replace(&mut self.digital, Some(digital)));
+            return Some(set(&mut self.digital, Some(digital)));
         }
         let (field, text) = [
             ("STL NAME", &mut self.long_station_name),
@@ -337,11 +328,7 @@ impl HdRadioState {
         .into_iter()
         .find_map(|(prefix, field)| Some((field, parameter.strip_prefix(prefix)?)))?;
         let text = text.trim();
-        if field.as_deref() == Some(text) || (field.is_none() && text.is_empty()) {
-            return Some(false);
-        }
-        *field = (!text.is_empty()).then(|| text.to_owned());
-        Some(true)
+        Some(set_text(field, Some(text).filter(|text| !text.is_empty())))
     }
 
     /// Applies the text of a `TF` event after `HD`, for example `008750`,
@@ -364,8 +351,8 @@ impl HdRadioState {
         if frequency.is_none() && channel.is_none() {
             return None;
         }
-        let frequency = frequency.is_some_and(|f| replace(&mut self.frequency, f));
-        let channel = channel.is_some_and(|c| replace(&mut self.multicast_channel, Some(c)));
+        let frequency = frequency.is_some_and(|f| set(&mut self.frequency, f));
+        let channel = channel.is_some_and(|c| set(&mut self.multicast_channel, Some(c)));
         Some(frequency | channel)
     }
 }
@@ -405,15 +392,20 @@ impl TunerState {
         let rest = parameter.strip_prefix("AN")?;
         if let Some(name) = rest.strip_prefix("NAME") {
             // The receiver writes a space as an underscore.
-            let name = name.replace('_', " ");
-            let name = name.trim();
-            let name = (!name.is_empty()).then(|| name.to_owned());
-            return Some(replace(&mut self.station_name, name));
+            let name = name.trim_matches(|c: char| c == '_' || c.is_whitespace());
+            let name = (!name.is_empty()).then(|| {
+                if name.contains('_') {
+                    Cow::Owned(name.replace('_', " "))
+                } else {
+                    Cow::Borrowed(name)
+                }
+            });
+            return Some(set_text(&mut self.station_name, name));
         }
         // `000000` means the tuner is not tuned: the band stays.
         let frequency = TunerFrequency::from_hundredths(read_digits(rest)?);
-        let band = frequency.is_some_and(|f| replace(&mut self.band, Some(f.band())));
-        Some(replace(&mut self.frequency, frequency) | band)
+        let band = frequency.is_some_and(|f| set(&mut self.band, Some(f.band())));
+        Some(set(&mut self.frequency, frequency) | band)
     }
 
     /// Applies the text of an `OPTPN` answer without `OPTPN`, for example
@@ -461,30 +453,30 @@ impl TunerState {
             (&mut self.preset, &mut self.presets_lettered, rest)
         };
         if rest == "OFF" {
-            return Some(replace(slot, None));
+            return Some(set(slot, None));
         }
         let preset = parse_preset(rest)?;
         let form = rest.as_bytes()[0].is_ascii_uppercase();
-        let form_changed = replace(lettered, Some(form));
-        Some(replace(slot, Some(preset)) | form_changed)
+        let form_changed = set(lettered, Some(form));
+        Some(set(slot, Some(preset)) | form_changed)
     }
 
     /// Applies the text of a `TM` event, for example `ANFM` or `ANAUTO`.
     pub(crate) fn apply_band_or_mode(&mut self, parameter: &str) -> Option<bool> {
         if let Some(code) = parameter.strip_prefix("HD") {
             return if let Some(band) = HdRadioBand::from_code(code) {
-                Some(replace(&mut self.hd.band, Some(band)))
+                Some(set(&mut self.hd.band, Some(band)))
             } else {
                 let mode = HdTuningMode::from_code(code)?;
-                Some(replace(&mut self.hd.mode, Some(mode)))
+                Some(set(&mut self.hd.mode, Some(mode)))
             };
         }
         let code = parameter.strip_prefix("AN")?;
         if let Some(band) = TunerBand::from_code(code) {
-            Some(replace(&mut self.band, Some(band)))
+            Some(set(&mut self.band, Some(band)))
         } else {
             let mode = TunerMode::from_code(code)?;
-            Some(replace(&mut self.mode, Some(mode)))
+            Some(set(&mut self.mode, Some(mode)))
         }
     }
 }
@@ -526,18 +518,17 @@ impl TunerState {
     pub(crate) fn apply_page(&mut self, page: TunerPage) -> bool {
         let band = page
             .band
-            .is_some_and(|band| replace(&mut self.band, Some(band)));
+            .is_some_and(|band| set(&mut self.band, Some(band)));
         let frequency = page
             .frequency
-            .is_some_and(|frequency| replace(&mut self.frequency, Some(frequency)));
+            .is_some_and(|frequency| set(&mut self.frequency, Some(frequency)));
         band | frequency
     }
 }
 
 /// Text of the `value` element in the element `tag`.
-fn value_of(node: Node<'_>, tag: &str) -> Option<String> {
-    let value = node.child(tag)?.node().child("value")?;
-    Some(value.node().text()?.into_owned())
+fn value_of<'a>(node: Node<'a>, tag: &str) -> Option<Cow<'a, str>> {
+    node.child(tag)?.node().child("value")?.node().text()
 }
 
 /// Reads a preset as two digits, `01` to `56`, or as a letter and a digit,
@@ -552,16 +543,6 @@ fn parse_preset(text: &str) -> Option<u8> {
     text.parse()
         .ok()
         .filter(|number| (1..=MAX_TUNER_PRESET).contains(number))
-}
-
-/// Replaces the value. Returns true if it was different.
-fn replace<T: PartialEq>(slot: &mut Option<T>, value: Option<T>) -> bool {
-    if *slot == value {
-        false
-    } else {
-        *slot = value;
-        true
-    }
 }
 
 /// A command for the tuner. Only receivers with a tuner accept them, and the

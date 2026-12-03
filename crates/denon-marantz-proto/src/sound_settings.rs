@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::error::{Argument, Error};
+use crate::shared::{insert_text, keep_or_set, on_off, put, set};
 use crate::{
     AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, ChannelLevel, DacFilter,
     DialogEnhancerLevel, Drc, DynamicCompression, EffectSpeakerSelection, FrontSpeakers, ImaxAudio,
@@ -198,9 +199,16 @@ pub struct SoundSettings {
     pub height_gain: Option<PliizHeightGain>,
     /// Settings that have a name or a value that this library does not know.
     /// The key is the name without `PS`, the value is the text that follows
-    /// it.
+    /// it. A known value of a name removes its entry. For a name that has an
+    /// on/off value and a number (`EFF`, `SWL`, `DIL`), only a known number
+    /// removes it.
     pub other: BTreeMap<String, String>,
 }
+
+/// Names that have an on/off value and a number: the names whose arm in
+/// `apply_known` or `apply_older` reads `on_off` first and a number
+/// otherwise. A new arm of that form needs its name here.
+const ON_OFF_AND_NUMBER: [&str; 3] = ["EFF", "SWL", "DIL"];
 
 impl SoundSettings {
     /// Applies a `PS` event. `name` is the name without `PS`, for example
@@ -209,14 +217,22 @@ impl SoundSettings {
     /// as the tone control, do not come here.
     pub(crate) fn apply(&mut self, name: &str, value: &str) -> bool {
         let value = value.trim();
-        self.apply_known(name, value)
-            .unwrap_or_else(|| self.apply_other(name, value))
+        match self.apply_known(name, value) {
+            // A known value replaces a text that was kept for the name. For a
+            // name with an on/off value and a number, only a known number
+            // replaces it.
+            Some(changed) => {
+                let keeps = ON_OFF_AND_NUMBER.contains(&name) && on_off(value).is_some();
+                changed | (!keeps && self.other.remove(name).is_some())
+            }
+            None => self.apply_other(name, value),
+        }
     }
 
     /// Applies the text of a `BL` event without `BL`, for example `L01`, `0`
     /// or `R12`. Returns true if the balance changed.
     pub(crate) fn apply_balance(&mut self, value: &str) -> bool {
-        put(&mut self.balance, balance_answer(value.trim())).unwrap_or(false)
+        keep_or_set(&mut self.balance, balance_answer(value.trim()))
     }
 
     /// Applies the text of a `CVTTR` event without `CVTTR`, for example `ON`
@@ -243,7 +259,7 @@ impl SoundSettings {
     /// Applies `CVSW ON` or `CVSW OFF`: the subwoofer on or off. Returns true
     /// if the value or the form changed.
     pub(crate) fn apply_subwoofer_cv(&mut self, on: bool) -> bool {
-        let changed = put(&mut self.subwoofer, Some(on)).unwrap_or(false);
+        let changed = set(&mut self.subwoofer, Some(on));
         let new_form = !self.subwoofer_cv;
         self.subwoofer_cv = true;
         changed || new_form
@@ -419,20 +435,7 @@ impl SoundSettings {
         if !valid {
             return false;
         }
-        let is_full = self.other.len() >= MAX_OTHER;
-        match self.other.get_mut(name) {
-            Some(current) if current == value => false,
-            Some(current) => {
-                current.clear();
-                current.push_str(value);
-                true
-            }
-            None if is_full => false,
-            None => {
-                self.other.insert(name.to_owned(), value.to_owned());
-                true
-            }
-        }
+        insert_text(&mut self.other, name, value, MAX_OTHER)
     }
 }
 
@@ -845,7 +848,6 @@ impl SoundSettingValue {
     }
 }
 
-#[allow(clippy::unnecessary_wraps)] // Same type as the number writers, so each arm is one call.
 /// A setting that the receiver raises or lowers by one step of its own.
 ///
 /// Which receivers have a setting: see the variant of [`SoundSettingValue`]
@@ -1005,23 +1007,6 @@ fn balance_answer(text: &str) -> Option<i8> {
         (0, 0) => Some(0),
         (0, _) | (_, 0) => None,
         (sign, step) if step <= MAX_BALANCE => Some(sign * step),
-        _ => None,
-    }
-}
-
-/// Sets the value if there is one. `None` if there is none. Otherwise returns
-/// true if the value was different.
-fn put<T: PartialEq>(slot: &mut Option<T>, value: Option<T>) -> Option<bool> {
-    let value = value?;
-    let changed = slot.as_ref() != Some(&value);
-    *slot = Some(value);
-    Some(changed)
-}
-
-fn on_off(text: &str) -> Option<bool> {
-    match text {
-        "ON" => Some(true),
-        "OFF" => Some(false),
         _ => None,
     }
 }
@@ -1210,6 +1195,14 @@ mod tests {
         assert!(settings.apply("EFF", "16"));
         assert_eq!(settings.effect_level, Some(10));
         assert_eq!(settings.other["EFF"], "16");
+        // The on/off value does not replace the kept number.
+        assert!(settings.apply("EFF", "ON"));
+        assert!(!settings.apply("EFF", "ON"));
+        assert_eq!(settings.other["EFF"], "16");
+        // A known value removes the kept text, and that is a change.
+        assert!(settings.apply("EFF", "10"));
+        assert!(!settings.other.contains_key("EFF"));
+        assert!(!settings.apply("EFF", "10"));
     }
 
     #[test]
@@ -1371,6 +1364,17 @@ mod tests {
         assert_eq!(settings.other["RSTR"], "ULTRA");
         assert_eq!(settings.other["BSC"], "99");
         assert_eq!(settings.other["SWL"], "00");
+        // A known value removes the kept text of its name.
+        assert!(settings.apply("RSTR", "LOW"));
+        assert_eq!(settings.audio_restorer, Some(AudioRestorer::Low));
+        assert!(!settings.other.contains_key("RSTR"));
+        assert_eq!(settings.other["XYZ"], "LIT");
+        // The on/off value of a name with a number keeps the text. A known
+        // number removes it.
+        assert!(settings.apply("SWL", "ON"));
+        assert_eq!(settings.other["SWL"], "00");
+        assert!(settings.apply("SWL", "50"));
+        assert!(!settings.other.contains_key("SWL"));
     }
 
     #[test]
@@ -1759,6 +1763,13 @@ mod tests {
             settings.apply(name, value);
             assert_eq!(settings.other[name], value, "{name} {value}");
         }
+        // The on/off value keeps the text of the level. A known level
+        // removes it.
+        assert!(settings.apply("DIL", "OFF"));
+        assert_eq!(settings.other["DIL"], "5");
+        assert!(settings.apply("DIL", "50"));
+        assert!(!settings.other.contains_key("DIL"));
+        assert!(settings.apply("DIL", "47"));
         assert_eq!(settings.dialog_level, Some(-3));
         assert_eq!(settings.stage_width, Some(-10));
     }

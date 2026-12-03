@@ -111,6 +111,15 @@ where
     deserializer.deserialize_any(TextVisitor)
 }
 
+/// Text, see [`text`]. `null` gives an empty text, the same as a missing
+/// value of a field with a default.
+pub(crate) fn text_or_empty<'de, D>(deserializer: D) -> Result<Cow<'de, str>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    option_text(deserializer).map(Option::unwrap_or_default)
+}
+
 /// True for the text `yes`. Spaces around it are ignored. Any other text or
 /// number gives false. A JSON `true` or `false` is an error.
 pub(crate) fn yes<'de, D>(deserializer: D) -> Result<bool, D::Error>

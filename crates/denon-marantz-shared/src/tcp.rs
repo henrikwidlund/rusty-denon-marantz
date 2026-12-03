@@ -231,10 +231,15 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn write_all_times_out_when_the_device_does_not_read() {
         let (mut client, _device) = tokio::io::duplex(4);
-        let error = write_all(&mut client, b"PWON\rMV50\r", Duration::from_secs(1))
+        let start = tokio::time::Instant::now();
+        let limit = Duration::from_secs(1);
+        // Own limit: stops the test if `write_all` has no time limit.
+        let error = tokio::time::timeout(limit * 2, write_all(&mut client, b"PWON\rMV50\r", limit))
             .await
+            .expect("write_all did not stop at its limit")
             .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(start.elapsed(), limit);
     }
 
     #[tokio::test]
@@ -284,7 +289,10 @@ mod tests {
     async fn close_stops_at_the_limit() {
         let (client, _device) = tokio::io::duplex(64);
         let start = tokio::time::Instant::now();
-        close(client).await;
+        // Own limit: stops the test if `close` has no time limit.
+        tokio::time::timeout(CLOSE_LIMIT * 2, close(client))
+            .await
+            .expect("close did not stop at its limit");
         assert_eq!(start.elapsed(), CLOSE_LIMIT);
     }
 

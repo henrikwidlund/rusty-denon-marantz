@@ -10,8 +10,7 @@ use crate::MAX_SOURCES;
 use crate::error::Error;
 use crate::reading::Reading;
 use crate::source::Source;
-use crate::speaker_tables::{number, root};
-use crate::xml::Node;
+use crate::xml::{Node, named_root, number};
 
 /// Path of the input assign page.
 pub const INPUT_ASSIGN_PATH: &str = "/ajax/inputs/get_config?type=2";
@@ -46,13 +45,7 @@ impl SourceLevels {
     /// Returns an error if the body is not valid XML, is an HTML page, is not
     /// the source levels page, or has no level in range.
     pub fn parse(body: &[u8]) -> Result<Self, Error> {
-        let root = root(body)?;
-        if !root.is("SourceLevels") {
-            return Err(Error::UnexpectedDocument {
-                expected: "SourceLevels",
-            });
-        }
-        let node = root.node();
+        let node = named_root(body, "SourceLevels")?.node();
         let level = |name: &str| number::<i8>(node, name).filter(|db| (-12..=12).contains(db));
         let levels = Self {
             source_db: level("SourceLevel"),
@@ -122,13 +115,7 @@ impl InputAssignment {
     /// the input assign page, or has no source. A page without content must
     /// not replace what the state has.
     pub fn parse(body: &[u8]) -> Result<Vec<Self>, Error> {
-        let root = root(body)?;
-        if !root.is("InputAssign") {
-            return Err(Error::UnexpectedDocument {
-                expected: "InputAssign",
-            });
-        }
-        let node = root.node();
+        let node = named_root(body, "InputAssign")?.node();
         let selection = node.child("SelectionList").map(|list| list.node());
         // The page gives the number of a list item, the text of the item is
         // the name of the input.
@@ -172,7 +159,7 @@ impl InputAssignment {
         }
         if assignments.is_empty() {
             return Err(Error::UnexpectedDocument {
-                expected: "InputAssign",
+                expected: "a list of sources",
             });
         }
         Ok(assignments)
@@ -215,13 +202,7 @@ impl SourceNames {
     /// the source name page, or has no source. A page without content must
     /// not replace what the state has.
     pub fn parse(body: &[u8]) -> Result<Self, Error> {
-        let root = root(body)?;
-        if !root.is("SourceRename") {
-            return Err(Error::UnexpectedDocument {
-                expected: "SourceRename",
-            });
-        }
-        let node = root.node();
+        let node = named_root(body, "SourceRename")?.node();
         let mut names = Self {
             max_length: number(node, "CharacterMax"),
             entries: Vec::new(),
@@ -250,7 +231,7 @@ impl SourceNames {
         }
         if names.entries.is_empty() {
             return Err(Error::UnexpectedDocument {
-                expected: "SourceRename",
+                expected: "a list of sources",
             });
         }
         Ok(names)

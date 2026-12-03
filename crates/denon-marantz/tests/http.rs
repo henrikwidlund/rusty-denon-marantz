@@ -325,7 +325,7 @@ fn retrying(connect_retry: Duration) -> HttpConfig {
 /// connection and macOS lets it time out.
 fn answer_later(delay: Duration) -> u16 {
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    socket.bind(common::LOOPBACK.parse().unwrap()).unwrap();
     let port = socket.local_addr().unwrap().port();
     tokio::spawn(async move {
         tokio::time::sleep(delay).await;

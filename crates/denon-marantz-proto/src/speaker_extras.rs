@@ -5,12 +5,10 @@
 //! send changes. The meaning of the numbers is the one that the web interface
 //! shows.
 
-use std::collections::HashSet;
-
 use crate::channel::Channel;
 use crate::error::Error;
-use crate::speaker_tables::{DistanceUnit, TableEntry, number, read_entries, root};
-use crate::xml::Node;
+use crate::speaker_tables::{DistanceUnit, LFE_DISTRIBUTION_OFF, TableEntry, read_entries};
+use crate::xml::{child_with, named_root, number, on_off_number};
 
 /// Path of the playback page of two-channel sources.
 pub const PLAYBACK_2CH_PATH: &str = "/ajax/speakers/get_config?type=9";
@@ -83,33 +81,19 @@ impl Playback2Ch {
     /// the playback page, or has no value that is known. A page without
     /// content must not replace what the state has.
     pub fn parse(body: &[u8]) -> Result<Self, Error> {
-        let root = root(body)?;
-        if !root.is("Playback2Ch") {
-            return Err(Error::UnexpectedDocument {
-                expected: "Playback2Ch",
-            });
-        }
-        let node = root.node();
+        let node = named_root(body, "Playback2Ch")?.node();
         let front = |index: usize| match index {
             0 => Some(Channel::FrontLeft),
             1 => Some(Channel::FrontRight),
             _ => None,
         };
+        // A speaker is listed once, and the first entry counts.
         let entries = |name: &str| {
-            let mut entries = node
-                .child(name)
-                .map_or_default(|list| read_entries(list.node(), front));
-            // A speaker is listed once, and the first entry counts.
-            let mut seen = HashSet::new();
-            entries.retain(|entry| seen.insert(entry.key));
-            entries
+            node.child(name)
+                .map_or_default(|list| read_entries(list.node(), front))
         };
         let page = Self {
-            automatic: match number::<u8>(node, "Setting") {
-                Some(1) => Some(true),
-                Some(2) => Some(false),
-                _ => None,
-            },
+            automatic: on_off_number(node, "Setting"),
             subwoofer: match number::<u8>(node, "Subwoofer") {
                 Some(4) => Some(true),
                 Some(5) => Some(false),
@@ -118,7 +102,7 @@ impl Playback2Ch {
             subwoofer_output: child_with(node, "SubwooferOutput", SubwooferOutput2Ch::from_code),
             crossover_hz: number(node, "Crossover"),
             lfe_distribution: match number::<i32>(node, "LFEDistribution") {
-                Some(99) => Some(LfeDistribution::Off),
+                Some(LFE_DISTRIBUTION_OFF) => Some(LfeDistribution::Off),
                 Some(db @ -20..=0) => i8::try_from(db).ok().map(LfeDistribution::Db),
                 _ => None,
             },
@@ -167,15 +151,8 @@ impl XlrAssign {
     /// the XLR page, or lists no output. A page without content must not
     /// replace what the state has.
     pub fn parse(body: &[u8]) -> Result<Self, Error> {
-        let root = root(body)?;
-        if !root.is("SwXLROutputAssign") {
-            return Err(Error::UnexpectedDocument {
-                expected: "SwXLROutputAssign",
-            });
-        }
-        let node = root.node();
-        let mut outputs = Vec::new();
-        let mut seen = HashSet::new();
+        let node = named_root(body, "SwXLROutputAssign")?.node();
+        let mut outputs: Vec<XlrOutput> = Vec::new();
         for speaker in node.children().filter(|c| c.is("Speaker")) {
             // The page counts from 0. An index that cannot be shifted is not
             // a real output.
@@ -186,7 +163,7 @@ impl XlrAssign {
             else {
                 continue;
             };
-            if !seen.insert(output) {
+            if outputs.iter().any(|known| known.output == output) {
                 continue;
             }
             if outputs.len() == MAX_OUTPUTS {
@@ -218,12 +195,6 @@ impl XlrAssign {
             },
         })
     }
-}
-
-/// Reads the text of the child `name` with `read`, without a copy.
-fn child_with<T>(node: Node<'_>, name: &str, read: impl FnOnce(&str) -> Option<T>) -> Option<T> {
-    let text = node.child(name)?.node().text()?;
-    read(text.trim())
 }
 
 #[cfg(test)]

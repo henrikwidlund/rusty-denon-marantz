@@ -270,13 +270,7 @@ impl DuplicateFilter {
         else {
             return true;
         };
-        let last = &mut self.last[index];
-        if last == parameter {
-            return false;
-        }
-        last.clear();
-        last.push_str(parameter);
-        true
+        crate::shared::replace_text(&mut self.last[index], parameter)
     }
 
     /// Forgets the last value of the group of `SSINFSIGECI`. Call this before

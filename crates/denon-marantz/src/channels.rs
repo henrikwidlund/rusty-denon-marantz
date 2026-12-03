@@ -57,6 +57,13 @@ impl Channels {
         read(&self.state.borrow())
     }
 
+    /// Applies a telnet line to the state and tells the change.
+    #[cfg(test)]
+    pub(crate) fn apply_line(&self, line: &str) {
+        let message = denon_marantz_proto::telnet::Message::parse(line).unwrap();
+        self.modify(|state, notify| notify(state.apply_message(&message)));
+    }
+
     pub(crate) fn snapshot(&self) -> State {
         self.state.borrow().clone()
     }
@@ -68,24 +75,17 @@ impl Channels {
 
 #[cfg(test)]
 mod tests {
-    use denon_marantz_proto::telnet::Message;
     use denon_marantz_proto::{Setting, Zone};
 
     use super::*;
 
-    fn apply(channels: &Channels, line: &str) {
-        channels.modify(|state, notify| {
-            notify(state.apply_message(&Message::parse(line).unwrap()));
-        });
-    }
-
     #[test]
     fn a_follow_up_change_is_published_after_the_change() {
         let channels = Channels::new(State::new(false));
-        apply(&channels, "SIMPLAY");
-        apply(&channels, "NSE1Song");
+        channels.apply_line("SIMPLAY");
+        channels.apply_line("NSE1Song");
         let mut changes = channels.subscribe_changes();
-        apply(&channels, "SIGAME");
+        channels.apply_line("SIGAME");
         let first = changes.try_recv().unwrap();
         assert_eq!(
             (first.zone, first.setting),

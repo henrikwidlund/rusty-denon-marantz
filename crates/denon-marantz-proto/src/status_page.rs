@@ -7,7 +7,7 @@
 
 use crate::appcommand::{Field, Leaf, Step, find};
 use crate::error::Error;
-use crate::xml::{Node, check_well_formed};
+use crate::xml::{Node, root};
 use crate::zone::Zone;
 
 /// Page name of the second page. `concat!` needs a macro for a shared literal.
@@ -31,15 +31,9 @@ impl<'a> Page<'a> {
     /// Returns an error if the body is not valid XML or is an HTML page. Old
     /// receivers answer with an HTML error page for pages that they do not have.
     pub fn parse(body: &'a [u8]) -> Result<Self, Error> {
-        check_well_formed(body)?;
-        let root = Node::new(body)
-            .children()
-            .next()
-            .ok_or(Error::HtmlResponse)?;
-        if root.is("html") {
-            return Err(Error::HtmlResponse);
-        }
-        Ok(Self { root: root.node() })
+        Ok(Self {
+            root: root(body)?.node(),
+        })
     }
 
     /// Follows `path` and calls `on_value` for the first element found.

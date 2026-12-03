@@ -287,7 +287,7 @@ pub enum Ask<'a> {
     Group(QueryGroup),
     /// A query as text, for example `PSDYNEQ ?`, for a query that the library
     /// does not know, such as one of an older or a newer model. It must end
-    /// with `?` and have no control character.
+    /// with `?`, have no control character and be at most 134 bytes long.
     Raw(&'a str),
 }
 
@@ -1232,7 +1232,7 @@ impl SignalHint {
                 if answer == AnswerLine::Answer && self.may_ask_again {
                     self.may_ask_again = false;
                     if self.due.is_none() {
-                        self.due = Some(now + SIGNAL_AGAIN);
+                        self.due = Some(time::after(now, SIGNAL_AGAIN));
                         self.read.video = true;
                         self.again_due = true;
                     }
@@ -1523,7 +1523,7 @@ impl Queue {
                 let limit = self
                     .last_write
                     .max(self.waiting_since)
-                    .map_or_else(Instant::now, |since| since + MAX_QUERY_WAIT);
+                    .map_or_else(Instant::now, |since| time::after(since, MAX_QUERY_WAIT));
                 spaced = spaced.max(time::after(busy, config.query_quiet).min(limit));
             }
             let after_command = self
@@ -1559,7 +1559,7 @@ impl Queue {
                 self.last_activity = now;
                 self.last_busy = Some(now);
             }
-            AnswerLine::Related if now < self.last_answer + ANSWER_SETTLE => {
+            AnswerLine::Related if now < time::after(self.last_answer, ANSWER_SETTLE) => {
                 self.last_activity = now;
                 self.last_busy = Some(now);
             }
@@ -1574,7 +1574,7 @@ impl Queue {
             .iter_mut()
             .filter_map(|waiter| waiter.asked.as_mut())
         {
-            let counts = answered || now < asked.last_answer + ANSWER_SETTLE;
+            let counts = answered || now < time::after(asked.last_answer, ANSWER_SETTLE);
             let query = if counts {
                 answered_query(line, &asked.queries, Some(brand))
             } else {
@@ -1653,8 +1653,8 @@ impl Queue {
     fn answer_time(&self, quiet: Duration) -> Option<Instant> {
         let waits =
             self.waiters.iter().any(|waiter| waiter.asked.is_none()) && !self.has_query_work();
-        let settle =
-            (waits || self.answers.has_answered()).then(|| self.last_activity + ANSWER_SETTLE);
+        let settle = (waits || self.answers.has_answered())
+            .then(|| time::after(self.last_activity, ANSWER_SETTLE));
         let check = self
             .answers
             .oldest()
@@ -1665,7 +1665,7 @@ impl Queue {
             .iter()
             .filter_map(|waiter| waiter.asked.as_ref())
             .filter(|asked| asked.remaining.is_empty())
-            .map(|asked| asked.last_line + ANSWER_SETTLE)
+            .map(|asked| time::after(asked.last_line, ANSWER_SETTLE))
             .min();
         check.into_iter().chain(deadline).chain(asked).min()
     }
@@ -1680,7 +1680,7 @@ impl Queue {
         self.end_late_waiters(now);
         self.record_misses(now, quiet, follow_up);
         self.end_asked_waiters(now);
-        if !self.answers.is_idle() || now < self.last_activity + ANSWER_SETTLE {
+        if !self.answers.is_idle() || now < time::after(self.last_activity, ANSWER_SETTLE) {
             return;
         }
         self.answers.forget_answered();
@@ -1763,7 +1763,7 @@ impl Queue {
     fn end_asked_waiters(&mut self, now: Instant) {
         let done = |waiter: &mut Waiter| {
             waiter.asked.as_ref().is_some_and(|asked| {
-                asked.remaining.is_empty() && now >= asked.last_line + ANSWER_SETTLE
+                asked.remaining.is_empty() && now >= time::after(asked.last_line, ANSWER_SETTLE)
             })
         };
         for waiter in self.waiters.extract_if(.., done) {
@@ -2053,9 +2053,9 @@ impl Worker {
 
     /// Tries to connect until it works. `None` if the task is stopped.
     ///
-    /// It waits before the first try: the receiver needs a moment to free
-    /// its only telnet connection, and a receiver that closes each connection
-    /// at once must not be asked in a tight loop.
+    /// It waits before the first try: an older receiver allows one telnet
+    /// connection and needs a moment to free it, and a receiver that closes
+    /// each connection at once must not be asked in a tight loop.
     ///
     /// A request that comes in the meantime is refused at once, so that its
     /// caller does not wait for a connection that may not come.
@@ -2123,7 +2123,8 @@ impl Worker {
                         let mut hd_radio = false;
                         let unknown_before = self.colorimetry_unknown();
                         decoder.decode(&buffer[..count], |text| {
-                            // The source of the main zone changed to the tuner.
+                            // A source line of the main zone names the tuner.
+                            // The line can repeat the source that is selected.
                             tuner |= text == "SITUNER";
                             hd_radio |= text == "SIHDRADIO";
                             // Before the filter: a repeated value still answers,
@@ -2240,7 +2241,8 @@ impl Worker {
         result.map_err(End::Failed)
     }
 
-    /// Asks for the tuner or HD Radio values after the source changed to it.
+    /// Asks for the tuner or HD Radio values after a source line of the main
+    /// zone named it, also if the line repeats the source.
     fn add_source_queries(&self, queue: &mut Queue, tuner: bool, hd_radio: bool) {
         if tuner {
             queue.add_own(TUNER_QUERIES);

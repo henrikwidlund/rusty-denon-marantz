@@ -6,7 +6,7 @@
 //! that is offered but blocked, a code for the reason.
 
 use crate::error::Error;
-use crate::speaker_tables::root;
+use crate::xml::root;
 
 /// Most settings of a group that are kept.
 const MAX_ITEMS: usize = 64;
@@ -172,7 +172,9 @@ impl GroupAvailability {
     ///
     /// # Errors
     ///
-    /// Returns an error if the body is not valid XML or is an HTML page.
+    /// Returns an error if the body is not valid XML, is an HTML page, or has
+    /// no setting with a known number. A page without content must not
+    /// replace what the state has.
     pub fn parse(group: SettingsGroup, body: &[u8]) -> Result<Self, Error> {
         let node = root(body)?.node();
         let mut items = Vec::new();
@@ -254,20 +256,15 @@ impl SettingsAvailability {
 
     /// Stores a group. Returns true if it is new or different.
     pub(crate) fn set(&mut self, new: GroupAvailability) -> bool {
-        match self
+        if let Some(current) = self
             .groups
             .iter_mut()
             .find(|known| known.group == new.group)
         {
-            Some(current) if *current == new => false,
-            Some(current) => {
-                *current = new;
-                true
-            }
-            None => {
-                self.groups.push(new);
-                true
-            }
+            crate::shared::set(current, new)
+        } else {
+            self.groups.push(new);
+            true
         }
     }
 }

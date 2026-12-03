@@ -24,7 +24,8 @@ use denon_marantz_proto::{
     XLR_ASSIGN_PATH, XlrAssign, Zone,
 };
 use denon_marantz_proto::{
-    MAX_QUICK_SELECT, NetworkAudioCommand, SpecFeature, SpecGeneration, Toggle, ZoneSettingValue,
+    DEFAULT_QUICK_SELECTS, MAX_QUICK_SELECT, NetworkAudioCommand, SpecFeature, SpecGeneration,
+    Toggle, ZoneSettingValue,
 };
 use tokio::sync::{broadcast, watch};
 use tracing::{Instrument, Span};
@@ -69,6 +70,20 @@ pub use start::{
 
 /// Name of a receiver that has none.
 const DEFAULT_NAME: &str = "AVR";
+
+/// The rule of [`Avr::quick_select_slots`]. `listed` is
+/// [`Info::quick_select_count`], and `names` gives the length of the list of
+/// quick select names in the state.
+fn quick_select_slots(listed: Option<u8>, names: impl FnOnce() -> usize) -> u8 {
+    listed.map_or_else(
+        || {
+            u8::try_from(names())
+                .unwrap_or(MAX_QUICK_SELECT)
+                .clamp(DEFAULT_QUICK_SELECTS, MAX_QUICK_SELECT)
+        },
+        |count| count.min(MAX_QUICK_SELECT),
+    )
+}
 
 /// Queries that fill the state. The answer has one item for each, in this order.
 /// [`appcommand::GET_TONE_CONTROL`] is last, so that it can be left out for a
@@ -166,6 +181,36 @@ fn settings_request(info: &Info, part: SettingsPart) -> Option<(Bytes, usize)> {
         Ok(count @ 1..) => Some((body.into(), count)),
         _ => None,
     }
+}
+
+/// The settings requests of a receiver, made once: the body and the number of
+/// commands of each part, see [`settings_request`].
+#[derive(Debug)]
+struct SettingsRequests([(SettingsPart, Option<(Bytes, usize)>); 2]);
+
+impl SettingsRequests {
+    fn new(info: &Info) -> Self {
+        Self(
+            [SettingsPart::Fast, SettingsPart::Slow]
+                .map(|part| (part, settings_request(info, part))),
+        )
+    }
+
+    /// The request of `part`. `None` if there is nothing to ask.
+    fn get(&self, part: SettingsPart) -> Option<(Bytes, usize)> {
+        self.0
+            .iter()
+            .find(|(known, _)| *known == part)
+            .and_then(|(_, request)| request.clone())
+    }
+}
+
+/// What a receiver is asked on `AppCommand0300.xml`.
+#[derive(Clone, Copy)]
+struct Asked0300<'a> {
+    /// See [`appcommand0300_commands`].
+    commands: &'a [Definition],
+    settings: &'a SettingsRequests,
 }
 
 /// Sends a settings request of `count` commands and puts the answer into the
@@ -595,7 +640,10 @@ impl Info {
     /// Returns true if the device information lists the quick select (or
     /// SMART select) with this number, counted from 1. The number is at most
     /// [`MAX_QUICK_SELECT`], and at most [`Info::quick_select_count`] if that
-    /// is known. It follows the list, also when a receiver accepts more.
+    /// is known. It follows the list, also when a receiver accepts more. It
+    /// tells which numbers may be sent. [`Avr::quick_select_slots`] is a
+    /// different rule: it gives how many to show, and uses the list of names
+    /// in the state if the count is not known.
     #[must_use]
     pub const fn has_quick_select(&self, slot: u8) -> bool {
         let listed = match self.quick_select_count {
@@ -987,6 +1035,8 @@ pub struct Avr {
     /// `appcommand0300_commands` in the two requests of the start, see
     /// [`APPCOMMAND0300_FIRST`].
     appcommand0300_parts: [Request0300; 2],
+    /// The settings requests. [`Avr::set_absent`] does not change them.
+    settings_requests: SettingsRequests,
     /// Reads that the receiver does not answer.
     missing: Arc<Missing>,
     /// The commands of the first `AppCommand0300.xml` request of the last
@@ -1240,10 +1290,36 @@ impl Avr {
         self.channels.subscribe_changes()
     }
 
-    /// A copy of the state now.
+    /// A copy of the state now. [`Avr::with_state`] reads it without a
+    /// copy.
     #[must_use]
     pub fn snapshot(&self) -> State {
         self.channels.snapshot()
+    }
+
+    /// Runs `read` with the state, without a copy. The state is locked while
+    /// `read` runs, so keep it short: do not wait in it, and do not call
+    /// other methods of this [`Avr`] in it.
+    pub fn with_state<T>(&self, read: impl FnOnce(&State) -> T) -> T {
+        self.channels.read(read)
+    }
+
+    /// The number of quick selects (SMART selects on Marantz) to show:
+    /// [`Info::quick_select_count`] if it is known, at most
+    /// [`MAX_QUICK_SELECT`]. Else the length of
+    /// [`DeviceState::quick_select_names`](denon_marantz_proto::DeviceState::quick_select_names):
+    /// the highest quick select that the receiver has reported, also one with
+    /// no name, but at least [`DEFAULT_QUICK_SELECTS`] and at most
+    /// [`MAX_QUICK_SELECT`]. [`Info::has_quick_select`] is a different rule:
+    /// it tells which numbers may be sent, and allows each number up to
+    /// [`MAX_QUICK_SELECT`] if the count is not known.
+    #[must_use]
+    pub fn quick_select_slots(&self) -> u8 {
+        let listed = self.info().quick_select_count;
+        quick_select_slots(listed, || {
+            self.channels
+                .read(|state| state.device().quick_select_names.len())
+        })
     }
 
     /// Reads the state of all zones from the receiver over HTTP.
@@ -1299,7 +1375,7 @@ impl Avr {
     /// Does the work of [`Avr::refresh`].
     async fn refresh_in(&self) -> Result<(), Error> {
         #[cfg(feature = "telnet")]
-        if self.telnet_connected() {
+        if self.is_telnet_connected() {
             let http = self.update_http_only().await;
             return http.and(self.telnet_refresh().await);
         }
@@ -1705,7 +1781,7 @@ impl Avr {
     /// Does the work of [`Avr::refresh_now_playing`].
     async fn refresh_now_playing_in(&self) -> Result<(), Error> {
         #[cfg(feature = "telnet")]
-        if self.telnet_connected() {
+        if self.is_telnet_connected() {
             return self.telnet_refresh_now_playing().await;
         }
         self.update_now_playing().await.map(|_| ())
@@ -2042,7 +2118,7 @@ impl Avr {
     /// connected.
     pub async fn send(&self, zone: Zone, command: Command<'_>) -> Result<(), Error> {
         #[cfg(feature = "telnet")]
-        if self.telnet_connected() {
+        if self.is_telnet_connected() {
             return self.telnet_send(zone, command).await;
         }
         self.http_send(zone, command).await
@@ -2055,11 +2131,12 @@ impl Avr {
     /// # Errors
     ///
     /// Returns [`Error::NoSuchZone`] if the receiver does not have the zone
-    /// of the toggle, [`Error::AudysseyBlockedByDirac`] for the toggles of
-    /// [`Toggle::is_audyssey`] while a Dirac Live filter is on, as
-    /// [`Audyssey::set_dynamic_eq`] does, and [`Error::ToggleStateUnknown`]
-    /// if the state does not know the value (never for
-    /// [`Toggle::SetupMenu`], see [`Toggle::command`]). Nothing is sent then.
+    /// of the toggle (see [`Avr::zone`]), [`Error::AudysseyBlockedByDirac`]
+    /// for the toggles of [`Toggle::is_audyssey`] while a Dirac Live filter
+    /// is on, as [`Audyssey::set_dynamic_eq`] does, and
+    /// [`Error::ToggleStateUnknown`] if the state does not know the value
+    /// (never for [`Toggle::SetupMenu`], see [`Toggle::command`]). Nothing is
+    /// sent then.
     /// Else the errors of [`Avr::send`].
     pub async fn toggle(&self, toggle: Toggle) -> Result<Command<'static>, Error> {
         let command = self
@@ -2113,12 +2190,17 @@ impl Avr {
     /// answer does not say if the receiver did the command, as on telnet. The
     /// receiver does not send events over HTTP, so a command that changes a
     /// value of [`Avr::update`] makes a read of these values later, see
-    /// [`AvrBuilder::follow_up_read`]. So does a command for one of the
-    /// settings that the start reads over `AppCommand0300.xml`. A sound mode
-    /// command reads the fast ones of these settings again, and a source
-    /// command or a quick select of the main zone all of them. The settings
-    /// reads are skipped while telnet is open. The values of other settings
-    /// change when they are read.
+    /// [`AvrBuilder::follow_up_read`]. No read follows a power, volume or
+    /// source command for a zone that is not in [`Info::zones`]: the HTTP
+    /// reads do not have that zone. A read also follows a command for one of
+    /// the settings that the start reads over `AppCommand0300.xml`. A sound
+    /// mode command reads the fast ones of these settings again, and a
+    /// source command or a quick select of the main zone all of them. The
+    /// settings reads are skipped while telnet is open. The values of other
+    /// settings change when they are read. The reads also follow a request
+    /// that failed after it was sent (a timeout or a network error for which
+    /// [`Error::is_not_sent`] is false, or an answer that cannot be read):
+    /// the receiver may have done the command.
     ///
     /// # Errors
     ///
@@ -2134,12 +2216,23 @@ impl Avr {
         if is_query_line(&line) {
             return Err(Error::QueryNeedsTelnet);
         }
-        {
+        let result = {
             let _turn = self.priority.command().await;
-            self.http.command(&command::http_path(&line)).await?;
-        }
-        if let Some(follow_up) = &self.follow_up {
-            if let Some(reads) = Reads::after(zone, &command) {
+            self.http.command(&command::http_path(&line)).await
+        };
+        let may_have_run = match &result {
+            Ok(_) => true,
+            // The receiver may have got a request that failed after it was
+            // sent, and may have done the command.
+            Err(error) => {
+                (error.is_unreachable() && !error.is_not_sent()) || error.is_invalid_response()
+            }
+        };
+        if may_have_run && let Some(follow_up) = &self.follow_up {
+            // The HTTP reads have the zones in `Info::zones` only.
+            if let Some(reads) = Reads::after(&command)
+                && (info.zones.contains(&zone) || !reads.is_of_one_zone(&command))
+            {
                 follow_up.note(reads);
             }
             for part in appcommand::settings_parts_of_command(&line, info.brand) {
@@ -2150,7 +2243,7 @@ impl Avr {
                 });
             }
         }
-        Ok(())
+        result.map(drop)
     }
 
     /// Controls one zone with typed methods. The `Result` is for
@@ -2158,9 +2251,15 @@ impl Avr {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::NoSuchZone`] if the receiver does not have the zone.
+    /// Returns [`Error::NoSuchZone`] if the receiver does not have the zone:
+    /// [`Info::zone_count`] is known and [`Info::zones`] does not have it. If
+    /// the count is not known, zones 2 and 3 are allowed. [`Info::absent`] is
+    /// not checked here: [`Info::offers_command`] checks it. The HTTP reads
+    /// have only the zones in [`Info::zones`], so without telnet the state of
+    /// a zone that is not listed stays empty, and no read follows a command
+    /// for its power, volume or source.
     pub fn zone(&self, zone: Zone) -> Result<ZoneControl<'_>, Error> {
-        if self.info().zones.contains(&zone) {
+        if self.info().has_zone(zone) {
             Ok(ZoneControl::new(self, zone))
         } else {
             Err(Error::NoSuchZone(zone))
@@ -2653,7 +2752,7 @@ impl Avr {
         }
         // Telnet reports the Audyssey values and the HDMI output, so a blank
         // one must not clear them.
-        let telnet_open = self.telnet_connected();
+        let telnet_open = self.is_telnet_connected();
         let result = self
             .http
             .post_parsed(Endpoint::AppCommand0300.path(), body.clone(), |body| {
@@ -2729,13 +2828,13 @@ impl Avr {
     /// blank does not clear what the state has. Returns the number of
     /// commands that were sent, `0` if nothing was sent.
     async fn read_settings(&self, part: SettingsPart) -> Result<usize, Error> {
-        if self.telnet_connected() {
+        if self.is_telnet_connected() {
             return Ok(0);
         }
-        let info = self.info();
-        let Some(request) = settings_request(&info, part) else {
+        let Some(request) = self.settings_requests.get(part) else {
             return Ok(0);
         };
+        let info = self.info();
         let count = request.1;
         let result = read_settings_request(
             &self.http,
@@ -2743,7 +2842,7 @@ impl Avr {
             request,
             info.brand,
             self.telnet_groups(),
-            || self.telnet_connected(),
+            || self.is_telnet_connected(),
             || self.forget_telnet_values(&Ok(PageStatus::Read)),
         )
         .await;
@@ -2762,12 +2861,16 @@ impl Avr {
         &[]
     }
 
-    /// Returns true if telnet is connected now.
+    /// Returns true if the telnet connection is open now. False while the
+    /// task connects again, and always without the `telnet` feature.
+    /// `Avr::telnet_status` makes a new watch receiver for each call. This
+    /// does not.
     #[cfg_attr(
         not(feature = "telnet"),
         allow(clippy::missing_const_for_fn, clippy::unused_self)
     )]
-    fn telnet_connected(&self) -> bool {
+    #[must_use]
+    pub fn is_telnet_connected(&self) -> bool {
         #[cfg(feature = "telnet")]
         return self.telnet.is_connected();
         #[cfg(not(feature = "telnet"))]
@@ -2963,6 +3066,9 @@ impl AvrBuilder {
     /// sent. If the receiver is now of a different type, `Info` shows other
     /// values than the ones passed; connect again without probes to look up
     /// the type again.
+    ///
+    /// With an empty list, [`AvrBuilder::connect`] returns
+    /// [`Error::InvalidConfig`], unless [`AvrBuilder::known`] is used.
     #[must_use]
     pub fn probes(mut self, probes: &[(ReceiverType, u16)]) -> Self {
         self.probes = Some(probes.to_vec());
@@ -3056,7 +3162,8 @@ impl AvrBuilder {
     ///
     /// Returns an error if the receiver cannot be reached, and
     /// [`Error::InvalidConfig`] if the telnet, HTTP, HEOS or follow-up read
-    /// settings are not valid. A missing or unusable device description is
+    /// settings are not valid, or if the list of [`AvrBuilder::probes`] is
+    /// empty. A missing or unusable device description is
     /// not an error: the brand is then the one from the device information,
     /// [`AvrBuilder::brand`] or [`Brand::Denon`], and the model is not known.
     pub async fn connect(self) -> Result<Avr, Error> {
@@ -3162,13 +3269,17 @@ impl AvrBuilder {
             &info,
             http.span().clone(),
         );
+        let settings_requests = SettingsRequests::new(&info);
         let follow_up = FollowUp::start(
             self.follow_up_read,
             &http,
             &channels,
             &info,
             &missing,
-            &appcommand0300_commands,
+            Asked0300 {
+                commands: &appcommand0300_commands,
+                settings: &settings_requests,
+            },
             #[cfg(feature = "telnet")]
             &telnet,
         )?;
@@ -3201,6 +3312,7 @@ impl AvrBuilder {
             appcommand0300_commands,
             appcommand0300_body,
             appcommand0300_parts,
+            settings_requests,
             missing,
             signal_answered: AtomicU8::new(0),
             channels,
@@ -4120,5 +4232,115 @@ mod tests {
         assert_eq!(reads, both);
         assert_eq!(format!("{both:?}"), "HttpReads(UPDATE | SIGNAL_PAGES)");
         assert_eq!(format!("{:?}", HttpReads::EMPTY), "HttpReads()");
+    }
+
+    /// An [`Avr`] for `info`. It sends no request.
+    async fn known_avr(info: Info) -> Avr {
+        Avr::builder("127.0.0.1")
+            .known(info)
+            .follow_up_read(None)
+            .connect()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn zones_2_and_3_are_allowed_if_the_zone_count_is_not_known() {
+        let unknown = known_avr(test_info("0301", Brand::Denon, None)).await;
+        for zone in Zone::ALL {
+            assert!(unknown.zone(zone).is_ok(), "{zone:?}");
+        }
+        // The zone is allowed, so the toggle fails for the value.
+        let error = unknown.toggle(Toggle::Power(Zone::Zone3)).await;
+        assert!(
+            matches!(error, Err(Error::ToggleStateUnknown(_))),
+            "{error:?}"
+        );
+        let two = known_avr(test_info("0301", Brand::Denon, Some(2))).await;
+        assert!(two.zone(Zone::Zone2).is_ok());
+        assert!(matches!(
+            two.zone(Zone::Zone3),
+            Err(Error::NoSuchZone(Zone::Zone3))
+        ));
+        let error = two.toggle(Toggle::Power(Zone::Zone3)).await;
+        assert!(
+            matches!(error, Err(Error::NoSuchZone(Zone::Zone3))),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn with_state_reads_the_state_of_the_receiver() {
+        let avr = known_avr(test_info("0301", Brand::Denon, Some(1))).await;
+        let volume = |avr: &Avr| avr.with_state(|state| state.zone(Zone::Main).volume);
+        assert_eq!(volume(&avr), None);
+        avr.channels.apply_line("MV435");
+        assert_eq!(
+            volume(&avr).map(denon_marantz_proto::Volume::db),
+            Some(-36.5)
+        );
+        assert_eq!(volume(&avr), avr.snapshot().zone(Zone::Main).volume);
+    }
+
+    #[tokio::test]
+    async fn telnet_is_not_connected_before_a_connect() {
+        let avr = known_avr(test_info("0301", Brand::Denon, Some(1))).await;
+        assert!(!avr.is_telnet_connected());
+    }
+
+    #[test]
+    fn quick_select_slots_use_the_count_or_the_names() {
+        // A known count is used, also `0`. The names are not read then.
+        for (count, slots) in [(0, 0), (4, 4), (MAX_QUICK_SELECT, MAX_QUICK_SELECT)] {
+            assert_eq!(quick_select_slots(Some(count), || 9), slots, "{count}");
+        }
+        assert_eq!(
+            quick_select_slots(Some(MAX_QUICK_SELECT + 1), || 0),
+            MAX_QUICK_SELECT
+        );
+        assert_eq!(quick_select_slots(Some(u8::MAX), || 0), MAX_QUICK_SELECT);
+        // Without a count, the names decide, from the default to the highest.
+        for (names, slots) in [
+            (0, DEFAULT_QUICK_SELECTS),
+            (3, DEFAULT_QUICK_SELECTS),
+            (5, 5),
+            (6, 6),
+            (7, MAX_QUICK_SELECT),
+            (usize::MAX, MAX_QUICK_SELECT),
+        ] {
+            assert_eq!(quick_select_slots(None, || names), slots, "{names}");
+        }
+    }
+
+    #[tokio::test]
+    async fn quick_select_slots_read_the_info_and_the_state() {
+        let mut info = test_info("0301", Brand::Denon, Some(1));
+        let unknown = known_avr(info.clone()).await;
+        assert_eq!(unknown.quick_select_slots(), DEFAULT_QUICK_SELECTS);
+        unknown.channels.apply_line("SSQS6QSN Night");
+        assert_eq!(unknown.quick_select_slots(), 6);
+        info.quick_select_count = Some(3);
+        let listed = known_avr(info).await;
+        listed.channels.apply_line("SSQS6QSN Night");
+        assert_eq!(listed.quick_select_slots(), 3);
+    }
+
+    #[test]
+    fn the_settings_requests_are_those_of_the_info() {
+        let mut info = test_info("0301", Brand::Denon, Some(2));
+        let mut listed = ListedQueries::default();
+        listed.surround_parameter = true;
+        listed.audio_delay = true;
+        info.queries = Some(listed);
+        let requests = SettingsRequests::new(&info);
+        for part in [SettingsPart::Fast, SettingsPart::Slow] {
+            assert_eq!(requests.get(part), settings_request(&info, part));
+        }
+        assert!(requests.get(SettingsPart::Fast).is_some());
+        assert!(requests.get(SettingsPart::Slow).is_some());
+        assert_ne!(
+            requests.get(SettingsPart::Fast),
+            requests.get(SettingsPart::Slow)
+        );
     }
 }

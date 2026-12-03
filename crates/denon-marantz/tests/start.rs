@@ -15,13 +15,13 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use common::{
-    AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_AND_SIGNAL_INFO, AVR_X_SETTINGS_INFO,
-    Fake, FakeTelnet, LogBuffer, OLDER_SETTINGS_INFO, Reply, SettingsReplies, WAIT_LIMIT,
-    appcommand0300_requests, avr_x_receiver, avr_x_receiver_that_can_hang,
+    AUDIO_PAGE, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_AND_SIGNAL_INFO,
+    AVR_X_SETTINGS_INFO, Fake, FakeTelnet, LogBuffer, OLDER_SETTINGS_INFO, Reply, SettingsReplies,
+    WAIT_LIMIT, appcommand0300_requests, avr_x_receiver, avr_x_receiver_that_can_hang,
     avr_x_receiver_with_held_settings, avr_x_receiver_with_info, avr_x_receiver_with_settings,
-    count_lines, fake_builder, fake_group_queries, friendly_name_answer, is_friendly_name_request,
-    lines, receiver_with_info_that_refuses_tone_control, test_http_config, test_telnet_config,
-    wait_until,
+    avr_x_receiver_without_appcommand, count_lines, fake_builder, fake_group_queries,
+    friendly_name_answer, is_friendly_name_request, lines, local_builder,
+    receiver_with_info_that_refuses_tone_control, test_http_config, test_telnet_config, wait_until,
 };
 use denon_marantz::TelnetStatus;
 use denon_marantz::{
@@ -36,15 +36,6 @@ use denon_marantz_proto::{AUDIO_CHANNELS_PATH, Brand, VIDEO_SIGNAL_PATH};
 
 const VIDEO_PAGE: &[u8] =
     include_bytes!("../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-video-signal.xml");
-const AUDIO_PAGE: &[u8] =
-    include_bytes!("../../denon-marantz-proto/tests/data/xml/AVC-A10H-web-audio-channels.xml");
-
-const OLD_STATUS: &[u8] = include_bytes!(
-    "../../denon-marantz-proto/tests/data/xml/AVR-3313-formMainZone_MainZoneXmlStatus.xml"
-);
-const OLD_ZONE_PAGE: &[u8] = include_bytes!(
-    "../../denon-marantz-proto/tests/data/xml/AVR-3313-formMainZone_MainZoneXml.xml"
-);
 
 /// No query, to compare with a list of queries.
 const NONE: [&str; 0] = [];
@@ -450,16 +441,7 @@ fn group_counts(sent: &[&str], group: QueryGroup) -> Vec<usize> {
 
 #[tokio::test]
 async fn a_receiver_without_appcommand_asks_the_groups_of_the_config_once() {
-    let http = Fake::start(|seen| {
-        let path = seen.path.split('?').next().unwrap_or_default();
-        match path {
-            "/goform/Deviceinfo.xml" => Reply::Body(AVR_X_INFO.to_vec()),
-            "/goform/formMainZone_MainZoneXmlStatus.xml" => Reply::Body(OLD_STATUS.to_vec()),
-            "/goform/formMainZone_MainZoneXml.xml" => Reply::Body(OLD_ZONE_PAGE.to_vec()),
-            _ => Reply::Status(404),
-        }
-    })
-    .await;
+    let http = avr_x_receiver_without_appcommand().await;
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
     let avr = connected(&http, ReceiverType::AvrX, &web, &telnet, WITH_DEVICE).await;
     assert_eq!(avr.info().update_method, UpdateMethod::StatusPages);
@@ -912,7 +894,7 @@ async fn connect_avr_x(http: &Fake, web: &Fake) -> Arc<Avr> {
 /// Connects from stored values, with the web interface.
 async fn known_avr_x(web: &Fake, info: Info, http: HttpConfig) -> Arc<Avr> {
     Arc::new(
-        Avr::builder("127.0.0.1")
+        local_builder()
             .http_config(http)
             .web_interface_port(web.port)
             .web_interface_config(test_http_config())
@@ -1386,7 +1368,9 @@ async fn a_start_with_a_closed_telnet_port_reads_the_settings_over_http() {
 #[tokio::test]
 async fn a_start_while_telnet_connects_again_reads_the_settings_over_http() {
     let web = web_interface().await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = tokio::net::TcpListener::bind(common::LOOPBACK)
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let http = avr_x_receiver_with_info(AVR_X_SETTINGS_INFO).await;
     let avr = connected_with(&http, ReceiverType::AvrX, &web, telnet_config(port)).await;
@@ -1763,9 +1747,10 @@ fn the_default_options_are_the_new_ones() {
     assert_eq!(StartOptions::default(), StartOptions::new());
 }
 
-#[tokio::test]
-async fn a_failed_read_ends_the_start_and_telnet_stays_closed() {
-    let http = Fake::start(|seen| match (seen.method.as_str(), seen.path.as_str()) {
+/// A receiver that answers the read of the name. Its other answers to
+/// `AppCommand.xml` are not XML, so the reads of the state fail.
+async fn receiver_with_failing_reads() -> Fake {
+    Fake::start(|seen| match (seen.method.as_str(), seen.path.as_str()) {
         ("GET", "/goform/Deviceinfo.xml") => Reply::Body(AVR_X_INFO.to_vec()),
         ("POST", "/goform/AppCommand.xml") if is_friendly_name_request(&seen.body) => {
             Reply::Body(friendly_name_answer("X"))
@@ -1773,7 +1758,12 @@ async fn a_failed_read_ends_the_start_and_telnet_stays_closed() {
         ("POST", _) => Reply::Body(b"nothing".to_vec()),
         _ => Reply::Status(404),
     })
-    .await;
+    .await
+}
+
+#[tokio::test]
+async fn a_failed_read_ends_the_start_and_telnet_stays_closed() {
+    let http = receiver_with_failing_reads().await;
     let telnet = FakeTelnet::start().await;
     let avr = Arc::new(
         fake_builder(&http, ReceiverType::AvrX)
@@ -1812,15 +1802,7 @@ async fn a_page_that_does_not_answer_is_only_that_page() {
 
 #[tokio::test]
 async fn a_failed_start_keeps_a_telnet_connection_that_it_did_not_open() {
-    let http = Fake::start(|seen| match (seen.method.as_str(), seen.path.as_str()) {
-        ("GET", "/goform/Deviceinfo.xml") => Reply::Body(AVR_X_INFO.to_vec()),
-        ("POST", "/goform/AppCommand.xml") if is_friendly_name_request(&seen.body) => {
-            Reply::Body(friendly_name_answer("X"))
-        }
-        ("POST", _) => Reply::Body(b"nothing".to_vec()),
-        _ => Reply::Status(404),
-    })
-    .await;
+    let http = receiver_with_failing_reads().await;
     let telnet = FakeTelnet::start().await;
     let avr = Arc::new(
         fake_builder(&http, ReceiverType::AvrX)
@@ -2294,8 +2276,7 @@ async fn a_receiver_that_does_not_answer_appcommand_gets_the_audio_queries_later
 async fn the_start_checks_the_known_values() {
     let (http, web) = (avr_x_receiver().await, web_interface().await);
     let builder = || {
-        Avr::builder("127.0.0.1")
-            .http_config(test_http_config())
+        local_builder()
             .web_interface_port(web.port)
             .web_interface_config(test_http_config())
     };

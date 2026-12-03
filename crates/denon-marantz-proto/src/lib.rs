@@ -24,6 +24,7 @@ mod remote_key;
 #[cfg(feature = "serde")]
 mod serde_text;
 mod settings_availability;
+mod shared;
 mod signal;
 mod signal_pages;
 mod sleep;
@@ -142,4 +143,4 @@ pub use video_menu::{
 };
 pub use volume::{PowerOnVolume, Volume, VolumeMode};
 pub use zone::{ReceiverType, Zone};
-pub use zone_settings::{MAX_QUICK_SELECT, ZoneSettingValue};
+pub use zone_settings::{DEFAULT_QUICK_SELECTS, MAX_QUICK_SELECT, ZoneSettingValue};

@@ -8,9 +8,8 @@
 use crate::error::Error;
 use crate::reading::{Reading, Sides};
 use crate::signal::ChannelLayout;
-use crate::speaker_tables::{number, root};
 use crate::values::{ColorSpace, PixelDepth};
-use crate::xml::Node;
+use crate::xml::{Node, named_root, on_off_number};
 
 /// Path of the page with the video signal.
 pub const VIDEO_SIGNAL_PATH: &str = "/ajax/info/get_config?type=3";
@@ -48,11 +47,7 @@ impl VideoSignalPage {
     /// Returns an error if the body is not valid XML, is an HTML page, or is
     /// not the video page.
     pub fn parse(body: &[u8]) -> Result<Self, Error> {
-        let root = root(body)?;
-        if !root.is("Video") {
-            return Err(Error::UnexpectedDocument { expected: "Video" });
-        }
-        let node = root.node();
+        let node = named_root(body, "Video")?.node();
         // A page without these elements is not a signal page, and must not
         // clear the state.
         let known = [
@@ -64,7 +59,9 @@ impl VideoSignalPage {
             "PixelDepth",
         ];
         if !known.iter().any(|name| node.child(name).is_some()) {
-            return Err(Error::UnexpectedDocument { expected: "Video" });
+            return Err(Error::UnexpectedDocument {
+                expected: "a value of the video signal",
+            });
         }
         let text = |name: &str| {
             let side = node.child(name).map(|child| child.node());
@@ -131,16 +128,14 @@ impl AudioChannelsPage {
     /// Returns an error if the body is not valid XML, is an HTML page, or is
     /// not the channels page.
     pub fn parse(body: &[u8]) -> Result<Self, Error> {
-        let root = root(body)?;
-        if !root.is("Audio") {
-            return Err(Error::UnexpectedDocument { expected: "Audio" });
-        }
-        let node = root.node();
+        let node = named_root(body, "Audio")?.node();
         if ["InputSignal", "ActiveSpeaker"]
             .iter()
             .all(|name| node.child(name).is_none())
         {
-            return Err(Error::UnexpectedDocument { expected: "Audio" });
+            return Err(Error::UnexpectedDocument {
+                expected: "the channels of the input or of the speakers",
+            });
         }
         let layout = |name: &str| {
             let Some(element) = node.child(name) else {
@@ -177,11 +172,7 @@ fn on(node: Node<'_>, name: &str) -> Reading<bool> {
     if node.child(name).is_none() {
         return Reading::Absent;
     }
-    Reading::from_option(match number::<u8>(node, name) {
-        Some(1) => Some(true),
-        Some(2) => Some(false),
-        _ => None,
-    })
+    Reading::from_option(on_off_number(node, name))
 }
 
 /// A value of the video page. `---` and an empty text mean that there is no

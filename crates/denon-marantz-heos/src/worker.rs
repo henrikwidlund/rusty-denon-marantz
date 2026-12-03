@@ -4,8 +4,9 @@
 //! Commands go one at a time. The task waits for the answer, also through
 //! "command under process" up to a limit, before it writes the next one.
 //! Answers to reads of the state, and to `set_play_mode`, also change the
-//! state. When a connection is idle, the task sends a heartbeat. When a connection is lost, both are opened again, and
-//! the players and their state are read again.
+//! state. When a connection is idle, the task sends a heartbeat. When a
+//! connection is lost, both are opened again, and the players and their state
+//! are read again.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -792,7 +793,10 @@ impl<'a> Session<'a> {
                 shared.set_play_mode(*pid, None, Some(*shuffle));
             }
             Event::QueueChanged { pid } => shared.publish(Change::Queue(*pid)),
-            Event::PlayersChanged => self.queue_once(Job::internal(Command::GetPlayers)),
+            // A group change gives players another `gid`.
+            Event::PlayersChanged | Event::GroupsChanged => {
+                self.queue_once(Job::internal(Command::GetPlayers));
+            }
             _ => {}
         }
         self.shared().send_event(event);

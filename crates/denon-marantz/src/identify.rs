@@ -6,7 +6,7 @@ use std::task::Poll;
 
 use denon_marantz_proto::{DEVICE_INFO_PATH, DeviceInfo, ReceiverType, is_old_model_page};
 
-use crate::error::Error;
+use crate::error::{ConfigRule, Error};
 use crate::http::{HttpClient, HttpConfig};
 
 /// What `Deviceinfo.xml` tells about a receiver.
@@ -85,17 +85,22 @@ type Answer = (u16, Result<Page, Error>);
 ///
 /// # Errors
 ///
-/// As [`identify`].
+/// As [`identify`]. Also returns [`Error::InvalidConfig`] with
+/// [`ConfigRule::NoProbes`] if `candidates` is empty; nothing is sent then.
 pub async fn identify_on(
     host: &str,
     candidates: &[(ReceiverType, u16)],
     config: HttpConfig,
 ) -> Result<Identified, Error> {
     config.check()?;
+    if candidates.is_empty() {
+        return Err(Error::InvalidConfig(ConfigRule::NoProbes));
+    }
     ask_ports(host, candidates, config).await
 }
 
-/// Does the work of [`identify_on`] with a checked `config`.
+/// Does the work of [`identify_on`] with a checked `config` and a list that
+/// is not empty.
 async fn ask_ports(
     host: &str,
     candidates: &[(ReceiverType, u16)],
@@ -200,4 +205,18 @@ async fn ask_ports(
         device_info: device_info.unwrap_or_default(),
         type_proof,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_empty_list_is_refused() {
+        let result = identify_on("127.0.0.1", &[], HttpConfig::default()).await;
+        assert!(
+            matches!(result, Err(Error::InvalidConfig(ConfigRule::NoProbes))),
+            "{result:?}"
+        );
+    }
 }

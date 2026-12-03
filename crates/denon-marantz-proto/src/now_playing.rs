@@ -8,8 +8,8 @@
 use std::borrow::Cow;
 
 use crate::error::Error;
-use crate::speaker_tables::named_root;
-use crate::xml::Node;
+use crate::shared::set_text;
+use crate::xml::{Node, named_root};
 
 /// Path of the status page of network audio.
 pub const NET_AUDIO_STATUS_PATH: &str = "/goform/formNetAudio_StatusXml.xml";
@@ -145,7 +145,7 @@ impl NowPlaying {
             '4' => &mut self.album,
             _ => return None,
         };
-        Some(put(field, text))
+        Some(set_text(field, text))
     }
 
     /// Applies the text of an `HD` event that is not about zone 2 or 3, for
@@ -160,7 +160,7 @@ impl NowPlaying {
         ]
         .into_iter()
         .find_map(|(prefix, field)| Some((field, parameter.strip_prefix(prefix)?)))?;
-        Some(put(field, clean(rest)))
+        Some(set_text(field, clean(rest)))
     }
 }
 
@@ -181,28 +181,6 @@ fn clean(text: &str) -> Option<Cow<'_, str>> {
         Cow::Borrowed(trimmed)
     };
     (!cleaned.is_empty()).then_some(cleaned)
-}
-
-/// Stores the value. Returns true if it was different. The buffer of the old
-/// value is reused, and an unchanged value does not allocate.
-fn put(field: &mut Option<String>, value: Option<Cow<'_, str>>) -> bool {
-    match (field.as_mut(), value) {
-        (Some(current), Some(value)) if *current == *value => false,
-        (Some(current), Some(value)) => {
-            current.clear();
-            current.push_str(&value);
-            true
-        }
-        (None, Some(value)) => {
-            *field = Some(value.into_owned());
-            true
-        }
-        (Some(_), None) => {
-            *field = None;
-            true
-        }
-        (None, None) => false,
-    }
 }
 
 #[cfg(test)]

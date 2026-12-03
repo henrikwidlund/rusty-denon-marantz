@@ -32,7 +32,7 @@
 //! tone-on, tone-off, bass DB, bass-up, bass-down, treble DB, treble-up,
 //! treble-down (DB is a whole number from -6 to 6), dynamic-eq-on,
 //! dynamic-eq-off, multi-eq CODE, ref-level CODE, dynamic-volume CODE, lfc-on,
-//! lfc-off, containment 1-7, containment-up, containment-down, dirac CODE dirac-name NAME,
+//! lfc-off, containment 1-7, containment-up, containment-down, dirac CODE, dirac-name NAME,
 //! effect on or off, effect-level N, center-image N, center-gain N, dialog-level-adjust on or off,
 //! dialog-level DB (-12 to 12), dsx CODE (OFF, ONH, ONW, ONHW), stage-width DB, stage-height DB (-10 to 10),
 //! height-gain CODE (LOW, MID, HI), pro-logic-mode CODE (CINEMA, MUSIC, GAME, PRO LOGIC, HEIGHT),
@@ -513,7 +513,6 @@ async fn sound_command(
     Ok(())
 }
 
-/// The sound commands that do not fit in `sound_command`: effect, center image and gain, steps.
 /// Reads the availability pages and lists the settings that cannot be used now.
 async fn print_availability(avr: &Avr, name: &str) -> Result<(), denon_marantz::Error> {
     use denon_marantz_proto::{Availability, SettingsGroup};
@@ -546,6 +545,7 @@ async fn print_availability(avr: &Avr, name: &str) -> Result<(), denon_marantz::
     Ok(())
 }
 
+/// The sound commands that do not fit in `sound_command`: effect, center image and gain, steps.
 async fn sound_extra_command(
     avr: &Avr,
     name: &str,
@@ -1036,7 +1036,7 @@ async fn zone_command(
     let arg = Argument { name, argument };
     let digit = |text: &str| -> Result<u8, String> {
         text.parse()
-            .map_err(|_| "a quick select is a number from 1 to 5".to_owned())
+            .map_err(|_| "a quick select is a number from 1 to 6".to_owned())
     };
     match name {
         "power-on" => zone.power_on().await?,
@@ -1424,10 +1424,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => break word,
         }
     };
-    let argument = args.next();
+    // All words after the command are the argument, as in a line of the
+    // batch mode.
+    let argument = args.collect::<Vec<_>>().join(" ");
+    let argument = Some(argument.trim()).filter(|text| !text.is_empty());
     if !batch {
         // A command that is not known is refused before the connect.
-        check_known(&name, argument.as_deref())?;
+        check_known(&name, argument)?;
     }
 
     let avr = Avr::builder(host).telnet_config(config).connect().await?;
@@ -1453,17 +1456,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    if batch {
+    let result = if batch {
         run_batch(&avr, &stamp).await;
+        Ok(())
     } else {
         sleep(wait).await;
         println!("[{:7.3}] sending {name} to {zone:?}", stamp());
-        run(&avr, zone, &name, argument.as_deref()).await?;
-        println!("[{:7.3}] written", stamp());
-        sleep(listen).await;
-    }
+        let result = run(&avr, zone, &name, argument).await;
+        if result.is_ok() {
+            println!("[{:7.3}] written", stamp());
+            sleep(listen).await;
+        }
+        result
+    };
 
     printer.abort();
     avr.telnet_disconnect().await;
-    Ok(())
+    result
 }

@@ -4,8 +4,16 @@
 
 mod chunks;
 
-use denon_marantz_heos_proto::{BrowseItem, LineDecoder, Player, QueueItem, QuickSelect, Response};
+use denon_marantz_heos_proto::{
+    BrowseItem, LineDecoder, NowPlaying, Player, QueueItem, QuickSelect, Response, Status,
+};
 use libfuzzer_sys::fuzz_target;
+
+/// Reads a player with each accessor.
+fn read_player(player: Player<'_>) {
+    let _ = player.ip_addr();
+    let _ = player.into_owned();
+}
 
 fuzz_target!(|data: &[u8]| {
     let Some((sizes, rest)) = chunks::split_sizes(data) else {
@@ -23,17 +31,36 @@ fuzz_target!(|data: &[u8]| {
             let Ok(response) = Response::parse(line) else {
                 return;
             };
+            let _ = response.command();
+            let _ = response.raw_payload();
+            let is_event = response.is_event();
             if let Ok(Some(event)) = response.event() {
+                assert!(is_event);
+                let _ = event.pid();
                 let _ = event.into_owned();
+                // The volume events have a level and a mute state.
+                let _ = response.volume();
+                let _ = response.message().get("mute");
                 return;
             }
-            let _ = response.status();
+            if let Status::Fail(failure) = response.status() {
+                let _ = failure.into_owned();
+            }
+            let _ = response.play_state();
+            if let Ok(Some(now)) = response.now_playing() {
+                let _ = now.is_empty();
+                let _ = now.into_owned();
+            }
             let _ = response
-                .now_playing()
-                .map(|now| now.map(|now| now.into_owned()));
-            let _ = response.payload::<Vec<Player<'_>>>();
-            let _ = response.payload::<Player<'_>>();
-            let _ = response.payload::<Vec<QuickSelect<'_>>>();
+                .payload::<NowPlaying<'_>>()
+                .map(NowPlaying::into_owned);
+            let _ = response
+                .payload::<Vec<Player<'_>>>()
+                .map(|players| players.into_iter().for_each(read_player));
+            let _ = response.payload::<Player<'_>>().map(read_player);
+            let _ = response
+                .payload::<Vec<QuickSelect<'_>>>()
+                .map(|slots| slots.into_iter().map(QuickSelect::into_owned).count());
             let _ = response
                 .payload::<Vec<QueueItem<'_>>>()
                 .map(|items| items.into_iter().map(QueueItem::into_owned).count());

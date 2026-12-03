@@ -3,14 +3,13 @@
 use std::borrow::Cow;
 
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 use serde_json::value::RawValue;
 
 use crate::de;
 use crate::error::Error;
 use crate::event::Event;
 use crate::message::Message;
-use crate::types::{MAX_VOLUME, NowPlaying, PlayMode, PlayState, RepeatMode};
+use crate::types::{MAX_VOLUME, NowPlaying, NowPlayingPayload, PlayMode, PlayState, RepeatMode};
 
 /// Prefix of the command name of an event.
 const EVENT_PREFIX: &str = "event/";
@@ -43,14 +42,8 @@ struct Header<'a> {
     command: Cow<'a, str>,
     #[serde(default, borrow, deserialize_with = "de::option_text")]
     result: Option<Cow<'a, str>>,
-    #[serde(default, borrow, deserialize_with = "de::text")]
+    #[serde(default, borrow, deserialize_with = "de::text_or_empty")]
     message: Cow<'a, str>,
-}
-
-#[derive(Deserialize)]
-struct TypeOnly {
-    #[serde(rename = "type")]
-    media_type: Option<IgnoredAny>,
 }
 
 impl<'a> Response<'a> {
@@ -124,7 +117,7 @@ impl<'a> Response<'a> {
     /// mean that the number is not known.
     #[must_use]
     pub fn count(&self) -> Option<u32> {
-        self.message().parse("count").ok()
+        self.message().parse_optional("count")
     }
 
     /// Play state from the message of `get_play_state`. `None` means that
@@ -148,11 +141,7 @@ impl<'a> Response<'a> {
     /// and `group_volume_changed` events.
     pub fn volume(&self) -> Result<u8, Error> {
         self.message().parse_with("level", |value| {
-            value
-                .trim()
-                .parse()
-                .ok()
-                .filter(|level| *level <= MAX_VOLUME)
+            value.parse().ok().filter(|level| *level <= MAX_VOLUME)
         })
     }
 
@@ -165,16 +154,22 @@ impl<'a> Response<'a> {
 
     /// Parses the payload of `get_now_playing_media`.
     ///
-    /// Returns `None` if nothing plays: the payload is `{}` or missing.
+    /// Returns `None` if nothing plays: the payload is missing, or its media
+    /// type (`type`) is missing or `null`, for example `{}`. A text or media
+    /// type value of the wrong JSON type, for example `true` or a list, is an
+    /// error, also in a payload with no media type. So is a payload that is
+    /// not a JSON object. An optional number that is not valid is `None`.
     pub fn now_playing(&self) -> Result<Option<NowPlaying<'a>>, Error> {
         let Some(payload) = self.raw_payload() else {
             return Ok(None);
         };
-        let TypeOnly { media_type } = serde_json::from_str(payload)?;
-        if media_type.is_none() {
-            return Ok(None);
+        // The derived parser would also read a list, field by field.
+        if !payload.starts_with('{') {
+            let error: serde_json::Error =
+                serde::de::Error::custom("the now playing payload is not an object");
+            return Err(error.into());
         }
-        Ok(Some(serde_json::from_str(payload)?))
+        Ok(serde_json::from_str::<NowPlayingPayload<'a>>(payload)?.into_now_playing())
     }
 }
 
@@ -203,14 +198,9 @@ pub struct Failure<'a> {
 impl<'a> Failure<'a> {
     fn from_message(message: Message<'a>) -> Self {
         Self {
-            code: message
-                .get("eid")
-                .and_then(|eid| eid.trim().parse().ok())
-                .map(ErrorCode::from_id),
+            code: message.parse_optional("eid").map(ErrorCode::from_id),
             text: message.get("text").unwrap_or_default(),
-            system_code: message
-                .get("syserrno")
-                .and_then(|code| code.trim().parse().ok()),
+            system_code: message.parse_optional("syserrno"),
         }
     }
 
@@ -298,6 +288,7 @@ error_codes! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::MediaType;
 
     #[test]
     fn volume_event() {
@@ -479,6 +470,7 @@ mod tests {
         for line in [
             r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{}}"#,
             r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{"options":[]}}"#,
+            r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"},"payload":{"type":null}}"#,
             r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":"pid=1"}}"#,
         ] {
             assert_eq!(
@@ -487,6 +479,78 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    #[test]
+    fn now_playing_with_a_wrong_value_type_is_an_error() {
+        for payload in [
+            r#"{"song":true}"#,
+            r#"{"type":"song","song":[]}"#,
+            r#"{"type":true}"#,
+            r#"{"type":[]}"#,
+            "[]",
+            r#"["song"]"#,
+        ] {
+            let line = format!(
+                r#"{{"heos":{{"command":"player/get_now_playing_media","result":"success","message":"pid=1"}},"payload":{payload}}}"#
+            );
+            assert!(
+                Response::parse(&line).unwrap().now_playing().is_err(),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn now_playing_with_null_text() {
+        let response = Response::parse(
+            r#"{"heos":{"command":"player/get_now_playing_media","result":"success","message":null},"payload":{"type":"song","song":"A","album":null,"artist":null,"image_url":null,"station":null,"mid":null,"qid":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(response.message().as_str(), "");
+        let now = response.now_playing().unwrap().unwrap();
+        assert_eq!(now.media_type, MediaType::Song);
+        assert_eq!(
+            (&*now.song, &*now.album, &*now.artist, &*now.image_url),
+            ("A", "", "", "")
+        );
+        assert_eq!((now.station, now.mid, now.qid), (None, None, None));
+    }
+
+    #[test]
+    fn spaces_around_message_values_are_ignored() {
+        let response = Response::parse(
+            r#"{"heos":{"command":"player/get_play_mode","result":"success","message":"pid= 1 &state= pause &repeat= on_all &shuffle= on &level= 7 "}}"#,
+        )
+        .unwrap();
+        assert_eq!(response.play_state(), Ok(Some(PlayState::Pause)));
+        assert_eq!(
+            response.play_mode(),
+            Ok(PlayMode {
+                repeat: RepeatMode::OnAll,
+                shuffle: true,
+            })
+        );
+        assert_eq!(response.volume(), Ok(7));
+        let muted = Response::parse(
+            r#"{"heos":{"command":"player/get_mute","result":"success","message":"pid=1&state= on "}}"#,
+        )
+        .unwrap();
+        assert_eq!(muted.mute(), Ok(true));
+        let failed = Response::parse(
+            r#"{"heos":{"command":"player/get_mute","result":"fail","message":"eid= 12 &text=X&syserrno= -9 "}}"#,
+        )
+        .unwrap();
+        let Status::Fail(failure) = failed.status() else {
+            panic!("not a failure: {failed:?}");
+        };
+        assert_eq!(failure.code, Some(ErrorCode::from_id(12)));
+        assert_eq!(failure.system_code, Some(-9));
+        let unknown = Response::parse(
+            r#"{"heos":{"command":"player/get_play_state","result":"success","message":"pid=1&state= unknown "}}"#,
+        )
+        .unwrap();
+        assert_eq!(unknown.play_state(), Ok(None));
     }
 
     #[test]

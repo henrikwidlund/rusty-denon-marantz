@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use common::{
     AUDIO_INFO_ONLY_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO, Fake,
-    INVALID_PACING_RULE, LogBuffer, Reply, assert_no_requests, avr_x_receiver_with_pages,
-    bodies_after, contains, fake_builder, friendly_name_answer, invalid_pacing,
-    is_friendly_name_request, output_settings_item, quick_follow_up, test_http_config,
-    update_answer_for, wait_until,
+    INVALID_PACING_RULE, LogBuffer, Reply, TUNER_PAGE, assert_no_requests,
+    avr_x_receiver_with_pages, bodies_after, contains, fake_builder, friendly_name_answer,
+    invalid_pacing, is_friendly_name_request, output_settings_item, quick_follow_up,
+    test_http_config, update_answer_for, wait_until,
 };
 use denon_marantz::proto::{HdmiOutput, SoundSettingValue, TUNER_STATUS_PATH, TunerCommand};
 use denon_marantz::{
@@ -32,14 +32,9 @@ const PAGES: &[(&str, &[u8])] = &[
     ("/goform/formiPhoneAppDirect.xml?MUON", b""),
     ("/goform/formiPhoneAppDirect.xml?PSBAS%2050", b""),
     ("/goform/formiPhoneAppDirect.xml?PSBAS%20UP", b""),
-    ("/goform/formiPhoneAppDirect.xml?Z2PSBAS%20UP", b""),
     ("/goform/formiPhoneAppDirect.xml?PSDYNEQ%20ON", b""),
     ("/goform/formiPhoneAppDirect.xml?TFANUP", b""),
 ];
-
-/// A status page of the tuner on FM 87.50 MHz.
-const TUNER_PAGE: &[u8] =
-    include_bytes!("../../denon-marantz-proto/tests/data/xml/Own-formTuner_TunerXml-fm.xml");
 
 async fn receiver() -> Fake {
     avr_x_receiver_with_pages(AVR_X_INFO, PAGES).await
@@ -569,14 +564,17 @@ async fn a_bass_command_reads_tone_control() {
 }
 
 #[tokio::test]
-async fn a_bass_command_in_zone_2_causes_no_read() {
-    // The read of tone control has the main zone only.
+async fn a_bass_command_sent_with_zone_2_is_read() {
+    // The command is of the main zone, whatever the zone of the call.
     let fake = receiver().await;
     let avr = connect(&fake, Some(quick_follow_up())).await;
     let known = fake.requests().len();
     avr.http_send(Zone::Zone2, Command::BassUp).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(reads_after(&fake, known), [] as [String; 0]);
+    assert_eq!(
+        commands(&fake).last().map(String::as_str),
+        Some("PSBAS%20UP")
+    );
+    wait_until("the read", || !reads_after(&fake, known).is_empty()).await;
 }
 
 #[tokio::test]
@@ -795,4 +793,102 @@ async fn a_tuner_command_reads_no_page_for_another_source() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(bodies_to(&fake, known, TUNER_STATUS_PATH).len(), 0);
+}
+
+/// A receiver that closes the connection without an answer for `MVUP`, answers
+/// `MVDOWN` with bytes that are not HTTP, and answers 500 for `MUON`.
+async fn receiver_that_fails_commands() -> Fake {
+    Fake::start(|seen| match (seen.method.as_str(), seen.path.as_str()) {
+        ("GET", "/goform/Deviceinfo.xml") => Reply::Body(AVR_X_INFO.to_vec()),
+        ("GET", "/goform/formiPhoneAppDirect.xml?MVUP") => Reply::Close,
+        ("GET", "/goform/formiPhoneAppDirect.xml?MVDOWN") => {
+            Reply::Raw(b"no http\r\n\r\n".to_vec())
+        }
+        ("GET", "/goform/formiPhoneAppDirect.xml?MUON") => Reply::Status(500),
+        ("POST", _) if is_friendly_name_request(&seen.body) => {
+            Reply::Body(friendly_name_answer("X"))
+        }
+        ("POST", "/goform/AppCommand.xml") => Reply::Body(update_answer_for(&seen.body)),
+        _ => Reply::Status(404),
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_command_that_failed_after_it_was_sent_is_read() {
+    let fake = receiver_that_fails_commands().await;
+    let avr = connect(&fake, Some(quick_follow_up())).await;
+    let known = fake.requests().len();
+    let error = avr
+        .http_send(Zone::Main, Command::VolumeUp)
+        .await
+        .unwrap_err();
+    assert!(error.is_unreachable() && !error.is_not_sent(), "{error:?}");
+    wait_until("the read", || !reads_after(&fake, known).is_empty()).await;
+    let reads = reads_after(&fake, known);
+    assert!(reads[0].contains("GetAllZoneVolume"), "{}", reads[0]);
+}
+
+#[tokio::test]
+async fn a_command_with_an_answer_that_cannot_be_read_is_read() {
+    let fake = receiver_that_fails_commands().await;
+    let avr = connect(&fake, Some(quick_follow_up())).await;
+    let known = fake.requests().len();
+    let error = avr
+        .http_send(Zone::Main, Command::VolumeDown)
+        .await
+        .unwrap_err();
+    assert!(error.is_invalid_response(), "{error:?}");
+    wait_until("the read", || !reads_after(&fake, known).is_empty()).await;
+    let reads = reads_after(&fake, known);
+    assert!(reads[0].contains("GetAllZoneVolume"), "{}", reads[0]);
+}
+
+#[tokio::test]
+async fn a_command_that_the_receiver_refused_is_not_read() {
+    let fake = receiver_that_fails_commands().await;
+    let avr = connect(&fake, Some(quick_follow_up())).await;
+    let known = fake.requests().len();
+    let error = avr
+        .http_send(Zone::Main, Command::Mute(true))
+        .await
+        .unwrap_err();
+    assert!(error.is_status(), "{error:?}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(reads_after(&fake, known), [] as [String; 0]);
+}
+
+/// Device information that does not say how many zones there are.
+const NO_ZONE_COUNT_INFO: &[u8] =
+    b"<Device_Info><CommApiVers>0301</CommApiVers><ModelName>AVC-X3700H</ModelName>\
+    <MacAddress>0123456789AB</MacAddress></Device_Info>";
+
+#[tokio::test]
+async fn no_read_follows_a_command_for_a_zone_that_the_reads_do_not_have() {
+    const PAGES: &[(&str, &[u8])] = &[
+        ("/goform/formiPhoneAppDirect.xml?Z2UP", b""),
+        ("/goform/formiPhoneAppDirect.xml?PSBAS%20UP", b""),
+    ];
+    let fake = avr_x_receiver_with_pages(NO_ZONE_COUNT_INFO, PAGES).await;
+    let avr = connect(&fake, Some(quick_follow_up())).await;
+    let known = fake.requests().len();
+    // Zone 2 is allowed, but the reads have the main zone only.
+    let zone2 = avr.zone(Zone::Zone2).unwrap();
+    zone2.volume_up().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(reads_after(&fake, known), [] as [String; 0]);
+    // A bass command is of the main zone, whatever the zone of the call.
+    avr.http_send(Zone::Zone2, Command::BassUp).await.unwrap();
+    wait_until("the read", || !reads_after(&fake, known).is_empty()).await;
+}
+
+#[tokio::test]
+async fn no_read_follows_after_the_avr_is_dropped() {
+    let fake = receiver().await;
+    let avr = connect(&fake, Some(quick_follow_up())).await;
+    let known = fake.requests().len();
+    avr.http_send(Zone::Main, Command::VolumeUp).await.unwrap();
+    drop(avr);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(reads_after(&fake, known), [] as [String; 0]);
 }

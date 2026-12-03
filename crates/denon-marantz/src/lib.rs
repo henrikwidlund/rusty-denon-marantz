@@ -81,6 +81,11 @@
     allow(rustdoc::broken_intra_doc_links)
 )]
 
+// The code examples of the README, as doc tests. They need these features.
+#[cfg(all(doctest, feature = "telnet", feature = "heos"))]
+#[doc = include_str!("../../../README.md")]
+struct ReadmeDoctests;
+
 #[cfg(feature = "http")]
 mod channels;
 #[cfg(feature = "http")]
@@ -133,12 +138,12 @@ mod zone_control;
 pub use denon_marantz_heos as heos;
 pub use denon_marantz_proto as proto;
 pub use denon_marantz_proto::{
-    Argument, Brand, Change, Channel, ChannelLayout, ChannelLevel, DeviceFeature, DeviceFeatures,
-    DeviceRanges, DeviceState, InOut, KhzText, ListedQueries, ListedQuery, MAX_QUICK_SELECT,
-    MAX_TUNER_PRESET, NowPlaying, PlayingKind, PresetForm, ReceiverType, SamplingRate, Setting,
-    SignalState, SoundModeEntry, SoundModeGroup, Source, SpecFeature, SpecGeneration, State,
-    Toggle, ToneLevel, TunerBands, TunerInfo, ValueRange, VideoColor, Volume, Zone, ZoneRanges,
-    ZoneState,
+    Argument, Brand, Change, Channel, ChannelLayout, ChannelLevel, DEFAULT_QUICK_SELECTS,
+    DeviceFeature, DeviceFeatures, DeviceRanges, DeviceState, InOut, KhzText, ListedQueries,
+    ListedQuery, MAX_QUICK_SELECT, MAX_TUNER_PRESET, NowPlaying, PlayingKind, PresetForm,
+    ReceiverType, SamplingRate, Setting, SignalState, SoundModeEntry, SoundModeGroup, Source,
+    SpecFeature, SpecGeneration, State, Toggle, ToneLevel, TunerBands, TunerInfo, ValueRange,
+    VideoColor, Volume, Zone, ZoneRanges, ZoneState,
 };
 pub use error::{ConfigRule, Error, ToneBlocker};
 #[cfg(feature = "heos")]

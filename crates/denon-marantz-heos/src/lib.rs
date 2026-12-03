@@ -73,8 +73,9 @@ mod worker;
 pub use client::{Answer, Heos, HeosConfig, Page};
 pub use denon_marantz_heos_proto as proto;
 pub use denon_marantz_heos_proto::{
-    BrowseItem, Command, Controls, Event, MediaType, NowPlaying, PlayMode, PlayState, Player,
-    PlayerId, Progress, QueueId, QueueItem, QuickSelect, RepeatMode, SourceId,
+    BrowseItem, Command, Controls, ErrorCode, Event, Failure, MediaType, Message, NowPlaying,
+    PlayMode, PlayState, Player, PlayerId, Progress, QueueId, QueueItem, QuickSelect, RepeatMode,
+    Response, SourceId, Status,
 };
 pub use error::{ConfigRule, Error};
 pub use state::{Change, HeosStatus, PlayerState};

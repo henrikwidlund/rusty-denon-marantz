@@ -2,6 +2,7 @@
 
 use core::fmt::Write as _;
 
+use crate::shared::{on_off, put};
 use crate::values::{
     AspectRatio, HdmiAudioDecode, HdmiOutput, VideoProcessingMode, VideoResolution,
 };
@@ -67,7 +68,7 @@ impl VideoSettings {
     /// whether the value changed otherwise.
     pub(crate) fn apply(&mut self, parameter: &str) -> Option<bool> {
         let parameter = parameter.trim();
-        // `SCH` before `SC`, because the first is also a start of the second.
+        // `SCH` is checked before `SC`, because `SC` is also the start of `SCH`.
         if let Some(code) = parameter.strip_prefix("VPM") {
             put(
                 &mut self.processing_mode,
@@ -91,21 +92,6 @@ impl VideoSettings {
         } else {
             None
         }
-    }
-}
-
-fn put<T: PartialEq>(slot: &mut Option<T>, value: Option<T>) -> Option<bool> {
-    let value = value?;
-    let changed = slot.as_ref() != Some(&value);
-    *slot = Some(value);
-    Some(changed)
-}
-
-fn on_off(text: &str) -> Option<bool> {
-    match text {
-        "ON" => Some(true),
-        "OFF" => Some(false),
-        _ => None,
     }
 }
 

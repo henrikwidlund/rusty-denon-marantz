@@ -1,11 +1,12 @@
 //! Speaker crossovers, speaker configuration and graphic EQ that a receiver
 //! reports on telnet as `SS` events. The spec does not describe them. The
-//! texts come from the answers of an AVC-A10H. The web interface add the
+//! texts come from the answers of an AVC-A10H. The web interface adds the
 //! distances, the bass settings and the crossover choices.
 
 use std::collections::BTreeMap;
 
 use crate::channel::Channel;
+use crate::shared::{insert_text, set};
 use crate::speaker_tables::{BassSettings, SpeakerTable};
 use crate::telnet::is_end;
 
@@ -113,12 +114,16 @@ impl SpeakerSetup {
                 return None;
             }
             let has_count = value.len() > 2 && value.ends_with("SP");
-            let mut key = String::with_capacity(code.len() + 3);
-            key.push_str(code);
-            if has_count {
-                key.push_str("-SP");
-            }
-            return Some(insert(&mut self.config, &key, value));
+            // The code has three ASCII characters, see `split_code`.
+            let mut buffer = [0; 6];
+            let key = if has_count {
+                buffer[..3].copy_from_slice(code.as_bytes());
+                buffer[3..].copy_from_slice(b"-SP");
+                str::from_utf8(&buffer).ok()?
+            } else {
+                code
+            };
+            return Some(insert_text(&mut self.config, key, value, MAX_ENTRIES));
         }
         if let Some(rest) = parameter.strip_prefix("AEQLRS") {
             if is_end(rest) {
@@ -132,7 +137,7 @@ impl SpeakerSetup {
             {
                 return None;
             }
-            return Some(insert(&mut self.graphic_eq, code, value));
+            return Some(insert_text(&mut self.graphic_eq, code, value, MAX_ENTRIES));
         }
         None
     }
@@ -174,33 +179,21 @@ impl SpeakerSetup {
             .iter()
             .filter_map(|&hz| Crossover::from_page_value(hz))
             .collect();
-        if self.crossover_choices != choices {
-            self.crossover_choices = choices;
-            changed = true;
-        }
+        changed |= set(&mut self.crossover_choices, choices);
         changed
     }
 
     /// Stores the distances of the web interface page. Returns true if anything
     /// changed.
     pub(crate) fn apply_distances(&mut self, table: SpeakerTable<Channel>) -> bool {
-        let count = table.subwoofer_count;
-        let mut changed = self.subwoofer_count != count;
-        self.subwoofer_count = count;
-        let table = Some(table);
-        if self.distances != table {
-            self.distances = table;
-            changed = true;
-        }
-        changed
+        // Both values are stored, so no short-circuit.
+        set(&mut self.subwoofer_count, table.subwoofer_count)
+            | set(&mut self.distances, Some(table))
     }
 
     /// Stores the bass page of the web interface. Returns true if it changed.
     pub(crate) fn apply_bass(&mut self, bass: BassSettings) -> bool {
-        let bass = Some(bass);
-        let changed = self.bass != bass;
-        self.bass = bass;
-        changed
+        set(&mut self.bass, Some(bass))
     }
 }
 
@@ -208,23 +201,6 @@ impl SpeakerSetup {
 fn split_code(text: &str) -> Option<(&str, &str)> {
     let (code, value) = text.split_once(' ')?;
     (code.len() == 3 && code.bytes().all(|b| b.is_ascii_alphanumeric())).then_some((code, value))
-}
-
-/// Sets a value in a map. Returns true if the map changed.
-fn insert(map: &mut BTreeMap<String, String>, key: &str, value: &str) -> bool {
-    if let Some(current) = map.get_mut(key) {
-        if current == value {
-            return false;
-        }
-        current.clear();
-        current.push_str(value);
-        return true;
-    }
-    if map.len() >= MAX_ENTRIES {
-        return false;
-    }
-    map.insert(key.to_owned(), value.to_owned());
-    true
 }
 
 #[cfg(test)]

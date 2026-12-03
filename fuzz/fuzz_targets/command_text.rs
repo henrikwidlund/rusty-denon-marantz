@@ -1,11 +1,12 @@
-//! Commands with text from a caller: the line must have one end only. The
+//! Commands with text from a caller: the line must have one end only and is
+//! never longer than `MAX_LINE_LEN`. The
 //! settings parts and the query and spec lookups of each line must not panic.
 //! The sound mode rule for the text as a sound mode must not panic.
 //! A source read from the text must have the text as a name.
 #![no_main]
 
 use denon_marantz_proto::appcommand::settings_parts_of_command;
-use denon_marantz_proto::telnet::{Command, Query, query_for_command};
+use denon_marantz_proto::telnet::{Command, MAX_LINE_LEN, Query, query_for_command};
 use denon_marantz_proto::{Brand, SoundModeUse, Source, Zone, spec_feature_of_line};
 use libfuzzer_sys::fuzz_target;
 
@@ -40,6 +41,7 @@ fuzz_target!(|text: &str| {
                 let mut out = String::new();
                 if command.write_line(brand, zone, &mut out).is_ok() {
                     assert!(out.ends_with('\r'));
+                    assert!(out.len() <= MAX_LINE_LEN, "{out:?}");
                     assert_eq!(out.matches(['\r', '\n']).count(), 1, "{out:?}");
                     let _ = settings_parts_of_command(&out, brand);
                     let _ = query_for_command(&out);

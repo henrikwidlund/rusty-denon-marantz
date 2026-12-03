@@ -417,7 +417,7 @@ impl HttpClient {
             match self.client.request(request).await {
                 Ok(response) => return Ok((response, try_started)),
                 // The request was not sent, so it can be sent again.
-                Err(error) if error.is_connect() && Instant::now() + pause <= deadline => {
+                Err(error) if error.is_connect() && time::from_now(pause) <= deadline => {
                     tracing::debug!(host = self.authority(), %method, path, %error, "no connection, trying again");
                     tokio::time::sleep(pause).await;
                     pause = (pause * 2).min(LAST_CONNECT_PAUSE);

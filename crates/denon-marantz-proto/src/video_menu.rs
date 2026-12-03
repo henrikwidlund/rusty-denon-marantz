@@ -6,15 +6,13 @@
 //! send changes. The meaning of the numbers is the one that the web
 //! interface shows.
 
-use std::collections::HashSet;
-
 use crate::MAX_SOURCES;
 use crate::error::Error;
 use crate::input_pages::source_for_index;
 use crate::settings_availability::Availability;
+use crate::shared::{keep_or_set, one_zero, set};
 use crate::source::Source;
-use crate::speaker_tables::{number, root};
-use crate::xml::Node;
+use crate::xml::{Node, child_with, named_root, number};
 
 code_enum! {
     /// Where the web interface shows the volume bar on the screen.
@@ -154,24 +152,18 @@ impl VideoMenuPage {
     /// the page that was asked for, or has no value that is known. A page
     /// without content must not replace what the state has.
     pub fn parse(self, body: &[u8]) -> Result<VideoMenuPart, Error> {
-        let root = root(body)?;
-        if !root.is(self.root_name()) {
-            return Err(Error::UnexpectedDocument {
-                expected: self.root_name(),
-            });
-        }
-        let node = root.node();
+        let node = named_root(body, self.root_name())?.node();
         let text = node.text();
         let text = text.as_deref().map(str::trim);
         let part = match self {
             Self::OnScreenDisplay => VideoMenuPart::OnScreenDisplay(OnScreenDisplay {
                 volume: child_with(node, "Volume", OsdVolume::from_code),
-                info: child_with(node, "Info", flag),
+                info: child_with(node, "Info", one_zero),
                 now_playing: child_with(node, "NowPlaying", NowPlayingDisplay::from_code),
-                wide_cinematic: child_with(node, "WideCinematicDisplay", flag),
+                wide_cinematic: child_with(node, "WideCinematicDisplay", one_zero),
             }),
             Self::TvFormat => VideoMenuPart::TvFormat(text.and_then(TvFormat::from_code)),
-            Self::ScreenSaver => VideoMenuPart::ScreenSaver(text.and_then(flag)),
+            Self::ScreenSaver => VideoMenuPart::ScreenSaver(text.and_then(one_zero)),
             // The web interface writes 1 for on and 10 for off.
             Self::HdmiUpscaler => VideoMenuPart::HdmiUpscaler(match text {
                 Some("1") => Some(true),
@@ -248,38 +240,21 @@ pub struct VideoMenu {
 }
 
 impl VideoMenu {
-    /// Stores what a page told. Returns true if something was different.
+    /// Stores what a page told. Returns true if something was different. A
+    /// part that lacks a value keeps the value that is known.
     pub(crate) fn apply(&mut self, part: VideoMenuPart) -> bool {
-        fn put<T: PartialEq>(slot: &mut T, value: T) -> bool {
-            if *slot == value {
-                false
-            } else {
-                *slot = value;
-                true
-            }
-        }
         match part {
             VideoMenuPart::OnScreenDisplay(new) => {
-                // A page that lacks one value keeps the value that is known.
                 let osd = self.on_screen_display.get_or_insert_default();
-                let mut changed = false;
-                if new.volume.is_some() {
-                    changed |= put(&mut osd.volume, new.volume);
-                }
-                if new.info.is_some() {
-                    changed |= put(&mut osd.info, new.info);
-                }
-                if new.now_playing.is_some() {
-                    changed |= put(&mut osd.now_playing, new.now_playing);
-                }
-                if new.wide_cinematic.is_some() {
-                    changed |= put(&mut osd.wide_cinematic, new.wide_cinematic);
-                }
-                changed
+                // All values are stored, so no short-circuit.
+                keep_or_set(&mut osd.volume, new.volume)
+                    | keep_or_set(&mut osd.info, new.info)
+                    | keep_or_set(&mut osd.now_playing, new.now_playing)
+                    | keep_or_set(&mut osd.wide_cinematic, new.wide_cinematic)
             }
-            VideoMenuPart::TvFormat(value) => put(&mut self.tv_format, value),
-            VideoMenuPart::ScreenSaver(value) => put(&mut self.screen_saver, value),
-            VideoMenuPart::HdmiUpscaler(value) => put(&mut self.hdmi_upscaler, value),
+            VideoMenuPart::TvFormat(value) => keep_or_set(&mut self.tv_format, value),
+            VideoMenuPart::ScreenSaver(value) => keep_or_set(&mut self.screen_saver, value),
+            VideoMenuPart::HdmiUpscaler(value) => keep_or_set(&mut self.hdmi_upscaler, value),
             VideoMenuPart::Hdcp(list) => merge_sources(&mut self.hdcp, list),
             VideoMenuPart::SignalFormat(list) => merge_sources(&mut self.signal_format, list),
         }
@@ -299,31 +274,13 @@ fn merge_sources<T: Clone + PartialEq>(
             if entry.value.is_none() {
                 entry.value.clone_from(&known.value);
             }
-            if *known != entry {
-                *known = entry;
-                changed = true;
-            }
+            changed |= set(known, entry);
         } else if list.len() < MAX_SOURCES {
             list.push(entry);
             changed = true;
         }
     }
     changed
-}
-
-/// Reads the text of the child `name` with `read`, without a copy.
-fn child_with<T>(node: Node<'_>, name: &str, read: impl FnOnce(&str) -> Option<T>) -> Option<T> {
-    let text = node.child(name)?.node().text()?;
-    read(text.trim())
-}
-
-/// `1` is on and `0` is off.
-fn flag(text: &str) -> Option<bool> {
-    match text {
-        "1" => Some(true),
-        "0" => Some(false),
-        _ => None,
-    }
 }
 
 /// Reads the `Source` elements. `value_name` is the element with the value
@@ -335,8 +292,7 @@ fn source_settings<T>(
     custom_name: &str,
     from_code: fn(&str) -> Option<T>,
 ) -> Vec<SourceSetting<T>> {
-    let mut settings = Vec::new();
-    let mut seen = HashSet::new();
+    let mut settings: Vec<SourceSetting<T>> = Vec::new();
     for source in node.children().filter(|c| c.is("Source")) {
         let Some(index) = source
             .attribute("index")
@@ -344,7 +300,7 @@ fn source_settings<T>(
         else {
             continue;
         };
-        if !seen.insert(index) {
+        if settings.iter().any(|known| known.index == index) {
             continue;
         }
         if settings.len() == MAX_SOURCES {
@@ -552,6 +508,20 @@ mod tests {
         assert!(menu.apply(one));
         assert_eq!(menu.hdcp.len(), 2);
         assert_eq!(menu.hdcp[1].value, known[1]);
+    }
+
+    #[test]
+    fn a_part_without_a_value_keeps_the_known_value() {
+        let mut menu = VideoMenu::default();
+        assert!(menu.apply(VideoMenuPart::ScreenSaver(Some(true))));
+        assert!(menu.apply(VideoMenuPart::TvFormat(Some(TvFormat::Pal))));
+        assert!(menu.apply(VideoMenuPart::HdmiUpscaler(Some(false))));
+        assert!(!menu.apply(VideoMenuPart::ScreenSaver(None)));
+        assert!(!menu.apply(VideoMenuPart::TvFormat(None)));
+        assert!(!menu.apply(VideoMenuPart::HdmiUpscaler(None)));
+        assert_eq!(menu.screen_saver, Some(true));
+        assert_eq!(menu.tv_format, Some(TvFormat::Pal));
+        assert_eq!(menu.hdmi_upscaler, Some(false));
     }
 
     #[test]

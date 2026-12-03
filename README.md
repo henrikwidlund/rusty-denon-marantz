@@ -144,27 +144,34 @@ denon-marantz-heos = { git = "https://github.com/henrikwidlund/rusty-denon-maran
 
 ## Usage
 
-```rust
+```rust,no_run
 use std::sync::Arc;
 use denon_marantz::{Avr, Zone};
 use tokio::sync::broadcast::error::RecvError;
 
-let avr = Arc::new(Avr::builder("192.168.1.20").connect().await?);
-let mut changes = avr.changes(); // subscribe before the start, so no change is missed
-let mut started = avr.start().await?; // the zones are in the state when this returns
+async fn run() -> Result<(), denon_marantz::Error> {
+    let avr = Arc::new(Avr::builder("192.168.1.20").connect().await?);
+    let mut changes = avr.changes(); // subscribe before the start, so no change is missed
+    let mut started = avr.start().await?; // the zones are in the state when this returns
 
-avr.zone(Zone::Main)?.set_volume_db(-35.0).await?;
-let _report = started.all_synced().await; // optional: wait for the telnet answers too
+    avr.zone(Zone::Main)?.set_volume_db(-35.0).await?;
+    let _report = started.all_synced().await; // optional: wait for the telnet answers too
 
-loop {
-    match changes.recv().await {
-        Ok(change) => println!("{change:?}: {:?}", avr.snapshot().zone(Zone::Main)),
-        // Some changes were lost. The state is still right, so read it again.
-        Err(RecvError::Lagged(_)) => println!("{:?}", avr.snapshot().zone(Zone::Main)),
-        Err(RecvError::Closed) => break,
+    loop {
+        match changes.recv().await {
+            Ok(change) => println!("{change:?}: {:?}", avr.snapshot().zone(Zone::Main)),
+            // Some changes were lost. The state is still right, so read it again.
+            Err(RecvError::Lagged(_)) => println!("{:?}", avr.snapshot().zone(Zone::Main)),
+            Err(RecvError::Closed) => break,
+        }
     }
+    Ok(())
 }
 ```
+
+`Avr::with_state` reads the state without a copy, for example
+`avr.with_state(|state| state.zone(Zone::Main).power)`.
+`Avr::is_telnet_connected` tells if the telnet connection is open now.
 
 ### Start
 
@@ -257,22 +264,29 @@ To decide what to show, ask `Info`:
   for example a page that answered 404. Ask it after the start.
   `http_reads_without(query, missing)` does the same with stored
   `MissingSources`.
-- `has_quick_select(slot)`: the quick select may exist.
+- `has_quick_select(slot)`: the quick select may exist, so its number may
+  be sent. `Avr::quick_select_slots()` gives how many quick selects to show:
+  the listed count, or without one the highest quick select that the
+  receiver has reported, from 5 (`DEFAULT_QUICK_SELECTS`) to 6
+  (`MAX_QUICK_SELECT`).
 
 ### Web interface
 
 The web interface (port 11080) is read on request, because it does not
 send changes:
 
-```rust
-avr.update_speaker_details().await?;
-avr.update_source_details().await?;
-avr.update_settings_availability().await?;
-avr.update_detailed_availability().await?; // surround parameters, HDMI setup, video output
-avr.update_signal_and_settings().await?; // signal, channels, Audyssey and HDMI output in one request
-avr.update_video_details().await?; // on-screen display, TV format, HDCP, 4K/8K per input
-avr.update_general_settings().await?; // language, firmware update, triggers
-avr.update_system_settings().await?;
+```rust,no_run
+async fn read_pages(avr: &denon_marantz::Avr) -> Result<(), denon_marantz::Error> {
+    avr.update_speaker_details().await?;
+    avr.update_source_details().await?;
+    avr.update_settings_availability().await?;
+    avr.update_detailed_availability().await?; // surround parameters, HDMI setup, video output
+    avr.update_signal_and_settings().await?; // signal, channels, Audyssey and HDMI output in one request
+    avr.update_video_details().await?; // on-screen display, TV format, HDCP, 4K/8K per input
+    avr.update_general_settings().await?; // language, firmware update, triggers
+    avr.update_system_settings().await?;
+    Ok(())
+}
 ```
 
 To read the values again, call `avr.refresh().await?`. If telnet is open, it
@@ -344,7 +358,9 @@ A program that does not want telnet never opens it: use
   telnet is not connected, also while it connects again.
 - After a command, the values that it changed are read. For example:
   - the volume and mute after a volume command,
-  - tone control after a bass command on the main zone,
+  - tone control after a bass or treble command of `avr.tone()`, or after
+    `avr.send(..)` with such a command (these are of the main zone,
+    whatever the zone of the call),
   - the Audyssey settings after an Audyssey command (not while telnet is open,
     which reports them),
   - the band and frequency after an analog tuner command while the tuner
@@ -353,6 +369,11 @@ A program that does not want telnet never opens it: use
     is open): the part with the setting after a command for one of them, the
     fast ones after a sound mode command, and all after a source command or a
     quick select of the main zone.
+
+  The reads also follow a request that failed after it was sent: the
+  receiver may have done the command. No read follows a power, volume or
+  source command for a zone that is not in `Info::zones`: the HTTP reads do
+  not have that zone.
 
   The read waits until no command came for 500 ms, and not longer than 2 s,
   so a held key causes few reads.
@@ -393,26 +414,29 @@ HEOS volume is shared by the zones. Use the `denon-marantz` crate for them. For
 other HEOS devices, `denon-marantz-heos-proto` has the volume and mute commands
 of players and groups, and `Heos::send` sends them.
 
-```rust
+```rust,no_run
 use denon_marantz_heos::Heos;
 use tokio::sync::broadcast::error::RecvError;
 
-let heos = Heos::connect("192.168.1.20").await?; // the state is read when this returns
-// `None` for some time after the device wakes up, see the notes below.
-let pid = heos.player_by_ip("192.168.1.20".parse()?).ok_or("no player")?;
-let mut changes = heos.changes();
-heos.play_preset(pid, 1).await?; // the first HEOS Favorite
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let heos = Heos::connect("192.168.1.20").await?; // the state is read when this returns
+    // `None` for some time after the device wakes up, see the notes below.
+    let pid = heos.player_by_ip("192.168.1.20".parse()?).ok_or("no player")?;
+    let mut changes = heos.changes();
+    heos.play_preset(pid, 1).await?; // the first HEOS Favorite
 
-loop {
-    match changes.recv().await {
-        Ok(_) | Err(RecvError::Lagged(_)) => {
-            // Reads the state without a copy.
-            heos.with_player(pid, |state| {
-                println!("{:?}: {:?}", state.play_state, state.current_media());
-            });
+    loop {
+        match changes.recv().await {
+            Ok(_) | Err(RecvError::Lagged(_)) => {
+                // Reads the state without a copy.
+                heos.with_player(pid, |state| {
+                    println!("{:?}: {:?}", state.play_state, state.current_media());
+                });
+            }
+            Err(RecvError::Closed) => break,
         }
-        Err(RecvError::Closed) => break,
     }
+    Ok(())
 }
 ```
 
@@ -718,13 +742,15 @@ how some parts work inside.
 `DiscoveryConfig` can get new fields in later versions. Start from
 `Default::default()` and set the fields you need:
 
-```rust
+```rust,no_run
 use std::time::Duration;
 use denon_marantz::{Avr, TelnetConfig};
 
-let mut telnet = TelnetConfig::default();
-telnet.reconnect_max = Duration::from_secs(10);
-let avr = Avr::builder("192.168.1.20").telnet_config(telnet).connect().await?;
+async fn connect() -> Result<Avr, denon_marantz::Error> {
+    let mut telnet = TelnetConfig::default();
+    telnet.reconnect_max = Duration::from_secs(10);
+    Avr::builder("192.168.1.20").telnet_config(telnet).connect().await
+}
 ```
 
 For `AvrBuilder::web_interface_config`, start from

@@ -23,6 +23,7 @@ use crate::network_audio::MAX_NETWORK_PRESET;
 use crate::now_playing::{NowPlaying, PlayingKind};
 use crate::picture::PictureSettings;
 use crate::settings_availability::{GroupAvailability, SettingsAvailability};
+use crate::shared::{on_off, one_zero, set, set_text};
 use crate::signal::ChannelLayout;
 use crate::signal::SignalState;
 use crate::signal_pages::{AudioChannelsPage, VideoSignalPage};
@@ -266,7 +267,8 @@ pub struct ZoneState {
     /// page keeps it, and so does a name that fits no source. Use
     /// [`SourceList::shown_name`] for the name to show.
     pub source: Option<Source>,
-    /// Sound mode in upper case, with single spaces. Only the main zone has one.
+    /// Sound mode in upper case, with single spaces; never blank. Only the
+    /// main zone has one.
     pub sound_mode: Option<String>,
     /// Category of the sound mode, as the movie, music, game and pure buttons
     /// select it. Only the main zone has one. Telnet reports it when it
@@ -449,17 +451,13 @@ pub struct DeviceState {
     pub network_preset_names: Vec<Option<String>>,
 }
 
-/// Sets the level of a channel in a list. Returns true if the list changed.
 /// Replaces the active channels. Returns true if the list is different. An
 /// empty list is ignored, so a list that has no known channel changes nothing.
 fn set_active_channels(active: &mut Vec<Channel>, list: Vec<Channel>) -> bool {
-    if list.is_empty() || *active == list {
-        return false;
-    }
-    *active = list;
-    true
+    !list.is_empty() && set(active, list)
 }
 
+/// Sets the level of a channel in a list. Returns true if the list changed.
 fn set_channel_level(
     levels: &mut Vec<(Channel, ChannelLevel)>,
     channel: Channel,
@@ -660,11 +658,7 @@ impl State {
                 self.zone_change(zone?, Setting::Volume, |z| set(&mut z.volume, Some(value)))
             }
             Event::Mu => {
-                let value = match parameter {
-                    "ON" => true,
-                    "OFF" => false,
-                    _ => return None,
-                };
+                let value = on_off(parameter)?;
                 self.zone_change(zone?, Setting::Muted, |z| set(&mut z.muted, Some(value)))
             }
             Event::Si => self.apply_source_event(zone?, parameter),
@@ -674,8 +668,12 @@ impl State {
                     return self.apply_quick_select(Zone::Main, parameter);
                 }
                 let mode = normalize_sound_mode(parameter);
+                // A blank mode is ignored.
+                if mode.is_empty() {
+                    return None;
+                }
                 self.zone_change(zone?, Setting::SoundMode, |z| {
-                    set_text(&mut z.sound_mode, &mode)
+                    set_text(&mut z.sound_mode, Some(mode))
                 })
             }
             Event::Stby => {
@@ -858,14 +856,14 @@ impl State {
     /// [`DeviceState::playback_2ch`].
     pub fn apply_playback_2ch(&mut self, page: Playback2Ch) -> Option<Change> {
         self.device_change(Setting::Playback2Ch, |device| {
-            replace_if_different(&mut device.playback_2ch, Some(page))
+            set(&mut device.playback_2ch, Some(page))
         })
     }
 
     /// Stores the XLR output assignment. It is [`DeviceState::xlr_assign`].
     pub fn apply_xlr_assign(&mut self, page: XlrAssign) -> Option<Change> {
         self.device_change(Setting::XlrAssign, |device| {
-            replace_if_different(&mut device.xlr_assign, Some(page))
+            set(&mut device.xlr_assign, Some(page))
         })
     }
 
@@ -873,7 +871,7 @@ impl State {
     /// [`DeviceState::source_levels`].
     pub fn apply_source_levels(&mut self, levels: SourceLevels) -> Option<Change> {
         self.device_change(Setting::SourceLevels, |device| {
-            replace_if_different(&mut device.source_levels, levels)
+            set(&mut device.source_levels, levels)
         })
     }
 
@@ -959,7 +957,7 @@ impl State {
     /// name of the source in the XML, and its `use` value, `1` or `0`. Another
     /// value is ignored.
     pub fn apply_source_use(&mut self, name: &str, value: Option<&str>) -> Option<Change> {
-        let in_use = value.and_then(on_off_digit)?;
+        let in_use = value.and_then(one_zero)?;
         self.apply_source_in_use(name, in_use)
     }
 
@@ -1002,9 +1000,12 @@ impl State {
             // Only the main zone has a sound mode.
             Field::SoundModeRaw if zone != Zone::Main => None,
             Field::SoundModeRaw => {
-                let mode = value.map(normalize_sound_mode);
+                // A blank mode is no mode.
+                let mode = value
+                    .map(normalize_sound_mode)
+                    .filter(|mode| !mode.is_empty());
                 self.zone_change(zone, Setting::SoundMode, |z| {
-                    set_optional_text(&mut z.sound_mode, mode.as_deref())
+                    set_text(&mut z.sound_mode, mode.as_deref())
                 })
             }
             Field::HdmiOutput => {
@@ -1022,7 +1023,7 @@ impl State {
                 self.device_change(Setting::EcoMode, |d| set(&mut d.eco_mode, eco))
             }
             Field::ToneControlAdjust => {
-                let on = value.and_then(on_off_digit);
+                let on = value.and_then(one_zero);
                 self.device_change(Setting::ToneControl, |d| set(&mut d.tone_control, on))
             }
             Field::Bass => {
@@ -1038,7 +1039,7 @@ impl State {
                 self.device_change(Setting::MultiEq, |d| set(&mut d.multi_eq, mode))
             }
             Field::DynamicEq => {
-                let on = value.and_then(on_off_digit);
+                let on = value.and_then(one_zero);
                 self.device_change(Setting::DynamicEq, |d| set(&mut d.dynamic_eq, on))
             }
             Field::RefLevOffset => {
@@ -1055,9 +1056,7 @@ impl State {
             }
             Field::ZoneName => {
                 let name = value.map(str::trim).filter(|name| !name.is_empty());
-                self.zone_change(zone, Setting::ZoneName, |z| {
-                    set_optional_text(&mut z.name, name)
-                })
+                self.zone_change(zone, Setting::ZoneName, |z| set_text(&mut z.name, name))
             }
             // An empty name does not change the value.
             Field::FriendlyName => self.apply_friendly_name(value?.trim()),
@@ -1099,8 +1098,8 @@ impl State {
         self.apply_channel_grid(is_input, ChannelLayout::from_appcommand(item))
     }
 
-    /// Applies a `PS` event. The state holds the tone control, the Audyssey
-    /// and the Dirac settings. The other `PS` events are ignored.
+    /// Applies a `PS` event: the tone control, the Audyssey and the Dirac
+    /// settings. The other `PS` events go to [`DeviceState::sound_settings`].
     fn apply_sound_setting(&mut self, parameter: &str) -> Option<Change> {
         // These names end with a colon, and the value follows with no space.
         let (name, value) = if let Some(value) = parameter.strip_prefix("MULTEQ:") {
@@ -1244,8 +1243,8 @@ impl State {
     }
 
     /// Applies the events about settings of the whole receiver: triggers,
-    /// Bluetooth, picture, digital input, illumination, speaker preset and
-    /// tuner.
+    /// Bluetooth, picture, digital input, illumination, speaker preset, video
+    /// select, record source, tuner and what plays.
     fn apply_device_report(&mut self, event: Event, parameter: &str) -> Option<Change> {
         match event {
             Event::Tr => self.apply_trigger(parameter),
@@ -1317,7 +1316,7 @@ impl State {
         if is_new {
             names.resize(index + 1, None);
         }
-        Some(set_optional_text(&mut names[index], Some(name).filter(|n| !n.is_empty())) || is_new)
+        Some(set_text(&mut names[index], Some(name).filter(|n| !n.is_empty())) || is_new)
     }
 
     /// Applies a `PV` event, for example `MOV` or `CN 050`.
@@ -1393,8 +1392,8 @@ impl State {
     }
 
     /// Applies an `OP` event: the list of sound modes, the audio channels,
-    /// auto lip sync and the Dirac Live slots. The other `OP` events are
-    /// ignored.
+    /// auto lip sync, the names of the tuner presets and the Dirac Live
+    /// slots. The other `OP` events are ignored.
     fn apply_option(&mut self, parameter: &str) -> Option<Change> {
         if parameter.starts_with("INF") {
             return self.signal_change(|signal| signal.apply_op(parameter));
@@ -1458,22 +1457,22 @@ impl State {
         };
         match field {
             "NAME" => change(self, &|slot| {
-                set_optional_text(&mut slot.name, Some(value).filter(|name| !name.is_empty()))
+                set_text(&mut slot.name, Some(value).filter(|name| !name.is_empty()))
             }),
             "IMP" => {
                 let imported = on_off(value)?;
                 change(self, &|slot| set(&mut slot.imported, Some(imported)))
             }
             "TYP" => change(self, &|slot| {
-                set_optional_text(&mut slot.kind, Some(value).filter(|kind| !kind.is_empty()))
+                set_text(&mut slot.kind, Some(value).filter(|kind| !kind.is_empty()))
             }),
             _ => None,
         }
     }
 
     /// Applies an event of zone 2 or 3 that starts with the zone: the power,
-    /// `HPFON` and `HPFOFF` for the high pass filter, and `CSST` and `CSMONO`
-    /// for stereo or mono.
+    /// `HPFON` and `HPFOFF` for the high pass filter, `CSST` and `CSMONO`
+    /// for stereo or mono, and `QUICK` and `SMART` for the quick select.
     fn apply_zone_event(&mut self, zone: Zone, parameter: &str) -> Option<Change> {
         if let Some(value) = parameter.strip_prefix("HPF") {
             let on = on_off(value.trim())?;
@@ -1583,9 +1582,9 @@ impl State {
         }
     }
 
-    /// Applies an `SS` event that is about the receiver, not a zone: sources,
-    /// the category of the sound mode, quick select names, auto lip sync, speaker
-    /// levels and the signal.
+    /// Applies an `SS` event: the volume settings of a zone, sources, the
+    /// category of the sound mode, quick select names, auto lip sync, speaker
+    /// levels, the tactile transducer, the speaker setup and the signal.
     fn apply_device_ss(&mut self, parameter: &str) -> Option<Change> {
         if let Some((zone, kind, value)) = zone_volume_event(parameter) {
             return self.apply_zone_volume(zone, kind, value);
@@ -1679,7 +1678,7 @@ impl State {
         if is_new {
             names.resize(index + 1, None);
         }
-        Some(set_optional_text(&mut names[index], Some(name).filter(|n| !n.is_empty())) || is_new)
+        Some(set_text(&mut names[index], Some(name).filter(|n| !n.is_empty())) || is_new)
     }
 
     /// Applies an `SS` event like `LEVFL 505`. Returns `None` if the event
@@ -1735,7 +1734,7 @@ impl State {
             return None;
         }
         self.device_change(Setting::FriendlyName, |d| {
-            set_text(&mut d.friendly_name, name)
+            set_text(&mut d.friendly_name, Some(name))
         })
     }
 
@@ -1766,11 +1765,7 @@ impl State {
         } else {
             (Setting::AllZoneStereo, parameter.strip_prefix("ZST")?)
         };
-        let value = match text.get(1..)? {
-            "ON" => true,
-            "OFF" => false,
-            _ => return None,
-        };
+        let value = on_off(text.get(1..)?)?;
         self.device_change(setting, |d| {
             let slot = match setting {
                 Setting::SettingsMenu => &mut d.settings_menu,
@@ -1834,10 +1829,9 @@ impl State {
     /// Clears now playing, and notes a [`Setting::NowPlaying`] change if it
     /// was not empty.
     fn clear_now_playing(&mut self) {
-        if self.device.now_playing == NowPlaying::default() {
+        if !set(&mut self.device.now_playing, NowPlaying::default()) {
             return;
         }
-        self.device.now_playing = NowPlaying::default();
         self.push_follow_up(Change {
             zone: None,
             setting: Setting::NowPlaying,
@@ -1893,15 +1887,6 @@ fn zone_volume_event(parameter: &str) -> Option<(Zone, &str, &str)> {
     Some((zone, rest.get(..3)?, rest.get(3..)?))
 }
 
-/// `ON` and `OFF`, as telnet events have them.
-fn on_off(text: &str) -> Option<bool> {
-    match text {
-        "ON" => Some(true),
-        "OFF" => Some(false),
-        _ => None,
-    }
-}
-
 /// `on` and `off` in any case, as an `AppCommand` answer has them.
 fn on_off_answer(text: &str) -> Option<bool> {
     let text = text.trim();
@@ -1925,39 +1910,10 @@ const fn sources_change() -> Change {
     }
 }
 
-/// Stores the value. Returns true if it was different.
-fn replace_if_different<T: PartialEq>(slot: &mut T, value: T) -> bool {
-    if *slot == value {
-        false
-    } else {
-        *slot = value;
-        true
-    }
-}
-
 const fn speaker_setup_change() -> Change {
     Change {
         zone: None,
         setting: Setting::SpeakerSetup,
-    }
-}
-
-/// `1` is on and `0` is off, as in an `AppCommand` answer.
-fn on_off_digit(text: &str) -> Option<bool> {
-    match text.trim() {
-        "1" => Some(true),
-        "0" => Some(false),
-        _ => None,
-    }
-}
-
-/// Replaces the value. Returns true if it was different.
-pub(crate) fn set<T: PartialEq>(slot: &mut Option<T>, value: Option<T>) -> bool {
-    if *slot == value {
-        false
-    } else {
-        *slot = value;
-        true
     }
 }
 
@@ -1986,29 +1942,6 @@ fn set_source(slot: &mut Option<Source>, value: Option<Source>) -> bool {
     match (&*slot, &value) {
         (Some(current), Some(new)) if current.is_same(new) => false,
         _ => set(slot, value),
-    }
-}
-
-/// Like [`set`] for text. The buffer is reused if there is one.
-fn set_text(slot: &mut Option<String>, value: &str) -> bool {
-    match slot {
-        Some(current) if current == value => false,
-        Some(current) => {
-            current.clear();
-            current.push_str(value);
-            true
-        }
-        None => {
-            *slot = Some(value.to_owned());
-            true
-        }
-    }
-}
-
-fn set_optional_text(slot: &mut Option<String>, value: Option<&str>) -> bool {
-    match value {
-        Some(value) => set_text(slot, value),
-        None => slot.take().is_some(),
     }
 }
 
@@ -2543,6 +2476,27 @@ mod tests {
         assert_eq!(
             state.zone(Zone::Main).sound_mode.as_deref(),
             Some("DOLBY AUDIO - DD+ + DSUR")
+        );
+    }
+
+    #[test]
+    fn a_blank_sound_mode_is_not_stored() {
+        let mut state = State::new(false);
+        apply(&mut state, "MSSTEREO");
+        // A blank event keeps the mode.
+        for line in ["MS ", "MS  ", "MS \t "] {
+            assert_eq!(apply(&mut state, line), None, "{line:?}");
+        }
+        assert_eq!(state.zone(Zone::Main).sound_mode.as_deref(), Some("STEREO"));
+        // A blank answer is no mode.
+        assert_eq!(
+            state.apply_field(Zone::Main, Field::SoundModeRaw, Some(" \t ")),
+            change(Some(Zone::Main), Setting::SoundMode)
+        );
+        assert_eq!(state.zone(Zone::Main).sound_mode, None);
+        assert_eq!(
+            state.apply_field(Zone::Main, Field::SoundModeRaw, Some("  ")),
+            None
         );
     }
 

@@ -106,9 +106,16 @@ impl<'a> Cmd<'a> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::InvalidCommandText`] if text has a control character, or
-/// [`Error::InvalidName`] if the name of a set command is not an XML name.
+/// Returns [`Error::InvalidCommandText`] if text has a control character,
+/// [`Error::InvalidName`] if the name of a set command is not an XML name, or
+/// [`Error::MixedEndpoints`] if the commands do not all have the same
+/// endpoint.
 pub fn write_body(commands: &[Cmd<'_>], out: &mut Vec<u8>) -> Result<(), Error> {
+    if let [first, rest @ ..] = commands
+        && rest.iter().any(|cmd| cmd.endpoint != first.endpoint)
+    {
+        return Err(Error::MixedEndpoints);
+    }
     let start = out.len();
     let result = write_all(commands, out);
     if result.is_err() {
@@ -313,6 +320,16 @@ mod tests {
             );
             assert_eq!(out, b"KEEP");
         }
+    }
+
+    #[test]
+    fn rejects_mixed_endpoints() {
+        let params = [];
+        let mut out = b"KEEP".to_vec();
+        let error = write_body(&[Cmd::get("A"), Cmd::set_audyssey(&params)], &mut out).unwrap_err();
+        assert_eq!(error, Error::MixedEndpoints);
+        assert!(error.is_invalid_input());
+        assert_eq!(out, b"KEEP");
     }
 
     #[test]

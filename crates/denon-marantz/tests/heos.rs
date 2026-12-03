@@ -264,8 +264,7 @@ async fn a_kept_client_dropped_after_a_disconnect_closes_gracefully() {
     let client = avr.heos().unwrap().client().unwrap();
     avr.heos_disconnect().await;
     drop(client);
-    wait_until("both closes", || heos.closed() == 2).await;
-    assert_eq!(heos.graceful(), 2);
+    heos.assert_closes(2).await;
 }
 
 // Several threads, so that the watcher can still run when the status changes.
@@ -287,8 +286,7 @@ async fn a_shutdown_through_a_kept_client_allows_a_new_connect() {
     status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
     // Two connections each time: commands and events.
     assert_eq!(heos.connections(), 4);
-    wait_until("both closes", || heos.closed() == 2).await;
-    assert_eq!(heos.graceful(), 2);
+    heos.assert_closes(2).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -308,8 +306,7 @@ async fn a_connect_right_after_a_kept_client_shutdown_stays_ready() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(*status.borrow(), HeosPlayerStatus::Ready(PID));
     assert!(avr.heos().is_some());
-    wait_until("both closes", || heos.closed() == 2).await;
-    assert_eq!(heos.graceful(), 2);
+    heos.assert_closes(2).await;
 }
 
 #[tokio::test]
@@ -421,8 +418,7 @@ async fn a_dropped_connect_leaves_heos_disconnected() {
     }
     assert_eq!(*status.borrow_and_update(), HeosPlayerStatus::Disconnected);
     assert!(avr.heos().is_none());
-    wait_until("all closes", || heos.closed() == heos.connections()).await;
-    assert_eq!(heos.graceful(), heos.connections());
+    heos.assert_closes(heos.connections()).await;
 }
 
 #[tokio::test]
@@ -487,9 +483,9 @@ async fn the_start_does_not_wait_for_heos_that_never_answers() {
     assert_eq!(report.heos, HeosStart::Started);
     assert_eq!(*status.borrow(), HeosPlayerStatus::Connecting);
     let failed = HeosPlayerStatus::Failed(HeosFailure::Timeout);
-    let wait = status.wait_for(|now| *now == failed);
-    assert!(tokio::time::timeout(WAIT_LIMIT, wait).await.is_ok());
-    assert!(avr.heos_start_error().is_some());
+    status_is(&mut status, failed).await;
+    let error = avr.heos_start_error().unwrap();
+    assert!(error.is_timeout(), "{error:?}");
 }
 
 /// An `Avr` whose HEOS device never answers the player list, so that the
@@ -524,7 +520,7 @@ async fn a_disconnect_stops_the_connect_of_the_start() {
         .await
         .expect("the disconnect waited for the connect");
     assert_eq!(*status.borrow_and_update(), HeosPlayerStatus::Disconnected);
-    wait_until("all closes", || heos.closed() == heos.connections()).await;
+    heos.assert_closes(heos.connections()).await;
     assert!(avr.heos().is_none());
     assert!(avr.heos_start_error().is_none());
     assert!(!status.has_changed().unwrap());
@@ -542,8 +538,7 @@ async fn dropping_the_avr_stops_the_connect_of_the_start() {
     drop(avr);
     // The connect of the start does not keep the `Avr`.
     assert!(weak.upgrade().is_none());
-    wait_until("all closes", || heos.closed() == heos.connections()).await;
-    assert_eq!(heos.graceful(), heos.connections());
+    heos.assert_closes(heos.connections()).await;
     assert_eq!(*status.borrow(), HeosPlayerStatus::Disconnected);
 }
 
@@ -667,8 +662,7 @@ async fn dropping_the_avr_closes_heos() {
     drop(avr);
     assert!(player.client().is_none());
     assert_eq!(*status.borrow(), HeosPlayerStatus::Disconnected);
-    wait_until("both closes", || heos.closed() == 2).await;
-    assert_eq!(heos.graceful(), 2);
+    heos.assert_closes(2).await;
 }
 
 /// Answers from the recorded data. The commands that change the player get
@@ -790,8 +784,7 @@ async fn a_dropped_client_closes_a_player_of_it() {
         player.play_pause().await,
         Err(HeosError::NotConnected)
     ));
-    wait_until("both closes", || fake.closed() == 2).await;
-    assert_eq!(fake.graceful(), 2);
+    fake.assert_closes(2).await;
 }
 
 #[tokio::test]

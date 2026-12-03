@@ -9,6 +9,7 @@ use denon_marantz_proto::{
     BluetoothOutputMode, DeviceSettingValue, DigitalCodec, DimmerMode, EcoMode, Illumination,
     PanelLock, Source, Trigger, Zone,
 };
+use denon_marantz_shared::time;
 use tokio::time::Instant;
 
 use crate::avr::Avr;
@@ -36,7 +37,7 @@ impl ResetKeys {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some((key, Instant::now() + RESET_KEY_LIFETIME));
+            Some((key, time::from_now(RESET_KEY_LIFETIME)));
         ResetKey(key)
     }
 

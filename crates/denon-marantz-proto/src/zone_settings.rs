@@ -17,6 +17,13 @@ pub(crate) const MAX_CHANNEL_DB: i8 = 12;
 /// five, and some models have six.
 pub const MAX_QUICK_SELECT: u8 = 6;
 
+/// The number of quick selects (SMART selects) that the protocol spec has
+/// for all models.
+pub const DEFAULT_QUICK_SELECTS: u8 = 5;
+
+// The default is one of the numbers that can be sent.
+const _: () = assert!(DEFAULT_QUICK_SELECTS <= MAX_QUICK_SELECT);
+
 /// A zone setting with the value to set.
 ///
 /// Every zone has the auto standby, the sleep timer, the volume limit, the
@@ -84,9 +91,9 @@ impl ZoneSettingValue {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::UnsupportedZone`] for the main zone, and
-    /// [`Error::ValueOutOfRange`] for a level that the receiver does not take.
-    /// `out` is not changed then.
+    /// Returns [`Error::UnsupportedZone`] for a setting that the zone does
+    /// not have, and [`Error::ValueOutOfRange`] for a value that the receiver
+    /// does not take. `out` is not changed then.
     pub(crate) fn write(self, brand: Brand, zone: Zone, out: &mut String) -> Result<(), Error> {
         let start = out.len();
         let result = self.write_text(brand, zone, out);
@@ -106,6 +113,11 @@ impl ZoneSettingValue {
             }
             Self::AutoStandby(standby) => return write_auto_standby(zone, standby, out),
             Self::Sleep(sleep) => {
+                if !sleep.is_valid() {
+                    return Err(Error::ValueOutOfRange {
+                        what: Argument::SleepTimer,
+                    });
+                }
                 let _ = write!(out, "{}SLP{sleep}", zone_start(zone));
                 return Ok(());
             }
@@ -204,8 +216,8 @@ const fn zone_start(zone: Zone) -> &'static str {
     }
 }
 
-/// Quick select 1 to 5 of a zone. A Denon receiver calls it `QUICK`, a Marantz
-/// receiver `SMART`.
+/// Quick select 1 to [`MAX_QUICK_SELECT`] of a zone. A Denon receiver calls it
+/// `QUICK`, a Marantz receiver `SMART`.
 fn write_quick_select(
     brand: Brand,
     zone: Zone,
@@ -218,12 +230,12 @@ fn write_quick_select(
             what: Argument::QuickSelect,
         });
     }
-    let (main, name) = match brand {
-        Brand::Denon => ("MS", "QUICK"),
-        Brand::Marantz => ("MS", "SMART"),
+    let name = match brand {
+        Brand::Denon => "QUICK",
+        Brand::Marantz => "SMART",
     };
     let start = match zone {
-        Zone::Main => main,
+        Zone::Main => "MS",
         Zone::Zone2 => "Z2",
         Zone::Zone3 => "Z3",
     };
@@ -594,6 +606,31 @@ mod tests {
         let display = ZoneSettingValue::VolumeDisplay(VolumeDisplay::Relative);
         assert_eq!(text(display, Zone::Zone2), Err(Error::UnsupportedZone));
         assert_eq!(text(display, Zone::Zone3), Err(Error::UnsupportedZone));
+    }
+
+    #[test]
+    fn a_sleep_timer_outside_the_range_is_refused() {
+        for minutes in [0, Sleep::MAX_MINUTES + 1, u8::MAX] {
+            for zone in Zone::ALL {
+                let mut out = String::from("x");
+                assert_eq!(
+                    ZoneSettingValue::Sleep(Sleep::Minutes(minutes)).write(
+                        Brand::Denon,
+                        zone,
+                        &mut out
+                    ),
+                    Err(Error::ValueOutOfRange {
+                        what: Argument::SleepTimer
+                    }),
+                    "{minutes} {zone:?}"
+                );
+                assert_eq!(out, "x");
+            }
+        }
+        assert_eq!(
+            text(ZoneSettingValue::Sleep(Sleep::Minutes(1)), Zone::Main).as_deref(),
+            Ok("SLP001")
+        );
     }
 
     #[test]

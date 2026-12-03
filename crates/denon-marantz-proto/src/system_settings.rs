@@ -1,10 +1,10 @@
 //! Settings that only the web interface gives: the menu lock, HDMI
 //! control, updates, network control and the streaming services.
 //!
-//! The page does not send changes. Read it again to read it again.
+//! The page does not send changes. Read it again to get new values.
 
 use crate::error::Error;
-use crate::speaker_tables::{named_root, number};
+use crate::xml::{named_root, number, on_off_number};
 
 /// Path of the page.
 pub const SYSTEM_SETTINGS_PATH: &str = "/ajax/advanced/get_config?type=3";
@@ -68,11 +68,7 @@ impl SystemSettings {
     /// content must not replace what the state has.
     pub fn parse(body: &[u8]) -> Result<Self, Error> {
         let node = named_root(body, "AdvancedMenu")?.node();
-        let on = |name: &str| match number::<u8>(node, name) {
-            Some(1) => Some(true),
-            Some(2) => Some(false),
-            _ => None,
-        };
+        let on = |name: &str| on_off_number(node, name);
         let settings = Self {
             network_control: number::<u8>(node, "NetworkControl")
                 .and_then(NetworkControl::from_code),

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use denon_marantz_proto::telnet::{LineDecoder, Message};
 use denon_marantz_proto::{PlayingKind, State, TunerBands, TunerInfo, Zone};
-use denon_marantz_shared::tcp;
+use denon_marantz_shared::{tcp, time};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
@@ -136,7 +136,7 @@ impl Reader {
         mut found: impl FnMut(&str, &State) -> Option<T>,
     ) -> Option<Option<T>> {
         let mut buffer = [0_u8; 512];
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = time::from_now(timeout);
         loop {
             let read = tokio::time::timeout_at(deadline, stream.read(&mut buffer)).await;
             let count = match read {

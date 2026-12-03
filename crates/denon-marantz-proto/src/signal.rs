@@ -5,8 +5,8 @@ use std::fmt;
 
 use crate::appcommand::{Field, Item};
 use crate::reading::Sides;
+use crate::shared::{set, set_text};
 use crate::signal_pages::{AudioChannelsPage, VideoSignalPage};
-use crate::state::set;
 use crate::values::{ColorSpace, MaxHdmiResolution, PixelDepth};
 
 /// The channels of an audio signal, as they are usually written: `5.1` or
@@ -185,12 +185,7 @@ impl<T: PartialEq> InOut<T> {
         } else {
             &mut self.output
         };
-        if *slot == value {
-            false
-        } else {
-            *slot = value;
-            true
-        }
+        set(slot, value)
     }
 }
 
@@ -363,9 +358,7 @@ impl SignalState {
             set_text(&mut self.audio_sound, audio_text(rest))
         } else if let Some(rest) = parameter.strip_prefix("HDMIDIAGMAXRES") {
             let value = MaxHdmiResolution::from_code(rest.trim());
-            let changed = self.max_hdmi_resolution != value;
-            self.max_hdmi_resolution = value;
-            changed
+            set(&mut self.max_hdmi_resolution, value)
         } else {
             false
         }
@@ -606,27 +599,6 @@ impl fmt::Display for KhzText {
     }
 }
 
-/// Replaces the text. Returns true if it was different. The buffer is reused.
-fn set_text(slot: &mut Option<String>, value: Option<&str>) -> bool {
-    match (slot.as_mut(), value) {
-        (Some(current), Some(value)) if current == value => false,
-        (Some(current), Some(value)) => {
-            current.clear();
-            current.push_str(value);
-            true
-        }
-        (None, Some(value)) => {
-            *slot = Some(value.to_owned());
-            true
-        }
-        (Some(_), None) => {
-            *slot = None;
-            true
-        }
-        (None, None) => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,6 +614,35 @@ mod tests {
 
     fn ss(signal: &mut SignalState, text: &str) -> bool {
         signal.apply_ss(text)
+    }
+
+    #[test]
+    fn a_grid_counts_the_active_channels_by_kind() {
+        let cells = [
+            ("FL", Some(2)),
+            ("FR", Some(2)),
+            ("C", Some(2)),
+            ("SL", Some(2)),
+            ("SR", Some(2)),
+            ("SW", Some(2)),
+            ("LFE", Some(2)),
+            ("TFL", Some(2)),
+            ("TFR", Some(2)),
+            // Not active.
+            ("SBL", Some(1)),
+            ("SBR", None),
+            // Not channels.
+            ("EXT", Some(2)),
+            ("", Some(2)),
+        ];
+        let layout = ChannelLayout::from_grid(cells.into_iter()).unwrap();
+        assert_eq!((layout.bed, layout.lfe, layout.immersive), (5, 2, 2));
+        assert_eq!(layout.to_string(), "5.2.2");
+        assert_eq!(
+            ChannelLayout::from_grid([("FL", Some(1)), ("EXT", Some(2))].into_iter()),
+            None
+        );
+        assert_eq!(ChannelLayout::from_grid(std::iter::empty()), None);
     }
 
     #[test]
