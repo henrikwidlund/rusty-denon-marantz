@@ -245,7 +245,7 @@ async fn too_many_waiting_commands_are_refused() {
         let heos = heos.clone();
         async move { heos.favorites(None).await.map(|_| ()) }
     });
-    wait_until(|| fake.count("browse/browse") == 1).await;
+    wait_until("the browse command", || fake.count("browse/browse") == 1).await;
     let mut sends = tokio::task::JoinSet::new();
     for _ in 0..300 {
         let heos = heos.clone();

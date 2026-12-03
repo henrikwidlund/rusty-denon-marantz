@@ -264,7 +264,7 @@ async fn a_kept_client_dropped_after_a_disconnect_closes_gracefully() {
     let client = avr.heos().unwrap().client().unwrap();
     avr.heos_disconnect().await;
     drop(client);
-    wait_until(|| heos.closed() == 2).await;
+    wait_until("both closes", || heos.closed() == 2).await;
     assert_eq!(heos.graceful(), 2);
 }
 
@@ -287,7 +287,7 @@ async fn a_shutdown_through_a_kept_client_allows_a_new_connect() {
     status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
     // Two connections each time: commands and events.
     assert_eq!(heos.connections(), 4);
-    wait_until(|| heos.closed() == 2).await;
+    wait_until("both closes", || heos.closed() == 2).await;
     assert_eq!(heos.graceful(), 2);
 }
 
@@ -308,7 +308,7 @@ async fn a_connect_right_after_a_kept_client_shutdown_stays_ready() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(*status.borrow(), HeosPlayerStatus::Ready(PID));
     assert!(avr.heos().is_some());
-    wait_until(|| heos.closed() == 2).await;
+    wait_until("both closes", || heos.closed() == 2).await;
     assert_eq!(heos.graceful(), 2);
 }
 
@@ -417,11 +417,11 @@ async fn a_dropped_connect_leaves_heos_disconnected() {
     // player list.
     tokio::select! {
         connect = avr.heos_connect() => panic!("the connect ended: {connect:?}"),
-        () = wait_until(|| heos.count("player/get_players") == 1) => {}
+        () = wait_until("the player list", || heos.count("player/get_players") == 1) => {}
     }
     assert_eq!(*status.borrow_and_update(), HeosPlayerStatus::Disconnected);
     assert!(avr.heos().is_none());
-    wait_until(|| heos.closed() == heos.connections()).await;
+    wait_until("all closes", || heos.closed() == heos.connections()).await;
     assert_eq!(heos.graceful(), heos.connections());
 }
 
@@ -518,13 +518,13 @@ async fn a_disconnect_stops_the_connect_of_the_start() {
     let mut status = avr.watch_heos_status();
     let mut started = avr.start_with(options()).await.unwrap();
     assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
-    wait_until(|| heos.count("player/get_players") == 1).await;
+    wait_until("the player list", || heos.count("player/get_players") == 1).await;
     // The connect waits longer than this limit.
     tokio::time::timeout(WAIT_LIMIT, avr.heos_disconnect())
         .await
         .expect("the disconnect waited for the connect");
     assert_eq!(*status.borrow_and_update(), HeosPlayerStatus::Disconnected);
-    wait_until(|| heos.closed() == heos.connections()).await;
+    wait_until("all closes", || heos.closed() == heos.connections()).await;
     assert!(avr.heos().is_none());
     assert!(avr.heos_start_error().is_none());
     assert!(!status.has_changed().unwrap());
@@ -535,14 +535,14 @@ async fn dropping_the_avr_stops_the_connect_of_the_start() {
     let (avr, _http, heos) = avr_with_hanging_heos().await;
     let mut started = avr.start_with(options()).await.unwrap();
     assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
-    wait_until(|| heos.count("player/get_players") == 1).await;
+    wait_until("the player list", || heos.count("player/get_players") == 1).await;
     let status = avr.watch_heos_status();
     let weak = Arc::downgrade(&avr);
     drop(started);
     drop(avr);
     // The connect of the start does not keep the `Avr`.
     assert!(weak.upgrade().is_none());
-    wait_until(|| heos.closed() == heos.connections()).await;
+    wait_until("all closes", || heos.closed() == heos.connections()).await;
     assert_eq!(heos.graceful(), heos.connections());
     assert_eq!(*status.borrow(), HeosPlayerStatus::Disconnected);
 }
@@ -561,7 +561,7 @@ async fn a_connect_waits_for_the_connect_of_the_start() {
     let mut status = avr.watch_heos_status();
     let mut started = avr.start_with(options()).await.unwrap();
     assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
-    wait_until(|| heos.count("player/get_players") == 1).await;
+    wait_until("the player list", || heos.count("player/get_players") == 1).await;
     avr.heos_connect().await.unwrap();
     status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
     // Two connections: commands and events.
@@ -667,7 +667,7 @@ async fn dropping_the_avr_closes_heos() {
     drop(avr);
     assert!(player.client().is_none());
     assert_eq!(*status.borrow(), HeosPlayerStatus::Disconnected);
-    wait_until(|| heos.closed() == 2).await;
+    wait_until("both closes", || heos.closed() == 2).await;
     assert_eq!(heos.graceful(), 2);
 }
 
@@ -702,7 +702,10 @@ async fn play_pause_plays_a_stopped_player_and_pauses_a_playing_one() {
     let (_heos, player) = player_of(&fake, PID).await;
     assert_eq!(player.play_pause().await.unwrap(), PlayState::Play);
     fake.push(event("player_state_changed", "pid=1234567&state=play"));
-    wait_until(|| player.with_state(|state| state.play_state) == Some(Some(PlayState::Play))).await;
+    wait_until("the play state Play", || {
+        player.with_state(|state| state.play_state) == Some(Some(PlayState::Play))
+    })
+    .await;
     assert_eq!(player.play_pause().await.unwrap(), PlayState::Pause);
     let sent: Vec<_> = fake
         .seen()
@@ -723,7 +726,10 @@ async fn controls_of_the_item_refuse_transport_commands() {
     let fake = Fake::start(transport_device(true)).await;
     let (_heos, player) = player_of(&fake, PID).await;
     fake.push(event("player_state_changed", "pid=1234567&state=play"));
-    wait_until(|| player.with_state(|state| state.play_state) == Some(Some(PlayState::Play))).await;
+    wait_until("the play state Play", || {
+        player.with_state(|state| state.play_state) == Some(Some(PlayState::Play))
+    })
+    .await;
     let not_possible = |error: HeosError| {
         assert!(matches!(error, HeosError::NotPossible { .. }), "{error:?}");
         assert!(error.is_not_possible() && !error.is_not_sent());
@@ -784,7 +790,7 @@ async fn a_dropped_client_closes_a_player_of_it() {
         player.play_pause().await,
         Err(HeosError::NotConnected)
     ));
-    wait_until(|| fake.closed() == 2).await;
+    wait_until("both closes", || fake.closed() == 2).await;
     assert_eq!(fake.graceful(), 2);
 }
 
@@ -810,7 +816,10 @@ async fn heos_is_in_use_while_network_audio_has_a_player_item() {
     assert!(!heos_in_use(&net, &stopped));
     assert!(!heos_in_use(&bluetooth, &stopped));
     fake.push(event("player_state_changed", "pid=1234567&state=pause"));
-    wait_until(|| heos.player(PID).unwrap().play_state == Some(PlayState::Pause)).await;
+    wait_until("the pause state", || {
+        heos.player(PID).unwrap().play_state == Some(PlayState::Pause)
+    })
+    .await;
     let paused = heos.player(PID).unwrap();
     assert!(heos_in_use(&net, &paused));
     assert!(heos_in_use(&net_again, &paused));

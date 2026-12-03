@@ -21,7 +21,7 @@ Please do:
 
 - **DO** follow the style of the file you change, even if it differs from the general guidelines.
 - **DO** run `cargo fmt` and `cargo clippy` before you push.
-- **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for TCP connections. `clippy.toml` blocks the direct connect and write calls.
+- **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for TCP connections. `clippy.toml` blocks the direct connect, write and shutdown calls.
 - **DO** keep discussions focused. For a new topic, open a new issue.
 
 Please do not:

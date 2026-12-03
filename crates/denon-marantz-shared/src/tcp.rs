@@ -66,6 +66,10 @@ pub async fn close<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S) {
     let drain = async {
         let mut buffer = [0_u8; 512];
         // The reads below also stop on an error.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "this is the close with a time limit"
+        )]
         let _ = stream.shutdown().await;
         while stream.read(&mut buffer).await.is_ok_and(|count| count > 0) {}
     };

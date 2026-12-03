@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 #![allow(
     clippy::disallowed_methods,
-    reason = "fake receivers write without the shared helper"
+    reason = "fake receivers write and close without the shared helpers"
 )]
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
@@ -19,6 +19,15 @@ use denon_marantz_proto::ReceiverType;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
+
+#[path = "../../../denon-marantz-heos/tests/common/wait.rs"]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
+)]
+mod wait;
+#[allow(unused_imports, reason = "each test file uses a part of this")]
+pub(crate) use wait::{WAIT_LIMIT, wait_until};
 
 /// The source with a name, see [`Source::from_name`].
 pub(crate) fn src(name: &str) -> Source {
@@ -852,26 +861,6 @@ pub(crate) fn fake_group_queries(
 ) -> impl Iterator<Item = &'static str> {
     denon_marantz_proto::telnet::group_queries(denon_marantz_proto::Brand::Denon, group)
         .filter(|text| fake_receiver_gets(text))
-}
-
-/// The limit of waits for something that must come. It is long because a
-/// loaded CI machine with coverage can be many times slower. A passing test
-/// does not wait for it.
-pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(15);
-
-/// Waits until `condition` is true. Fails the test after [`WAIT_LIMIT`].
-pub(crate) async fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
-    let end = tokio::time::Instant::now() + WAIT_LIMIT;
-    loop {
-        if condition() {
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < end,
-            "timed out waiting for {what}"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
 }
 
 // ---------------------------------------------------------------------------

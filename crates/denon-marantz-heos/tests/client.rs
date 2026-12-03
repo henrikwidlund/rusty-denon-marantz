@@ -67,7 +67,7 @@ async fn a_drop_closes_both_connections_gracefully() {
     let fake = Fake::start(from_data).await;
     let heos = connect(&fake).await;
     drop(heos);
-    wait_until(|| fake.closed() == 2).await;
+    wait_until("both closes", || fake.closed() == 2).await;
     assert_eq!(fake.graceful(), 2);
 }
 
@@ -79,7 +79,7 @@ async fn a_drop_after_a_shutdown_closes_both_connections_gracefully() {
     // The task is in its close when the value is dropped.
     tokio::time::sleep(Duration::from_millis(10)).await;
     drop(heos);
-    wait_until(|| fake.closed() == 2).await;
+    wait_until("both closes", || fake.closed() == 2).await;
     assert_eq!(fake.graceful(), 2);
 }
 
@@ -94,7 +94,7 @@ async fn a_dropped_socket_is_a_plain_close_for_the_fake() {
         .await
         .unwrap();
     drop(socket);
-    wait_until(|| fake.closed() == 1).await;
+    wait_until("the close", || fake.closed() == 1).await;
     assert_eq!(fake.graceful(), 0);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(fake)));
     assert!(dropped.is_err(), "the fake did not see the plain close");
@@ -253,7 +253,10 @@ async fn huge_times_in_the_config_keep_the_connection_working() {
         .await
         .expect("no now playing event");
         heos.play_next(PID).await.unwrap();
-        wait_until(|| fake.count("player/get_now_playing_media") >= reads + more_reads).await;
+        wait_until("the now playing reads", || {
+            fake.count("player/get_now_playing_media") >= reads + more_reads
+        })
+        .await;
         // No more reads follow. A huge delay has no end.
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(
@@ -269,8 +272,14 @@ async fn players_changed_reads_the_players_again() {
     let fake = Fake::start(from_data).await;
     let heos = connect(&fake).await;
     fake.push(event("players_changed", ""));
-    wait_until(|| fake.count("player/get_players") == 2).await;
-    wait_until(|| fake.count("player/get_now_playing_media") == 2).await;
+    wait_until("the second player list", || {
+        fake.count("player/get_players") == 2
+    })
+    .await;
+    wait_until("the second now playing read", || {
+        fake.count("player/get_now_playing_media") == 2
+    })
+    .await;
     heos.refresh().await.unwrap();
     assert_eq!(fake.count("player/get_players"), 3);
     assert_eq!(fake.count("player/get_play_state"), 3);
@@ -370,7 +379,10 @@ async fn a_command_sent_when_the_connection_closes_may_be_done() {
     .await;
     let heos = connect(&fake).await;
     let (error, ()) = tokio::join!(heos.play_previous(PID), async {
-        wait_until(|| fake.count("player/play_previous") == 1).await;
+        wait_until("the previous command", || {
+            fake.count("player/play_previous") == 1
+        })
+        .await;
         fake.close_all();
     });
     let error = error.unwrap_err();
@@ -413,7 +425,10 @@ async fn a_command_without_an_answer_times_out_and_connects_again() {
         .wait_for(|status| *status == HeosStatus::Connected)
         .await
         .unwrap();
-    wait_until(|| fake.count("player/get_now_playing_media") == 2).await;
+    wait_until("the second now playing read", || {
+        fake.count("player/get_now_playing_media") == 2
+    })
+    .await;
     assert_eq!(fake.connections(), 4);
     wait_for_registers(&fake, 2).await;
     heos.play_next(PID).await.unwrap();
@@ -434,7 +449,10 @@ async fn a_closed_connection_is_opened_again() {
         .wait_for(|status| *status == HeosStatus::Connected)
         .await
         .unwrap();
-    wait_until(|| fake.count("player/get_now_playing_media") == 2).await;
+    wait_until("the second now playing read", || {
+        fake.count("player/get_now_playing_media") == 2
+    })
+    .await;
     // Events come again.
     let mut changes = heos.changes();
     fake.push(event("player_state_changed", "pid=1234567&state=play"));
@@ -564,7 +582,7 @@ async fn idle_connections_send_heartbeats() {
     config.keep_alive = Duration::from_millis(100);
     let heos = connect_with(config).await;
     // One on each connection.
-    wait_until(|| fake.count("system/heart_beat") >= 2).await;
+    wait_until("two heart beats", || fake.count("system/heart_beat") >= 2).await;
     assert_eq!(heos.status(), HeosStatus::Connected);
 }
 
@@ -590,7 +608,7 @@ async fn a_silent_device_counts_as_lost() {
     .await
     .expect("no disconnect")
     .unwrap();
-    wait_until(|| fake.connections() >= 4).await;
+    wait_until("four connections", || fake.connections() >= 4).await;
 }
 
 #[tokio::test]
@@ -673,7 +691,7 @@ async fn receivers_close_after_close() {
     until_closed(&mut changes).await;
     until_closed(&mut events).await;
     until_watch_closed(&mut players).await;
-    wait_until(|| fake.closed() == 2).await;
+    wait_until("both closes", || fake.closed() == 2).await;
     assert_eq!(fake.graceful(), 2);
 }
 
@@ -825,7 +843,7 @@ async fn a_negative_position_or_length_is_skipped() {
     fake.push(progress(4_294_937_296));
     fake.push(progress_of(3_000, 4_294_937_296));
     fake.push(progress(7_000));
-    wait_until(|| position() == Some(7_000)).await;
+    wait_until("the position 7000", || position() == Some(7_000)).await;
     // Only the valid position changed the state.
     let received: Vec<_> = std::iter::from_fn(|| changes.try_recv().ok()).collect();
     assert_eq!(received, [Change::Progress(PID)]);
@@ -844,7 +862,7 @@ async fn the_worker_logs_in_the_heos_span() {
     let (logs, _guard) = LogBuffer::capture("denon_marantz_heos=debug");
     let fake = Fake::start(from_data).await;
     let _heos = connect(&fake).await;
-    wait_until(|| logs.text().contains("HEOS connected")).await;
+    wait_until("the connect log", || logs.text().contains("HEOS connected")).await;
     let span = logs.span_of("HEOS connected", 0, "heos");
     assert!(span.contains("host=127.0.0.1"), "{span}");
     logs.assert_all_in(0, &[&span]);
@@ -875,7 +893,10 @@ async fn logs_hide_titles_and_the_account_name() {
             .and_then(|state| state.now_playing)
             .map(|now| now.song.clone())
     };
-    wait_until(|| song(&heos).as_deref() == Some("Track 2.wav")).await;
+    wait_until("the song Track 2.wav", || {
+        song(&heos).as_deref() == Some("Track 2.wav")
+    })
+    .await;
     fake.push(event(
         "user_changed",
         "signed_in&un=private.person@example.com",
@@ -885,7 +906,10 @@ async fn logs_hide_titles_and_the_account_name() {
         events.recv().await.unwrap(),
         Event::UserChanged { .. }
     ));
-    wait_until(|| song(&heos).as_deref() == Some("Song A")).await;
+    wait_until("the song Song A", || {
+        song(&heos).as_deref() == Some("Song A")
+    })
+    .await;
     heos.close().await;
     let text = logs.text();
     assert!(text.contains("HEOS line"), "{text}");

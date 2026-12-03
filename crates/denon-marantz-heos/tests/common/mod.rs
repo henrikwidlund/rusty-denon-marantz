@@ -6,7 +6,7 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 #![allow(
     clippy::disallowed_methods,
-    reason = "the fake device writes without the shared helper"
+    reason = "the fake device writes and closes without the shared helpers"
 )]
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -18,6 +18,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
+
+mod wait;
+pub(crate) use wait::{WAIT_LIMIT, wait_until};
 
 /// Lines that an AVC-A10H sent.
 pub(crate) const DATA: &str =
@@ -442,12 +445,7 @@ pub(crate) async fn connect_with(config: HeosConfig) -> Heos {
     Heos::connect_with("127.0.0.1", config).await.unwrap()
 }
 
-/// The limit of waits for something that must come. It is long because a
-/// loaded CI machine with coverage can be many times slower. A passing test
-/// does not wait for it.
-pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(15);
-
-/// Waits for the next change. Panics after [`WAIT_LIMIT`].
+/// Waits for the next change. Fails the test after [`WAIT_LIMIT`].
 pub(crate) async fn next_change(changes: &mut broadcast::Receiver<Change>) -> Change {
     tokio::time::timeout(WAIT_LIMIT, changes.recv())
         .await
@@ -459,19 +457,7 @@ pub(crate) async fn next_change(changes: &mut broadcast::Receiver<Change>) -> Ch
 /// Connect does not wait for the event connection, so call this before a
 /// test changes what the fake does with a register.
 pub(crate) async fn wait_for_registers(fake: &Fake, count: usize) {
-    wait_until(|| fake.count(REGISTER) == count).await;
-}
-
-/// Waits until `done` is true. Panics after [`WAIT_LIMIT`].
-pub(crate) async fn wait_until(mut done: impl FnMut() -> bool) {
-    let end = tokio::time::Instant::now() + WAIT_LIMIT;
-    loop {
-        if done() {
-            return;
-        }
-        assert!(tokio::time::Instant::now() < end, "timed out");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_until("the registers", || fake.count(REGISTER) == count).await;
 }
 
 /// A local port that refuses connections. Test servers bind port 0 and get a

@@ -85,6 +85,18 @@ async fn a_closed_connection_is_unknown_until_the_source_answers() {
 }
 
 #[tokio::test]
+async fn the_probe_closes_the_connection_gracefully() {
+    let fake = FakeTelnet::start().await;
+    fake.send(b"PWON\rSICD\r");
+    assert_eq!(
+        probe_tuner_on("127.0.0.1", fake.port, WAIT).await,
+        TunerInfo::Unknown
+    );
+    wait_until("the close of the probe", || fake.closed_by_client() == 1).await;
+    assert_eq!(fake.graceful(), 1);
+}
+
+#[tokio::test]
 async fn an_ipv6_host_works_with_and_without_brackets() {
     for host in ["[::1]", "::1"] {
         let fake = FakeTelnet::start_on(LOOPBACK_V6).await;

@@ -10,4 +10,5 @@ disallowed-methods = [
     { path = "tokio::io::AsyncWriteExt::write", reason = "use denon_marantz_shared::tcp::write_all, it has a time limit" },
     { path = "tokio::io::AsyncWriteExt::write_buf", reason = "use denon_marantz_shared::tcp::write_all, it has a time limit" },
     { path = "tokio::io::AsyncWriteExt::write_all_buf", reason = "use denon_marantz_shared::tcp::write_all, it has a time limit" },
+    { path = "tokio::io::AsyncWriteExt::shutdown", reason = "use denon_marantz_shared::tcp::close, it has a time limit" },
 ]
