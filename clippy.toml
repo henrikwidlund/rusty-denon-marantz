@@ -1,6 +1,5 @@
 doc-valid-idents = ["Denon", "Marantz", "AppCommand", "SSDP", "mDNS", "Audyssey", "Dirac", "HDMI", "AVR", "AVRs", "MultEQ", "UPnP", "AirPlay", "TIDAL", ".."]
 allow-unwrap-in-tests = true
-allow-expect-in-tests = true
 disallowed-methods = [
     { path = "tokio::net::TcpStream::connect", reason = "use denon_marantz_shared::tcp::connect" },
     { path = "tokio::net::TcpSocket::connect", reason = "use denon_marantz_shared::tcp::connect" },

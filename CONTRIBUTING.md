@@ -3,11 +3,11 @@ This template is based on https://github.com/dotnet/runtime/blob/main/CONTRIBUTI
 
 # Contributing to `denon-marantz`
 
-You can contribute with issues and PRs. Filing an issue for a problem you find is a great way to contribute. Code contributions are welcome.
+You can contribute with issues and PRs. File an issue for a problem you find. Code contributions are welcome.
 
 Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-## Contribution "Bar"
+## What is merged
 
 Maintainers merge changes that improve the project.
 
@@ -15,7 +15,7 @@ Maintainers do not merge changes that only change style or make the code harder 
 
 Contributions must also follow the other rules in this document.
 
-## DOs and DON'Ts
+## Rules
 
 Please do:
 
@@ -27,7 +27,7 @@ Please do:
 Please do not:
 
 - **DON'T** make PRs for style changes only.
-- **DON'T** send big PRs without warning. Open an issue first, so we can agree on a direction before you spend a lot of time.
+- **DON'T** send big PRs before an issue. Open an issue first, so we can agree on the plan before you spend much time.
 - **DON'T** commit code that you did not write. If you find code that fits this project, open an issue and discuss it first.
 - **DON'T** change license files or headers. If you see a problem with them, open an issue.
 - **DON'T** add new features without an issue and a discussion first.
@@ -127,7 +127,12 @@ Maintainers release all crates together, with one version.
    `[Unreleased]` to `<repository>/compare/vX.Y.Z...HEAD`.
 3. Merge these changes to `main`.
 4. Create and push the tag `vX.Y.Z` on the commit on `main` that has these
-   changes.
+   changes. Push one tag at a time. GitHub cancels a waiting release run when
+   a newer one starts to wait. If a tag run shows as canceled, run it again.
+
+A pre-release uses a tag like `vX.Y.Z-beta.N`. The crate version must be
+`X.Y.Z-beta.N` and `CHANGELOG.md` needs a `## [X.Y.Z-beta.N]` heading. The
+GitHub release is then marked as a pre-release.
 
 The release workflow checks that the tag is on `main`, the versions and the
 changelog section, and builds the crates with `cargo publish --dry-run`. Then

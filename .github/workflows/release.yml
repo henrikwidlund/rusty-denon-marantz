@@ -1,8 +1,9 @@
 name: Release
 
+# Only a pushed version tag, for example v1.2.3, publishes.
 on:
   push:
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
 
 permissions:
   contents: read
@@ -10,9 +11,12 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
-# One release run per tag. A second run waits and does not cancel the first one.
+# All tag runs share one group, so two releases never publish at the same time.
+# GitHub keeps only one waiting run per group and cancels an older waiting run.
+# So push one tag at a time, and run a canceled tag run again.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: release-publish
+  # Never stop a run that publishes.
   cancel-in-progress: false
 
 jobs:
