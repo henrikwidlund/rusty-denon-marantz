@@ -6,7 +6,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{CLOSED_PORT, FakeTelnet, LOOPBACK_V6, wait_until};
+use common::{CLOSED_PORT, FakeTelnet, LOOPBACK_V6, WAIT_LIMIT, wait_until};
 use denon_marantz::{TunerBands, TunerInfo, probe_tuner_on};
 use denon_marantz_proto::TunerBand;
 
@@ -102,18 +102,19 @@ async fn an_ipv6_host_works_with_and_without_brackets() {
 async fn a_tuning_mode_before_the_band_does_not_end_the_wait() {
     let fake = FakeTelnet::start().await;
     fake.send(b"PWON\rSITUNER\r");
-    let probe = tokio::spawn(probe_tuner_on(
-        "127.0.0.1",
-        fake.port,
-        Duration::from_secs(2),
-    ));
+    // Above `WAIT_LIMIT`, so that only the band answer ends the probe.
+    let probe = tokio::spawn(probe_tuner_on("127.0.0.1", fake.port, WAIT_LIMIT * 2));
     wait_until("the tuner queries", || fake.was_sent("TFAN?")).await;
     fake.send(b"TMANAUTO\r");
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(!probe.is_finished());
     fake.send(b"TMANFM\r");
+    let info = tokio::time::timeout(WAIT_LIMIT, probe)
+        .await
+        .expect("the band did not end the probe")
+        .unwrap();
     assert_eq!(
-        probe.await.unwrap(),
+        info,
         TunerInfo::Present(TunerBands::default().with(TunerBand::Fm))
     );
 }
@@ -122,15 +123,16 @@ async fn a_tuning_mode_before_the_band_does_not_end_the_wait() {
 async fn a_tuner_answer_after_the_queries_shows_the_band() {
     let fake = FakeTelnet::start().await;
     fake.send(b"PWON\rSITUNER\r");
-    let probe = tokio::spawn(probe_tuner_on(
-        "127.0.0.1",
-        fake.port,
-        Duration::from_secs(2),
-    ));
+    // Above `WAIT_LIMIT`, so that only the band answer ends the probe.
+    let probe = tokio::spawn(probe_tuner_on("127.0.0.1", fake.port, WAIT_LIMIT * 2));
     wait_until("the tuner queries", || fake.was_sent("TFAN?")).await;
     fake.send(b"TMANAM\r");
+    let info = tokio::time::timeout(WAIT_LIMIT, probe)
+        .await
+        .expect("the band did not end the probe")
+        .unwrap();
     assert_eq!(
-        probe.await.unwrap(),
+        info,
         TunerInfo::Present(TunerBands::default().with(TunerBand::Am))
     );
 }

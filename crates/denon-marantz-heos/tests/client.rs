@@ -5,8 +5,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{
-    Fake, IP, LOOPBACK_V6, LogBuffer, PID, REGISTER, Reply, answer, answer_lines, connect,
-    connect_with, counter, event, failure, from_data, name, next_change, now_playing,
+    Fake, IP, LOOPBACK_V6, LogBuffer, PID, REGISTER, Reply, WAIT_LIMIT, answer, answer_lines,
+    connect, connect_with, counter, event, failure, from_data, name, next_change, now_playing,
     test_heos_config, under_process, wait_for_registers, wait_until,
 };
 use denon_marantz_heos::proto::ErrorCode;
@@ -247,7 +247,7 @@ async fn huge_times_in_the_config_keep_the_connection_working() {
         let mut events = heos.events();
         fake.push(event("player_now_playing_changed", "pid=1234567"));
         let changed = Event::NowPlayingChanged { pid: PID };
-        tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::time::timeout(WAIT_LIMIT, async {
             while events.recv().await.unwrap() != changed {}
         })
         .await
@@ -579,13 +579,17 @@ async fn a_silent_device_counts_as_lost() {
     fake.allow_plain_close();
     let mut config = test_heos_config(fake.port);
     config.keep_alive = Duration::from_millis(100);
-    config.command_timeout = Duration::from_secs(5);
+    // Above `WAIT_LIMIT`, so that only the silence can end the connection.
+    config.command_timeout = WAIT_LIMIT * 2;
     let heos = connect_with(config).await;
     let mut status = heos.watch_status();
-    status
-        .wait_for(|status| *status == HeosStatus::Disconnected)
-        .await
-        .unwrap();
+    tokio::time::timeout(
+        WAIT_LIMIT,
+        status.wait_for(|status| *status == HeosStatus::Disconnected),
+    )
+    .await
+    .expect("no disconnect")
+    .unwrap();
     wait_until(|| fake.connections() >= 4).await;
 }
 
@@ -600,7 +604,7 @@ async fn shutdown_closes_the_connections_for_all_references() {
     assert_eq!(fake.count("player/play_next"), 0);
     let mut status = other.watch_status();
     let closed = status.wait_for(|now| *now == HeosStatus::Disconnected);
-    tokio::time::timeout(Duration::from_secs(2), closed)
+    tokio::time::timeout(WAIT_LIMIT, closed)
         .await
         .unwrap()
         .unwrap();
@@ -613,7 +617,7 @@ async fn shutdown_closes_the_connections_for_all_references() {
 /// Waits until the watch closes. Values that come before are skipped.
 async fn until_watch_closed<T: Send + Sync>(receiver: &mut tokio::sync::watch::Receiver<T>) {
     let closed = async { while receiver.changed().await.is_ok() {} };
-    tokio::time::timeout(Duration::from_secs(2), closed)
+    tokio::time::timeout(WAIT_LIMIT, closed)
         .await
         .expect("not closed");
 }
@@ -628,7 +632,7 @@ async fn until_closed<T: Clone>(receiver: &mut broadcast::Receiver<T>) {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(2), closed)
+    tokio::time::timeout(WAIT_LIMIT, closed)
         .await
         .expect("not closed");
 }

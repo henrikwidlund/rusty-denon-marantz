@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use common::{
     AVR_X_DIRAC_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO, FakeTelnet,
-    LOOPBACK_V6, LogBuffer, Reply, appcommand0300_answer, assert_no_requests, avr_x_receiver,
-    avr_x_receiver_on, avr_x_receiver_with_info, avr_x_receiver_with_pages, contains, count_lines,
-    fake_builder, fake_group_queries, fake_receiver_gets, output_settings_item, quick_follow_up,
-    receiver_with_audyssey, receiver_with_info_and_signal_answers, src, test_telnet_config,
-    wait_until,
+    LOOPBACK_V6, LogBuffer, Reply, WAIT_LIMIT, appcommand0300_answer, assert_no_requests,
+    avr_x_receiver, avr_x_receiver_on, avr_x_receiver_with_info, avr_x_receiver_with_pages,
+    contains, count_lines, fake_builder, fake_group_queries, fake_receiver_gets,
+    output_settings_item, quick_follow_up, receiver_with_audyssey,
+    receiver_with_info_and_signal_answers, src, test_telnet_config, wait_until,
 };
 use denon_marantz::{
     Argument, Ask, AskWait, Avr, AvrBuilder, Blocker, Command, ConfigRule, Error, Feature,
@@ -78,13 +78,10 @@ async fn connected_with(
 
 async fn status_is(avr: &Avr, wanted: TelnetStatus) {
     let mut status = avr.telnet_status();
-    timeout(
-        Duration::from_secs(2),
-        status.wait_for(|status| *status == wanted),
-    )
-    .await
-    .unwrap_or_else(|_| panic!("timed out waiting for {wanted:?}"))
-    .unwrap();
+    timeout(WAIT_LIMIT, status.wait_for(|status| *status == wanted))
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {wanted:?}"))
+        .unwrap();
 }
 
 /// Checks that `error` is [`Error::NumberOutOfRange`] for `what`.
@@ -339,18 +336,12 @@ async fn changes_and_events_are_published() {
     avr.telnet_connect().await.unwrap();
 
     telnet.send(b"SIGAME\r");
-    let change = timeout(Duration::from_secs(2), changes.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let change = timeout(WAIT_LIMIT, changes.recv()).await.unwrap().unwrap();
     assert_eq!(
         (change.zone, change.setting),
         (Some(Zone::Main), Setting::Source)
     );
-    let event = timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let event = timeout(WAIT_LIMIT, events.recv()).await.unwrap().unwrap();
     assert_eq!(
         event,
         TelnetEvent {
@@ -362,15 +353,9 @@ async fn changes_and_events_are_published() {
 
     // The same source again is an event but not a change.
     telnet.send(b"SIGAME\rMUON\r");
-    let change = timeout(Duration::from_secs(2), changes.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let change = timeout(WAIT_LIMIT, changes.recv()).await.unwrap().unwrap();
     assert_eq!(change.setting, Setting::Muted);
-    let event = timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let event = timeout(WAIT_LIMIT, events.recv()).await.unwrap().unwrap();
     assert_eq!(event.event, Event::Si);
 }
 
@@ -388,10 +373,7 @@ async fn repeated_events_from_a_query_are_left_out() {
 
     telnet.send(b"SSINFSIGRES I 4K\rSSINFSIGRES I 4K\rSSINFSIGRES I 8K\r");
     for expected in ["INFSIGRES I 4K", "INFSIGRES I 8K"] {
-        let event = timeout(Duration::from_secs(2), events.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let event = timeout(WAIT_LIMIT, events.recv()).await.unwrap().unwrap();
         assert_eq!(&*event.parameter, expected);
     }
     assert!(
@@ -916,10 +898,7 @@ async fn ask_wait_with_a_zero_limit_gives_the_queries_and_still_asks_them() {
     wait_sent(&telnet, &["MU?", "XYZ ?"]).await;
     // The answer comes as an event.
     telnet.send(b"MUOFF\r");
-    let event = timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let event = timeout(WAIT_LIMIT, events.recv()).await.unwrap().unwrap();
     assert_eq!((event.event, &*event.parameter), (Event::Mu, "OFF"));
 }
 
@@ -992,10 +971,7 @@ async fn ask_wait_skips_group_queries_that_the_sound_mode_does_not_answer() {
     let avr = connected_without_queries(&telnet).await;
     let mut events = avr.telnet_events();
     telnet.send(b"MSSTEREO\r");
-    timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    timeout(WAIT_LIMIT, events.recv()).await.unwrap().unwrap();
     assert_eq!(
         avr.snapshot().zone(Zone::Main).sound_mode.as_deref(),
         Some("STEREO")
@@ -1164,7 +1140,7 @@ async fn ask_wait_fails_when_the_connection_ends() {
     let asks = [Ask::Raw("XYZ ?")];
     let (result, ()) = tokio::join!(
         timeout(
-            Duration::from_secs(3),
+            WAIT_LIMIT,
             avr.telnet_ask_wait(&asks, Duration::from_secs(60))
         ),
         close
@@ -1178,7 +1154,7 @@ async fn ask_wait_gives_the_open_queries_at_its_limit() {
     let telnet = FakeTelnet::start().await;
     let avr = connected_with_quiet(&telnet, Duration::from_secs(5)).await;
     let missed = timeout(
-        Duration::from_secs(2),
+        WAIT_LIMIT,
         avr.telnet_ask_wait(&[Ask::Raw("XYZ ?")], Duration::from_millis(300)),
     )
     .await
@@ -1400,10 +1376,7 @@ async fn a_repeated_event_is_shown_again_after_a_refresh() {
     let mut events = avr.telnet_events();
     avr.telnet_connect().await.unwrap();
     telnet.send(b"SSINFSIGRES I 4K\rSSINFSIGRES I 4K\r");
-    timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    timeout(WAIT_LIMIT, events.recv()).await.unwrap().unwrap();
     assert!(
         timeout(Duration::from_millis(100), events.recv())
             .await
@@ -1411,10 +1384,7 @@ async fn a_repeated_event_is_shown_again_after_a_refresh() {
     );
     avr.telnet_refresh().await.unwrap();
     telnet.send(b"SSINFSIGRES I 4K\r");
-    timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    timeout(WAIT_LIMIT, events.recv()).await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -1431,10 +1401,7 @@ async fn an_empty_ask_does_nothing() {
     let mut events = avr.telnet_events();
     avr.telnet_connect().await.unwrap();
     telnet.send(b"SSINFSIGRES I 4K\r");
-    timeout(Duration::from_secs(2), events.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    timeout(WAIT_LIMIT, events.recv()).await.unwrap().unwrap();
     avr.telnet_ask(&[]).await.unwrap();
     // A group of queries that the receiver does not have is empty too.
     assert!(
@@ -1494,7 +1461,7 @@ async fn too_many_waiting_commands_are_refused() {
     let (mut full, mut written) = (0, 0);
     loop {
         let gap = if full + written < 300 - 256 {
-            Duration::from_secs(10)
+            WAIT_LIMIT
         } else {
             Duration::from_secs(1)
         };
@@ -3869,7 +3836,8 @@ async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
     });
     let http = avr_x_receiver().await;
     let mut config = telnet_config(port);
-    config.write_timeout = Duration::from_secs(10);
+    // Above `WAIT_LIMIT`, so that the write stays blocked during the waits.
+    config.write_timeout = WAIT_LIMIT * 2;
     config.query_groups = &[];
     let avr = std::sync::Arc::new(
         fake_builder(&http, ReceiverType::AvrX)
@@ -3885,7 +3853,7 @@ async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
         let avr = avr.clone();
         async move { avr.telnet_send(Zone::Main, Command::Raw(&huge)).await }
     });
-    timeout(Duration::from_secs(5), first_bytes)
+    timeout(WAIT_LIMIT, first_bytes)
         .await
         .expect("the write did not start")
         .unwrap();
@@ -4734,6 +4702,16 @@ async fn telnet_task_and_http_requests_log_in_the_avr_span() {
     let before = logs.line_count();
     avr.update().await.unwrap();
     assert_eq!(logs.span_of("request", before, "avr"), telnet_span);
+    let before = logs.line_count();
+    telnet.close();
+    wait_until("the lost log", || {
+        logs.text().contains("telnet connection lost")
+    })
+    .await;
+    assert_eq!(
+        logs.span_of("telnet connection lost", before, "avr"),
+        telnet_span
+    );
     logs.assert_all_in(0, &[&telnet_span]);
 }
 

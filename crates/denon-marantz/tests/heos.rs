@@ -24,8 +24,8 @@ use denon_marantz::{
     StartOptions, State, heos_in_use,
 };
 use heos_fake::{
-    Fake, IP, PID, Reply, answer_lines, counter, echo, event, from_data, name, now_playing,
-    test_heos_config, wait_until,
+    Fake, IP, PID, Reply, WAIT_LIMIT, answer_lines, counter, echo, event, from_data, name,
+    now_playing, test_heos_config, wait_until,
 };
 use tokio::sync::watch;
 
@@ -91,11 +91,11 @@ fn refusing_heos() -> HeosConfig {
     config
 }
 
-/// Waits until the status is `wanted`. Fails the test after five seconds,
+/// Waits until the status is `wanted`. Fails the test after [`WAIT_LIMIT`],
 /// which leaves time for a refusal on Windows.
 async fn status_is(status: &mut watch::Receiver<HeosPlayerStatus>, wanted: HeosPlayerStatus) {
     let wait = async { status.wait_for(|now| *now == wanted).await.is_ok() };
-    let reached = tokio::time::timeout(Duration::from_secs(5), wait).await;
+    let reached = tokio::time::timeout(WAIT_LIMIT, wait).await;
     assert_eq!(reached, Ok(true), "{wanted:?}, now {:?}", *status.borrow());
 }
 
@@ -221,7 +221,7 @@ async fn changes_come_from_each_connection() {
         status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
         heos.push(event("player_state_changed", "pid=1234567&state=play"));
         loop {
-            let change = tokio::time::timeout(Duration::from_secs(2), changes.recv())
+            let change = tokio::time::timeout(WAIT_LIMIT, changes.recv())
                 .await
                 .unwrap()
                 .unwrap();
@@ -248,7 +248,7 @@ async fn a_disconnect_also_closes_a_kept_client() {
     ));
     let mut connection = client.watch_status();
     let closed = connection.wait_for(|now| *now == HeosStatus::Disconnected);
-    tokio::time::timeout(Duration::from_secs(2), closed)
+    tokio::time::timeout(WAIT_LIMIT, closed)
         .await
         .unwrap()
         .unwrap();
@@ -488,11 +488,7 @@ async fn the_start_does_not_wait_for_heos_that_never_answers() {
     assert_eq!(*status.borrow(), HeosPlayerStatus::Connecting);
     let failed = HeosPlayerStatus::Failed(HeosFailure::Timeout);
     let wait = status.wait_for(|now| *now == failed);
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), wait)
-            .await
-            .is_ok()
-    );
+    assert!(tokio::time::timeout(WAIT_LIMIT, wait).await.is_ok());
     assert!(avr.heos_start_error().is_some());
 }
 
@@ -506,7 +502,8 @@ async fn avr_with_hanging_heos() -> (Arc<Avr>, FakeReceiver, Fake) {
     .await;
     let http = avr_x_receiver().await;
     let mut config = test_heos_config(heos.port);
-    config.command_timeout = Duration::from_secs(30);
+    // Above `WAIT_LIMIT`, so that the connect does not end during a wait.
+    config.command_timeout = WAIT_LIMIT * 2;
     let avr = fake_builder(&http, ReceiverType::AvrX)
         .heos_config(config)
         .connect()
@@ -522,7 +519,8 @@ async fn a_disconnect_stops_the_connect_of_the_start() {
     let mut started = avr.start_with(options()).await.unwrap();
     assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
     wait_until(|| heos.count("player/get_players") == 1).await;
-    tokio::time::timeout(Duration::from_secs(1), avr.heos_disconnect())
+    // The connect waits longer than this limit.
+    tokio::time::timeout(WAIT_LIMIT, avr.heos_disconnect())
         .await
         .expect("the disconnect waited for the connect");
     assert_eq!(*status.borrow_and_update(), HeosPlayerStatus::Disconnected);

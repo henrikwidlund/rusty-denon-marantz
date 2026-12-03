@@ -270,7 +270,9 @@ mod tests {
     fn close_limit_is_one_second() {
         // The docs of `Avr::telnet_connect`, `Avr::telnet_disconnect`,
         // `Avr::heos_disconnect`, `Heos::close`, `Heos::is_shut_down`,
-        // `Drop for Heos` and `probe_tuner` say one second.
+        // `Drop for Heos` and `probe_tuner` say one second. So do README.md
+        // (`### Close` and the `Heos::close` item) and docs/ARCHITECTURE.md
+        // (`CLOSE_LIMIT` (1 s)).
         assert_eq!(CLOSE_LIMIT, Duration::from_secs(1));
     }
 

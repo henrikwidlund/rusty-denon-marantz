@@ -2036,6 +2036,7 @@ impl Worker {
                 stream
             };
             set_status(&self.status, TelnetStatus::Connected);
+            // Other tools read this text. Keep it as it is.
             tracing::debug!(host = %self.host, "telnet connected");
             let background = self.first.take().unwrap_or_else(|| self.queries().all());
             let end = self
@@ -2045,6 +2046,7 @@ impl Worker {
             if matches!(end, End::Shutdown) {
                 return;
             }
+            // Other tools read this text. Keep it as it is.
             tracing::debug!(host = %self.host, reason = %end, "telnet connection lost");
         }
     }

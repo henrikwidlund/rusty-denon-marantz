@@ -38,7 +38,8 @@ pub(crate) const LOOPBACK: &str = "127.0.0.1:0";
 /// The IPv6 address that the fakes can listen on.
 pub(crate) const LOOPBACK_V6: &str = "[::1]:0";
 
-/// Short times, so that tests are quick.
+/// Short times, so that tests are quick, and a keep-alive time that tests do
+/// not reach by chance.
 pub(crate) fn test_heos_config(port: u16) -> HeosConfig {
     let mut config = HeosConfig::default();
     config.port = port;
@@ -46,7 +47,9 @@ pub(crate) fn test_heos_config(port: u16) -> HeosConfig {
     config.write_timeout = Duration::from_millis(500);
     config.command_timeout = Duration::from_millis(500);
     config.slow_command_limit = Duration::from_millis(1200);
-    config.keep_alive = Duration::from_secs(10);
+    // Above `WAIT_LIMIT`, so that a test sees a closed connection by the
+    // close and not by the keep-alive.
+    config.keep_alive = Duration::from_secs(30);
     config.reconnect_min = Duration::from_millis(50);
     config.reconnect_max = Duration::from_millis(200);
     config.now_playing_delay = Duration::from_millis(50);
@@ -439,9 +442,14 @@ pub(crate) async fn connect_with(config: HeosConfig) -> Heos {
     Heos::connect_with("127.0.0.1", config).await.unwrap()
 }
 
-/// Waits for the next change. Panics after two seconds.
+/// The limit of waits for something that must come. It is long because a
+/// loaded CI machine with coverage can be many times slower. A passing test
+/// does not wait for it.
+pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(15);
+
+/// Waits for the next change. Panics after [`WAIT_LIMIT`].
 pub(crate) async fn next_change(changes: &mut broadcast::Receiver<Change>) -> Change {
-    tokio::time::timeout(Duration::from_secs(2), changes.recv())
+    tokio::time::timeout(WAIT_LIMIT, changes.recv())
         .await
         .expect("no change")
         .unwrap()
@@ -454,15 +462,16 @@ pub(crate) async fn wait_for_registers(fake: &Fake, count: usize) {
     wait_until(|| fake.count(REGISTER) == count).await;
 }
 
-/// Waits until `done` is true. Panics after two seconds.
+/// Waits until `done` is true. Panics after [`WAIT_LIMIT`].
 pub(crate) async fn wait_until(mut done: impl FnMut() -> bool) {
-    for _ in 0..200 {
+    let end = tokio::time::Instant::now() + WAIT_LIMIT;
+    loop {
         if done() {
             return;
         }
+        assert!(tokio::time::Instant::now() < end, "timed out");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("timed out");
 }
 
 /// A local port that refuses connections. Test servers bind port 0 and get a

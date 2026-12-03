@@ -16,7 +16,7 @@ use tokio::time::timeout;
 
 use common::{
     AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_AND_SIGNAL_INFO, AVR_X_SETTINGS_INFO,
-    Fake, FakeTelnet, LogBuffer, OLDER_SETTINGS_INFO, Reply, SettingsReplies,
+    Fake, FakeTelnet, LogBuffer, OLDER_SETTINGS_INFO, Reply, SettingsReplies, WAIT_LIMIT,
     appcommand0300_requests, avr_x_receiver, avr_x_receiver_that_can_hang,
     avr_x_receiver_with_held_settings, avr_x_receiver_with_info, avr_x_receiver_with_settings,
     count_lines, fake_builder, fake_group_queries, friendly_name_answer, is_friendly_name_request,
@@ -58,11 +58,18 @@ const WITH_DEVICE: &[QueryGroup] = &[
     QueryGroup::Device,
 ];
 
+/// The `answer_quiet` of [`telnet_config`]. Long, so that a wait does not end
+/// while a test answers.
+const ANSWER_QUIET: Duration = Duration::from_secs(5);
+
+/// The limit of a wait that must end before [`ANSWER_QUIET`] ends it. A wait
+/// that ends only by the quiet time fails the test.
+const BEFORE_QUIET: Duration = Duration::from_secs(3);
+
 /// [`test_telnet_config`] with a long `answer_quiet` and the start order.
 fn telnet_config(port: u16) -> TelnetConfig {
     let mut config = test_telnet_config(port);
-    // Long, so that a wait does not end while a test answers.
-    config.answer_quiet = Duration::from_secs(5);
+    config.answer_quiet = ANSWER_QUIET;
     config.query_groups = QueryGroup::START_ORDER;
     config
 }
@@ -165,17 +172,19 @@ fn answer_new(telnet: &FakeTelnet, answered: &mut usize, hold: &[&str]) {
     }
 }
 
-/// Answers the queries as [`answer_new`] does until `waiting` ends.
+/// Answers the queries as [`answer_new`] does until `waiting` ends. Fails
+/// the test after [`WAIT_LIMIT`].
 async fn answer_until_done<T>(telnet: &FakeTelnet, waiting: &JoinHandle<T>, hold: &[&str]) {
     let mut answered = 0;
-    for _ in 0..200 {
+    let end = tokio::time::Instant::now() + WAIT_LIMIT;
+    loop {
         if waiting.is_finished() {
             return;
         }
+        assert!(tokio::time::Instant::now() < end, "the wait did not end");
         answer_new(telnet, &mut answered, hold);
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("the wait did not end");
 }
 
 #[tokio::test]
@@ -233,7 +242,7 @@ async fn all_synced_waits_for_the_end_of_each_list() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!waiting.is_finished());
     telnet.send(b"MV12\rOPSMLALL END\r");
-    let mut started = timeout(Duration::from_secs(5), waiting)
+    let mut started = timeout(WAIT_LIMIT, waiting)
         .await
         .expect("all_synced did not end")
         .unwrap();
@@ -332,7 +341,7 @@ async fn telnet_syncs_at_the_same_time_end_together() {
     let first = tokio::spawn(async move { first.telnet_sync().await });
     let second = tokio::spawn(async move { second.telnet_sync().await });
     answer_until_done(&telnet, &first, &[]).await;
-    let second = timeout(Duration::from_secs(1), second)
+    let second = timeout(BEFORE_QUIET, second)
         .await
         .expect("the second did not end");
     assert_eq!(first.await.unwrap().unwrap(), NONE);
@@ -353,7 +362,7 @@ async fn all_synced_reports_a_connection_that_ends_before_the_answers() {
     })
     .await;
     telnet.close();
-    let mut started = timeout(Duration::from_secs(5), waiting)
+    let mut started = timeout(WAIT_LIMIT, waiting)
         .await
         .expect("all_synced did not end")
         .unwrap();
@@ -370,7 +379,7 @@ async fn all_synced_ends_with_no_answer_after_the_wait() {
         .await
         .unwrap();
     // The fake telnet port never answers, and the quiet time is longer.
-    let report = timeout(Duration::from_secs(5), started.all_synced())
+    let report = timeout(BEFORE_QUIET, started.all_synced())
         .await
         .expect("all_synced did not end");
     assert_eq!(report.telnet_sync, TelnetSync::NoAnswer);
@@ -870,14 +879,10 @@ async fn settings_of_the_groups_of_telnet_are_skipped_when_it_opens_meanwhile() 
         .await
         .unwrap();
     // `basic_synced` must not wait for the held answer.
-    timeout(Duration::from_secs(5), started.basic_synced())
-        .await
-        .unwrap();
+    timeout(WAIT_LIMIT, started.basic_synced()).await.unwrap();
     avr.telnet_connect().await.unwrap();
     release.store(true, Ordering::SeqCst);
-    timeout(Duration::from_secs(5), started.all_synced())
-        .await
-        .unwrap();
+    timeout(WAIT_LIMIT, started.all_synced()).await.unwrap();
     let state = avr.snapshot();
     assert_eq!(state.device().auto_lip_sync, None);
     assert_eq!(state.device().sound_settings.audio_delay, Some(139));
@@ -889,9 +894,7 @@ async fn start_without_telnet(avr: &Arc<Avr>) {
         .start_with(StartOptions::new().telnet(false))
         .await
         .unwrap();
-    timeout(Duration::from_secs(10), started.all_synced())
-        .await
-        .unwrap();
+    timeout(WAIT_LIMIT, started.all_synced()).await.unwrap();
 }
 
 /// Connects to the fake receiver, with the web interface.
@@ -968,7 +971,7 @@ async fn refresh_without_telnet_fails_when_the_settings_get_no_answer() {
     let web = web_interface().await;
     let http = avr_x_receiver_with_settings(AVR_X_SETTINGS_INFO, SettingsReplies::FastHangs).await;
     let avr = connect_avr_x(&http, &web).await;
-    let error = timeout(Duration::from_secs(5), avr.refresh())
+    let error = timeout(WAIT_LIMIT, avr.refresh())
         .await
         .unwrap()
         .unwrap_err();
@@ -985,9 +988,7 @@ async fn a_start_with_the_settings_turned_off_does_not_read_them() {
         .start_with(StartOptions::new().telnet(false).settings(false))
         .await
         .unwrap();
-    timeout(Duration::from_secs(10), started.all_synced())
-        .await
-        .unwrap();
+    timeout(WAIT_LIMIT, started.all_synced()).await.unwrap();
     assert_eq!(settings_requests(&http), Vec::<String>::new());
 }
 
@@ -1000,9 +1001,7 @@ async fn a_fast_settings_read_without_answer_skips_the_slow_one() {
         .start_with(StartOptions::new().telnet(false))
         .await
         .unwrap();
-    let report = timeout(Duration::from_secs(10), started.all_synced())
-        .await
-        .unwrap();
+    let report = timeout(WAIT_LIMIT, started.all_synced()).await.unwrap();
     assert!(report.web_interface.is_ok());
     let requests = settings_requests(&http);
     assert_eq!(requests.len(), 1, "{requests:?}");
@@ -1025,9 +1024,7 @@ async fn all_synced_can_wait_again_for_the_slow_settings_after_a_timeout() {
     );
     assert_eq!(avr.snapshot().device().sound_settings.audio_delay, None);
     release.store(true, Ordering::SeqCst);
-    timeout(Duration::from_secs(5), started.all_synced())
-        .await
-        .unwrap();
+    timeout(WAIT_LIMIT, started.all_synced()).await.unwrap();
     assert_eq!(
         avr.snapshot().device().sound_settings.audio_delay,
         Some(139)
@@ -1161,10 +1158,7 @@ async fn a_stop_does_not_end_the_telnet_wait_of_all_synced() {
     tokio::task::yield_now().await;
     assert!(!wait.is_finished());
     stopper.stop();
-    let mut started = timeout(Duration::from_secs(2), wait)
-        .await
-        .unwrap()
-        .unwrap();
+    let mut started = timeout(BEFORE_QUIET, wait).await.unwrap().unwrap();
     let report = started.all_synced().await;
     assert_eq!(report.telnet_sync, TelnetSync::NoAnswer);
     assert!(report.web_interface.is_ok(), "{:?}", report.web_interface);
@@ -1185,9 +1179,7 @@ async fn refresh_with_telnet_does_not_read_the_settings() {
     let http = avr_x_receiver_with_info(AVR_X_SETTINGS_INFO).await;
     let avr = connected_with(&http, ReceiverType::AvrX, &web, telnet_config(telnet.port)).await;
     avr.telnet_connect().await.unwrap();
-    let _ = timeout(Duration::from_secs(5), avr.refresh())
-        .await
-        .unwrap();
+    let _ = timeout(WAIT_LIMIT, avr.refresh()).await.unwrap();
     assert_eq!(settings_requests(&http), Vec::<String>::new());
 }
 
@@ -1308,9 +1300,7 @@ async fn a_signal_read_without_answer_skips_the_settings() {
         .start_with(StartOptions::new().telnet(false))
         .await
         .unwrap();
-    let report = timeout(Duration::from_secs(10), started.all_synced())
-        .await
-        .unwrap();
+    let report = timeout(WAIT_LIMIT, started.all_synced()).await.unwrap();
     assert_eq!(report.signal, PageStatus::NoAnswer);
     assert_eq!(settings_requests(&http), Vec::<String>::new());
 }
@@ -1358,9 +1348,7 @@ async fn stored_values_without_the_settings_queries_read_no_settings_and_are_cha
         InfoCheck::Changed(new) => assert_eq!(**new, info),
         other => panic!("{other:?}"),
     }
-    timeout(Duration::from_secs(10), started.all_synced())
-        .await
-        .unwrap();
+    timeout(WAIT_LIMIT, started.all_synced()).await.unwrap();
     assert_eq!(settings_requests(&http).len(), before);
 }
 
@@ -1412,7 +1400,7 @@ async fn a_start_while_telnet_connects_again_reads_the_settings_over_http() {
     accept.await.unwrap();
     let mut status = avr.telnet_status();
     timeout(
-        Duration::from_secs(2),
+        WAIT_LIMIT,
         status.wait_for(|status| *status != TelnetStatus::Connected),
     )
     .await
@@ -2380,9 +2368,9 @@ async fn a_stop_during_the_check_of_known_values_fails_the_check() {
         .info()
         .as_ref()
         .clone();
-    // A long timeout, so that the stop comes before a timeout error.
+    // Above `WAIT_LIMIT`, so that the stop comes before a timeout error.
     let mut http_config = test_http_config();
-    http_config.request_timeout = Duration::from_secs(10);
+    http_config.request_timeout = WAIT_LIMIT * 2;
     let avr = known_avr_x(&web, info, http_config).await;
     let mut started = avr
         .start_with(StartOptions::new().telnet(false))
@@ -2399,9 +2387,7 @@ async fn a_stop_during_the_check_of_known_values_fails_the_check() {
     })
     .await;
     started.stop();
-    let check = timeout(Duration::from_millis(100), started.info_check())
-        .await
-        .unwrap();
+    let check = timeout(WAIT_LIMIT, started.info_check()).await.unwrap();
     assert!(
         matches!(check, InfoCheck::Failed(Error::Stopped)),
         "{check:?}"

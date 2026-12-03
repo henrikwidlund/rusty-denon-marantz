@@ -53,16 +53,18 @@ pub(crate) fn assert_no_requests(fake: &Fake) {
 }
 
 /// Quick reconnects, no spacing between writes, and a keep-alive time that
-/// tests do not reach by chance. Signal checks are off. The power-on hold is off, so
-/// that power-on commands do not slow down the tests. Tests that need them
-/// turn them on. `answer_quiet` and `query_groups` stay at the default.
+/// tests do not reach by chance. Signal checks are off. The power-on hold is
+/// off, so that power-on commands do not slow down the tests. Tests that need
+/// them turn them on. `answer_quiet` and `query_groups` stay at the default.
 #[cfg(feature = "telnet")]
 pub(crate) fn test_telnet_config(port: u16) -> denon_marantz::TelnetConfig {
     let mut config = denon_marantz::TelnetConfig::default();
     config.port = port;
     config.connect_timeout = Duration::from_millis(500);
     config.write_timeout = Duration::from_millis(500);
-    config.keep_alive = Duration::from_secs(10);
+    // Above `WAIT_LIMIT`, so that a test sees a closed connection by the
+    // close and not by the keep-alive.
+    config.keep_alive = Duration::from_secs(30);
     config.reconnect_min = Duration::from_millis(50);
     config.reconnect_max = Duration::from_millis(100);
     config.command_interval = Duration::ZERO;
@@ -852,15 +854,24 @@ pub(crate) fn fake_group_queries(
         .filter(|text| fake_receiver_gets(text))
 }
 
-/// Waits until `condition` is true. Fails the test after two seconds.
+/// The limit of waits for something that must come. It is long because a
+/// loaded CI machine with coverage can be many times slower. A passing test
+/// does not wait for it.
+pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(15);
+
+/// Waits until `condition` is true. Fails the test after [`WAIT_LIMIT`].
 pub(crate) async fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
-    for _ in 0..200 {
+    let end = tokio::time::Instant::now() + WAIT_LIMIT;
+    loop {
         if condition() {
             return;
         }
+        assert!(
+            tokio::time::Instant::now() < end,
+            "timed out waiting for {what}"
+        );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("timed out waiting for {what}");
 }
 
 // ---------------------------------------------------------------------------
