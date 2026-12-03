@@ -1750,13 +1750,10 @@ async fn zone_methods_send_the_commands_of_the_zone() {
     zone2.volume_up().await.unwrap();
     zone2.select_source(&Source::Game).await.unwrap();
     zone2.power_standby().await.unwrap();
-    wait_until("the commands", || sent_lines(&telnet).len() >= 7).await;
-    let commands: Vec<String> = sent_lines(&telnet)
-        .into_iter()
-        .filter(|line| !is_query_line(line))
-        .collect();
+    // Queries can come between the commands.
+    wait_until("the commands", || commands_sent(&telnet).len() >= 7).await;
     assert_eq!(
-        commands,
+        commands_sent(&telnet),
         [
             "ZMON", "MV435", "MSMOVIE", "Z2MUON", "Z2UP", "Z2GAME", "Z2OFF"
         ]

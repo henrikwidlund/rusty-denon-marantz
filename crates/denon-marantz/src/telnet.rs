@@ -2171,7 +2171,7 @@ impl Worker {
                     let follow_up = self.queries().subwoofer_follow_up();
                     queue.check_answers(Instant::now(), self.config.answer_quiet, follow_up);
                 }
-                () = tokio::time::sleep_until(write_time.unwrap_or_else(Instant::now)), if write_time.is_some() => {
+                () = until(write_time.unwrap_or_else(Instant::now)), if write_time.is_some() => {
                     if let Err(end) = self.write_next(&mut stream, &mut queue, &mut line, shutdown).await {
                         break end;
                     }
@@ -2358,6 +2358,14 @@ impl Worker {
             });
         }
         true
+    }
+}
+
+/// Waits until `time`. Returns at once if the time has come: a tokio timer
+/// waits until the next millisecond, also for a time that has come.
+async fn until(time: Instant) {
+    if time > Instant::now() {
+        tokio::time::sleep_until(time).await;
     }
 }
 
@@ -2994,6 +3002,21 @@ mod tests {
     fn write_next(queue: &mut Queue) {
         let query = queue.background.pop_front().unwrap();
         queue.written(query, Instant::now());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn until_does_not_wait_for_a_time_that_has_come() {
+        // Between two steps of the tokio timer, which waits for the next step.
+        tokio::time::advance(Duration::from_micros(500)).await;
+        let start = Instant::now();
+        until(start).await;
+        assert_eq!(Instant::now(), start);
+        let later = start + Duration::from_millis(50);
+        until(later).await;
+        let woke = Instant::now();
+        assert!(woke >= later && woke < later + Duration::from_millis(2));
+        until(start).await;
+        assert_eq!(Instant::now(), woke);
     }
 
     #[tokio::test(start_paused = true)]
