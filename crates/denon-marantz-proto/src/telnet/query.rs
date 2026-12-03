@@ -836,6 +836,9 @@ pub(crate) fn is_end(rest: &str) -> bool {
 pub enum AnswerShape {
     /// One line. Also for unknown texts, and for queries whose answer can
     /// have several lines that no spec lists, for example `SSVCTZMA ?`.
+    /// Some queries of the specs are here too, for example `SV?`, which has
+    /// two lines (`SVDVD` and `SVON`), and `PSEFF ?`, which has an on or off
+    /// line in some sound modes only, see [`has_on_off_line`].
     Single,
     /// Lines that end with an `END` line, see [`is_list_query`] and
     /// [`is_list_end`]. `CV?` has one line for each channel, and then
@@ -865,6 +868,10 @@ const SUBWOOFER_LEVEL_QUERY: &str = "PSSWL ?";
 /// line too.
 const CHANNEL_VOLUME_QUERY: &str = "CV?";
 
+/// The effect level: one value line, and in some sound modes an on or off
+/// line too.
+const EFFECT_LEVEL_QUERY: &str = "PSEFF ?";
+
 /// Queries whose answer has an on or off line and a value line.
 const ON_OFF_AND_VALUE_QUERIES: [&str; 3] = ["BTTX ?", "CVTTR ?", "PSDIL ?"];
 
@@ -887,12 +894,13 @@ pub fn answer_shape(text: &str) -> AnswerShape {
 /// next to its value lines, with the same text before the first space.
 ///
 /// Examples: `PSSWL ON` next to `PSSWL 49`, and `CVSW ON` next to `CVSW 50`
-/// in the `CV?` list. True for [`AnswerShape::OnOffAndValue`], `PSSWL ?` and
-/// `CV?`. Exact text only, as [`Query::text`] gives it.
+/// in the `CV?` list. True for [`AnswerShape::OnOffAndValue`], `PSSWL ?`,
+/// `CV?` and `PSEFF ?`. Exact text only, as [`Query::text`] gives it.
 #[must_use]
 pub fn has_on_off_line(text: &str) -> bool {
     text == SUBWOOFER_LEVEL_QUERY
         || text == CHANNEL_VOLUME_QUERY
+        || text == EFFECT_LEVEL_QUERY
         || ON_OFF_AND_VALUE_QUERIES.contains(&text)
 }
 
@@ -1421,6 +1429,10 @@ mod tests {
             ("CVTTR ?", OnOffAndValue, true),
             ("PSDIL ?", OnOffAndValue, true),
             ("MV?", Single, false),
+            // The on or off line comes in some sound modes only.
+            ("PSEFF ?", Single, true),
+            // Two lines in the specs: a source, and on or off.
+            ("SV?", Single, false),
             // Several lines that no spec lists.
             ("SSVCTZMA ?", Single, false),
             ("SSSPC ?", Single, false),
@@ -1446,6 +1458,7 @@ mod tests {
         for text in PER_CHANNEL_QUERIES {
             assert!(!ON_OFF_AND_VALUE_QUERIES.contains(&text), "{text}");
         }
+        assert!(QUERIES.iter().any(|entry| entry.text == EFFECT_LEVEL_QUERY));
     }
 
     #[test]

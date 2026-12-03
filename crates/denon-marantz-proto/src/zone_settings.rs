@@ -28,8 +28,9 @@ const _: () = assert!(DEFAULT_QUICK_SELECTS <= MAX_QUICK_SELECT);
 ///
 /// Every zone has the auto standby, the sleep timer, the volume limit, the
 /// power on volume and the mute level. Zone 2 and zone 3 also have the other
-/// settings except the volume display. The main zone also has the volume
-/// display. Any other combination gives [`Error::UnsupportedZone`].
+/// settings except the volume display, and HDMI audio is for zone 2 only.
+/// The main zone also has the volume display. Any other combination gives
+/// [`Error::UnsupportedZone`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ZoneSettingValue {
@@ -61,7 +62,8 @@ pub enum ZoneSettingValue {
     HighPassFilter(bool),
     /// Stereo or mono.
     ChannelMode(ZoneChannelMode),
-    /// Where the HDMI audio is decoded.
+    /// Where the HDMI audio is decoded. Zone 2 only: the specs list no
+    /// command for zone 3.
     HdmiAudio(ZoneHdmiAudio),
     /// Volume limit in whole dB, or none.
     VolumeLimit(Option<Volume>),
@@ -145,7 +147,7 @@ impl ZoneSettingValue {
             Self::ChannelMode(mode) => {
                 let _ = write!(out, "{z}CS{}", mode.code());
             }
-            Self::HdmiAudio(mode) => {
+            Self::HdmiAudio(mode) if matches!(zone, Zone::Zone2) => {
                 let _ = write!(out, "{z}HDA {}", mode.code());
             }
             Self::VolumeLimit(_)
@@ -153,7 +155,8 @@ impl ZoneSettingValue {
             | Self::MuteLevel(_)
             | Self::VolumeMode(_)
             | Self::VolumeDisplay(_) => return self.write_volume_setting(zone, out),
-            Self::AutoStandby(_)
+            Self::HdmiAudio(_)
+            | Self::AutoStandby(_)
             | Self::Sleep(_)
             | Self::QuickSelect(_)
             | Self::StoreQuickSelect(_) => return Err(Error::UnsupportedZone),
@@ -425,6 +428,19 @@ mod tests {
             text(ZoneSettingValue::VolumeLimit(None), Zone::Zone3).unwrap(),
             "SSVCTZ3SLIM OFF"
         );
+    }
+
+    #[test]
+    fn hdmi_audio_is_for_zone_2_only() {
+        for zone in [Zone::Main, Zone::Zone3] {
+            for mode in [ZoneHdmiAudio::Pcm, ZoneHdmiAudio::Through] {
+                assert_eq!(
+                    text(ZoneSettingValue::HdmiAudio(mode), zone),
+                    Err(Error::UnsupportedZone),
+                    "{zone:?} {mode:?}"
+                );
+            }
+        }
     }
 
     #[test]

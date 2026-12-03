@@ -642,8 +642,14 @@ have not run on a receiver:
 - Texts that other receivers use, from the protocol specifications only: the
   subwoofer on and off as `CVSW ON` and `CVSW OFF` (some stereo receivers),
   MDAX medium as `PSMDAX MID` and `PSMDAX MED`, subwoofer level adjust
-  (`PSSWL ON` and `PSSWL OFF`), the delay time steps of `PSDEL`, and the
-  station name query `TFANNAME?` on Marantz receivers.
+  (`PSSWL ON` and `PSSWL OFF`), and the delay time steps of `PSDEL`.
+- The station name query on Marantz receivers. The Marantz specification of
+  2022 lists `TPANNAME?` for the CINEMA 60 and CINEMA 70s (Europe and
+  Australia models). The library sends `TFANNAME?` to both brands and reads
+  both answers. Not tested on a Marantz receiver.
+- Auto lip sync on Marantz receivers. The Marantz specifications label
+  `SSHOSALS ON` as "auto lip sync disable" and `SSHOSALS OFF` as "enable". The
+  library treats `ON` as on. Not tested on a Marantz receiver.
 - `CV?` after a `PSSWR ?` without an answer, and in place of an absent
   `PSSWR ?`. It is tested with fake receivers only: the AVC-A10H answers
   `PSSWR ?`.

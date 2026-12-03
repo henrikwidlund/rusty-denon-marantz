@@ -52,7 +52,7 @@
 //! sound-mode-entry CATEGORY/NAME (MOV, MUS, GAM or PUR, from the list of the receiver), sound-mode-next, sound-mode-previous, auto-standby CODE (OFF, 15M, 30M, 60M, 2H, 4H, 8H),
 //! sleep off or MINUTES, zone-bass DB, zone-bass-up, zone-bass-down, zone-treble DB, zone-treble-up,
 //! zone-treble-down, zone-left DB, zone-left-up, zone-left-down, zone-right DB, zone-right-up,
-//! zone-right-down, zone-hpf on or off, zone-channel ST or MONO, zone-hdmi-audio THR or PCM,
+//! zone-right-down, zone-hpf on or off, zone-channel ST or MONO, zone-hdmi-audio THR or PCM (zone 2 only),
 //! volume-limit DB or off, power-on-volume muted, last or DB, mute-level CODE (MUT, 040, 060),
 //! volume-mode variable or DB, volume-display REL or ABS (main zone only; the other zone
 //! commands are for --zone 2 and --zone 3, volume-limit, power-on-volume and mute-level work for all),
@@ -66,7 +66,7 @@
 //! hd-preset-up, hd-preset-down, hd-preset N, hd-store N, hd-preset-numbered N, hd-store-numbered N (N is 1 to 56),
 //! hd-frequency HUNDREDTHS or HUNDREDTHS:CHANNEL (8750 is 87.50 MHz, 105000 is 1050 kHz),
 //! hd-request (asks for the HD Radio state), tuner-presets (asks for the preset names),
-//! tuner-preset-off (North America models only), dab-drc CODE (ONE, HLF, OFF), dab-order CODE (ALP or MLT),
+//! tuner-preset-off (not on all models), dab-drc CODE (ONE, HLF, OFF), dab-order CODE (ALP or MLT),
 //! dab-request (asks for the DAB state),
 //! video-mode CODE (AUTO, GAME, MOVI, BYP), hdmi-output CODE (MONIAUTO, MONI1, MONI2),
 //! hdmi-audio CODE (AMP or TV), aspect CODE (NRM or FUL), vertical-stretch on or off,

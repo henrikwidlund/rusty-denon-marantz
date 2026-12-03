@@ -103,7 +103,7 @@ impl SpecFeature {
             Self::SurroundBackMode => D13,
             Self::DynamicCompression | Self::SourceMenu => M13,
             Self::AutoFlagDetect => 0,
-            Self::CenterGain => M13 | S15,
+            Self::CenterGain => D13 | M13 | S15,
             Self::CenterLevel => CURRENT,
             Self::DialogLevel => S15 | CURRENT,
             Self::SevenOneIn => M13 | S15 | CURRENT,
@@ -332,7 +332,7 @@ mod tests {
             (F::EffectSpeakersOff, [true, true, false, false, false]),
             (F::DialogLevel, [false, false, true, true, true]),
             (F::SevenOneIn, [false, true, true, true, true]),
-            (F::CenterGain, [false, true, true, true, false]),
+            (F::CenterGain, [true, true, true, true, false]),
             (F::CenterLevel, [false, false, false, false, true]),
         ];
         assert_eq!(rows.len(), SpecFeature::ALL.len());
@@ -354,7 +354,7 @@ mod tests {
             ("PSMODE:MUSIC", Some(F::ProLogicMode)),
             ("PSSB:ON", Some(F::SurroundBackMode)),
             ("PSFH:ON", Some(F::FrontHeight)),
-            ("PSSTW 10", Some(F::AudysseyDsx)),
+            ("PSSTW 50", Some(F::AudysseyDsx)),
             ("PSSP:OFF", Some(F::EffectSpeakersOff)),
             ("PSSP:FH", None),
             ("PSSPV ON", None),
@@ -384,7 +384,7 @@ mod tests {
         assert!(G::Current.allows("XX ?"));
         assert!(G::Current.allows("PSPAN ?"));
         assert!(!G::Current.allows("PSCEG ?"));
-        assert!(!G::Denon2013.allows("PSCEG ?"));
+        assert!(G::Denon2013.allows("PSCEG ?"));
         assert!(G::Current.allows("PSCLV ?"));
         assert!(!G::Denon2015.allows("PSCLV ?"));
         assert!(G::Denon2015.allows("PSCEG ?"));

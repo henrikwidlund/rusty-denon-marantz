@@ -107,8 +107,8 @@ pub enum VideoSettingValue {
     HdmiAudio(HdmiAudioDecode),
     /// Sets the aspect ratio. Receivers up to about 2020 only.
     AspectRatio(AspectRatio),
-    /// Turns the vertical stretch on (`true`) or off (`false`). Older receivers
-    /// and the AVR-X8500H only.
+    /// Turns the vertical stretch on (`true`) or off (`false`). Older
+    /// receivers, the AVR-X8500H and X8500HA, and the Marantz AV8805 only.
     VerticalStretch(bool),
     /// Sets the resolution of the analog to HDMI conversion. Receivers up to
     /// about 2020 only.

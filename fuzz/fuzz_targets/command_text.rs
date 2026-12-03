@@ -1,8 +1,8 @@
 //! Commands with text from a caller: the line must have one end only and is
-//! never longer than `MAX_LINE_LEN`. The
-//! settings parts and the query and spec lookups of each line must not panic.
-//! The sound mode rule for the text as a sound mode must not panic.
-//! A source read from the text must have the text as a name.
+//! never longer than `MAX_LINE_LEN`. A source select of the main zone never
+//! writes `SISOURCE`. The settings parts and the query and spec lookups of
+//! each line must not panic. The sound mode rule for the text as a sound mode
+//! must not panic. A source read from the text must have the text as a name.
 #![no_main]
 
 use denon_marantz_proto::appcommand::settings_parts_of_command;
@@ -43,6 +43,9 @@ fuzz_target!(|text: &str| {
                     assert!(out.ends_with('\r'));
                     assert!(out.len() <= MAX_LINE_LEN, "{out:?}");
                     assert_eq!(out.matches(['\r', '\n']).count(), 1, "{out:?}");
+                    let main_select =
+                        matches!((zone, command), (Zone::Main, Command::SelectSource(_)));
+                    assert!(!main_select || out != "SISOURCE\r", "{command:?}");
                     let _ = settings_parts_of_command(&out, brand);
                     let _ = query_for_command(&out);
                     let _ = spec_feature_of_line(&out);

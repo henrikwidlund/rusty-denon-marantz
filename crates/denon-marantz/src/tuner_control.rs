@@ -84,7 +84,8 @@ impl<'a> TunerControl<'a> {
         self.send(TunerCommand::PresetDown).await
     }
 
-    /// Leaves the preset. North America models only.
+    /// Leaves the preset. Not on all models, see
+    /// [`TunerCommand::PresetOff`].
     ///
     /// # Errors
     ///

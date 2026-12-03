@@ -44,12 +44,12 @@ macro_rules! steps {
 /// Controls one zone of a receiver. Get it from [`Avr::zone`].
 ///
 /// The methods for bass, treble, channel levels, high pass filter, channel
-/// mode, HDMI audio and the volume mode are for zone 2 and zone 3. The main
-/// zone has [`Avr::tone`] for bass and treble. The volume display is for the
-/// main zone. The volume limit, the power on volume and the mute level work
-/// for all zones, and so do the auto standby and the sleep timer. A method
-/// that the zone does not have sends nothing and
-/// returns [`Error::Unsupported`]. A number outside the range, or outside
+/// mode and the volume mode are for zone 2 and zone 3. HDMI audio is for
+/// zone 2 only. The main zone has [`Avr::tone`] for bass and treble. The
+/// volume display is for the main zone. The volume limit, the power on
+/// volume and the mute level work for all zones, and so do the auto standby
+/// and the sleep timer. A method that the zone does not have sends nothing
+/// and returns [`Error::Unsupported`]. A number outside the range, or outside
 /// a range that the receiver lists ([`Info::ranges`](crate::Info::ranges)),
 /// gives [`Error::NumberOutOfRange`], and nothing is sent. A listed step is
 /// checked too. Each volume (limit, power on, fixed) is checked against the
@@ -149,8 +149,10 @@ impl<'a> ZoneControl<'a> {
     /// # Errors
     ///
     /// Returns [`Error::InvalidCommand`] for a source without a telnet name,
-    /// see [`Source::select_text`], or for a [`Source::Other`] whose text is
-    /// empty or has a control character. See also [`ZoneControl`].
+    /// see [`Source::select_text`], for a source with the select text
+    /// `SOURCE` ([`Source::MainSource`]) in the main zone, or for a
+    /// [`Source::Other`] whose text is empty or has a control character. See
+    /// also [`ZoneControl`].
     pub async fn select_source(&self, source: &Source) -> Result<(), Error> {
         self.send(Command::SelectSource(source)).await
     }
@@ -324,7 +326,7 @@ impl<'a> ZoneControl<'a> {
         set_right_level(i8) => RightLevel, "the level of the right channel in whole dB, from -12 to 12. Zone 2 and zone 3 only";
         set_high_pass_filter(bool) => HighPassFilter, "the high pass filter on (`true`) or off (`false`). Zone 2 and zone 3 only";
         set_channel_mode(ZoneChannelMode) => ChannelMode, "stereo or mono. Zone 2 and zone 3 only";
-        set_hdmi_audio(ZoneHdmiAudio) => HdmiAudio, "where the HDMI audio is decoded. Zone 2 and zone 3 only";
+        set_hdmi_audio(ZoneHdmiAudio) => HdmiAudio, "where the HDMI audio is decoded. Zone 2 only";
         set_volume_limit(Option<Volume>) => VolumeLimit, "the volume limit in whole dB, or none with `None`. A half step is refused. A limit below the volume lowers the volume";
         set_power_on_volume(PowerOnVolume) => PowerOnVolume, "the volume that the zone has when it is switched on. A level must be a whole dB";
         set_mute_level(MuteLevel) => MuteLevel, "the mute level";

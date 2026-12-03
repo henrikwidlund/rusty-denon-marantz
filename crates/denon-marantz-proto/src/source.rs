@@ -133,11 +133,11 @@ sources! {
     /// `SIRIUSXM`. That it reports what plays is not proven by a spec or a
     /// capture.
     SiriusXm => Some("SIRIUSXM"), "SIRIUSXM", [], NET;
-    /// `SOURCE`: the source of the main zone, for zone 2 and zone 3. It
-    /// means nothing for the main zone. For the recording output it is the
+    /// `SOURCE`: the source of the main zone, for zone 2 and zone 3. The
+    /// main zone cannot select it. For the recording output it is the
     /// same as [`Command::RecordSourceOff`](crate::telnet::Command::RecordSourceOff).
-    /// For video select on older Marantz receivers it is the video of the
-    /// selected source.
+    /// For video select on older Denon and Marantz receivers it is the video
+    /// of the selected source.
     MainSource => Some("SOURCE"), "SOURCE", [], NONE;
     /// `LASTFM`. That it reports what plays is not proven by a spec or a
     /// capture.

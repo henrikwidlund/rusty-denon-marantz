@@ -521,7 +521,7 @@ code_enum! {
 }
 
 code_enum! {
-    /// HDMI audio of zone 2 or 3.
+    /// HDMI audio of a zone. Read for zone 2 or 3, set for zone 2 only.
     pub enum ZoneHdmiAudio {
         Through = "THR", "Through";
         Pcm = "PCM", "PCM";

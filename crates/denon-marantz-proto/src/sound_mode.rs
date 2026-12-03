@@ -39,7 +39,7 @@ code_enum! {
 /// a Dolby or DTS decoder, the upmixer or virtualizer decides. MPEG modes with
 /// neither are in the Dolby group. The music, cinema and game forms of these
 /// modes are in the Music, Movie and Game groups.
-static RAW_MODES: [(&str, SoundModeGroup); 221] = [
+static RAW_MODES: [(&str, SoundModeGroup); 226] = [
     ("MUSIC", SoundModeGroup::Music),
     ("AAC+NEO:X M", SoundModeGroup::Music),
     ("AAC+PL2X M", SoundModeGroup::Music),
@@ -65,6 +65,8 @@ static RAW_MODES: [(&str, SoundModeGroup); 221] = [
     ("DTS+PL2X M", SoundModeGroup::Music),
     ("M CH IN+NEO:X M", SoundModeGroup::Music),
     ("M CH IN+PL2X M", SoundModeGroup::Music),
+    ("NEO:6 M DSX", SoundModeGroup::Music),
+    ("PL2 M DSX", SoundModeGroup::Music),
     ("PLII MUSIC", SoundModeGroup::Music),
     ("PLIIX MUSIC", SoundModeGroup::Music),
     ("MOVIE", SoundModeGroup::Movie),
@@ -94,6 +96,7 @@ static RAW_MODES: [(&str, SoundModeGroup); 221] = [
     ("DTS+PL2X C", SoundModeGroup::Movie),
     ("M CH IN+NEO:X C", SoundModeGroup::Movie),
     ("M CH IN+PL2X C", SoundModeGroup::Movie),
+    ("NEO:6 C DSX", SoundModeGroup::Movie),
     ("PL2 C DSX", SoundModeGroup::Movie),
     ("PLII CINEMA", SoundModeGroup::Movie),
     ("PLII MOVIE", SoundModeGroup::Movie),
@@ -114,6 +117,7 @@ static RAW_MODES: [(&str, SoundModeGroup); 221] = [
     ("DTS NEO:X G", SoundModeGroup::Game),
     ("DTS+NEO:X G", SoundModeGroup::Game),
     ("M CH IN+NEO:X G", SoundModeGroup::Game),
+    ("PL2 G DSX", SoundModeGroup::Game),
     ("PLII GAME", SoundModeGroup::Game),
     ("AUTO", SoundModeGroup::Auto),
     ("STANDARD", SoundModeGroup::Standard),
@@ -202,6 +206,7 @@ static RAW_MODES: [(&str, SoundModeGroup); 221] = [
     ("MPEG4 AAC", SoundModeGroup::DolbyDigital),
     ("MULTI IN + DOLBY SURROUND", SoundModeGroup::DolbyDigital),
     ("MULTI IN + DSUR", SoundModeGroup::DolbyDigital),
+    ("PL DSX", SoundModeGroup::DolbyDigital),
     ("STANDARD(DOLBY)", SoundModeGroup::DolbyDigital),
     ("AAC+NEURAL:X", SoundModeGroup::DtsSurround),
     ("AAC+VIRTUAL:X", SoundModeGroup::DtsSurround),
@@ -526,6 +531,7 @@ mod tests {
             "DIRECT",
             "VIRTUAL",
             "MUSIC",
+            "PL DSX",
         ] {
             assert_eq!(answered(Some(mode)), [Q::CenterSpread], "{mode}");
         }
@@ -546,12 +552,18 @@ mod tests {
                 "{mode}"
             );
         }
-        for mode in ["DOLBY PL2 M", "PLIIX MUSIC", "dolby plii ms", "DTS+PL2X M"] {
+        for mode in [
+            "DOLBY PL2 M",
+            "PLIIX MUSIC",
+            "dolby plii ms",
+            "DTS+PL2X M",
+            "PL2 M DSX",
+        ] {
             let mut expected = music.to_vec();
             expected.push(Q::CenterSpread);
             assert_eq!(answered(Some(mode)), expected, "{mode}");
         }
-        for mode in ["DTS NEO:6 M", "DTS NEO:6 MUSIC"] {
+        for mode in ["DTS NEO:6 M", "DTS NEO:6 MUSIC", "NEO:6 M DSX"] {
             assert_eq!(
                 answered(Some(mode)),
                 [Q::CenterImage, Q::CenterSpread],
@@ -566,7 +578,14 @@ mod tests {
             );
         }
         // Movie and game modes of the same decoders do not use the settings.
-        for mode in ["DOLBY PL2 C", "DTS NEO:6 C", "DTS NEO:X G"] {
+        for mode in [
+            "DOLBY PL2 C",
+            "DTS NEO:6 C",
+            "DTS NEO:X G",
+            "PL2 C DSX",
+            "PL2 G DSX",
+            "NEO:6 C DSX",
+        ] {
             assert_eq!(answered(Some(mode)), [Q::CenterSpread], "{mode}");
         }
     }
@@ -639,6 +658,12 @@ mod tests {
         assert_eq!(G::from_raw("PURE_DIRECT"), Some(G::PureDirect));
         assert_eq!(G::from_raw("MULTI_CH_STEREO"), Some(G::McHStereo));
         assert_eq!(G::from_raw("PL2 C DSX"), Some(G::Movie));
+        assert_eq!(G::from_raw("PL2 M DSX"), Some(G::Music));
+        assert_eq!(G::from_raw("PL2 G DSX"), Some(G::Game));
+        assert_eq!(G::from_raw("NEO:6 C DSX"), Some(G::Movie));
+        assert_eq!(G::from_raw("NEO:6 M DSX"), Some(G::Music));
+        assert_eq!(G::from_raw("PL DSX"), Some(G::DolbyDigital));
+        assert_eq!(G::from_raw("AUDYSSEY DSX"), None);
         assert_eq!(G::from_raw("STEREO"), Some(G::Stereo));
         assert_eq!(G::from_raw("AAC+NEURAL:X"), Some(G::DtsSurround));
         assert_eq!(G::from_raw("NEURAL"), Some(G::DtsSurround));

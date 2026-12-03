@@ -14,6 +14,8 @@ const MAX_ADJUST: i8 = 50;
 
 /// The picture settings of a receiver. A value is `None` until the receiver
 /// reports it. A receiver only reports the settings that it has.
+///
+/// For the values of older receivers, see [`PictureSettingValue`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PictureSettings {
     /// Picture mode.
@@ -69,6 +71,10 @@ impl PictureSettings {
 }
 
 /// A picture setting with the value to set.
+///
+/// Contrast, brightness and saturation are read and written as the specs
+/// from 2014 on give them. Receivers up to about 2013 use two-digit values
+/// with other ranges. They are not supported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PictureSettingValue {

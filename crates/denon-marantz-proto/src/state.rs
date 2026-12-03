@@ -235,7 +235,8 @@ pub struct ZoneState {
     pub high_pass_filter: Option<bool>,
     /// Stereo or mono. Telnet reports it for zone 2 and 3 when it changes.
     pub channel_mode: Option<ZoneChannelMode>,
-    /// HDMI audio of zone 2 and 3. Telnet reports it when it changes.
+    /// HDMI audio of zone 2 and 3. Telnet reports it when it changes. It can
+    /// be set for zone 2 only.
     pub hdmi_audio: Option<ZoneHdmiAudio>,
     /// The quick select of the zone, from 1 to [`MAX_QUICK_SELECT`], or 0 for
     /// none. A Marantz receiver calls it smart select. Telnet reports it.
@@ -429,8 +430,8 @@ pub struct DeviceState {
     /// selected source. Telnet reports it.
     pub video_select: Option<bool>,
     /// The source of the video when video select is on. Telnet reports it.
-    /// `None` when an older Marantz receiver reports `SOURCE`: the video of
-    /// the selected source.
+    /// `None` when an older Denon or Marantz receiver reports `SOURCE`: the
+    /// video of the selected source.
     pub video_select_source: Option<Source>,
     /// Each trigger output is on. The first is trigger 1. Telnet reports them.
     pub triggers: [Option<bool>; 3],
@@ -1268,8 +1269,8 @@ impl State {
     }
 
     /// Applies an `SV` event: `ON`, `OFF` or a source, for example `DVD`.
-    /// Older Marantz receivers send `SOURCE`: the video of the selected
-    /// source, so no video select source.
+    /// Older Denon and Marantz receivers send `SOURCE`: the video of the
+    /// selected source, so no video select source.
     fn apply_video_select(&mut self, parameter: &str) -> Option<Change> {
         let parameter = parameter.trim();
         if let Some(on) = on_off(parameter) {
@@ -2099,6 +2100,7 @@ mod tests {
             Command::SoundModePrevious,
             Command::DevicePowerOn,
             Command::SelectSource(&source),
+            Command::SelectSource(&Source::MainSource),
         ];
         for command in queries.map(Command::Raw).iter().chain(&commands) {
             assert_eq!(
@@ -3261,12 +3263,14 @@ mod tests {
         assert_eq!(apply(&mut state, "SVGAME2"), changed());
         assert_eq!(state.device().video_select, Some(true));
         assert_eq!(state.device().video_select_source, Some(src("GAME2")));
-        // Older Marantz receivers: the video of the selected source.
+        // Older Denon and Marantz receivers: the video of the selected source.
         assert_eq!(apply(&mut state, "SVSOURCE"), changed());
         assert_eq!(state.device().video_select_source, None);
         assert_eq!(apply(&mut state, "SVSOURCE"), None);
         assert_eq!(apply(&mut state, "SVsource"), None);
-        // The two telnet names of internet radio are one input.
+        // The two telnet names of internet radio are one input. No spec lists
+        // them as `SV` values. They are used here because no other pair of
+        // names is one input.
         assert!(apply(&mut state, "SVIRP").is_some());
         assert_eq!(apply(&mut state, "SVIRADIO"), None);
         for line in ["SV?", "SVLAST"] {

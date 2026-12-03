@@ -53,7 +53,9 @@ pub enum Command<'a> {
     /// Mutes (`true`) or unmutes (`false`).
     Mute(bool),
     /// Selects a source. Returns [`Error::NoTelnetSource`] for a source
-    /// without a telnet name, see [`Source::select_text`].
+    /// without a telnet name, see [`Source::select_text`], and for a source
+    /// with the select text `SOURCE` ([`Source::MainSource`]) in the main
+    /// zone.
     SelectSource(&'a Source),
     /// Selects a sound mode by name, for example `MOVIE`.
     SelectSoundMode(&'a str),
@@ -64,13 +66,15 @@ pub enum Command<'a> {
     /// Turns the all zone stereo mode on (`true`) or off (`false`).
     AllZoneStereo(bool),
     /// Turns video select on and takes the video from a source. Returns
-    /// [`Error::NoTelnetSource`] as [`Command::SelectSource`] does.
+    /// [`Error::NoTelnetSource`] for a source without a telnet name, see
+    /// [`Source::select_text`].
     VideoSelectSource(&'a Source),
     /// Turns video select on with the video source from before (`SVLAST`).
+    /// Receivers from about 2022 only.
     VideoSelectLast,
     /// Selects the source for the recording output (REC SELECT). Returns
-    /// [`Error::NoTelnetSource`] as [`Command::SelectSource`] does. Older
-    /// receivers only.
+    /// [`Error::NoTelnetSource`] for a source without a telnet name, see
+    /// [`Source::select_text`]. Older receivers only.
     RecordSource(&'a Source),
     /// Ends REC SELECT: the recording output takes the selected source
     /// (`SRSOURCE`). Older receivers only.
@@ -191,10 +195,12 @@ impl Command<'_> {
     /// Returns [`Error::InvalidCommandText`] if text in the command is empty
     /// or has a control character, or if the line is longer than
     /// [`MAX_LINE_LEN`]. Returns [`Error::NoTelnetSource`] for a source
-    /// without a telnet name, [`Error::ValueOutOfRange`] for a value that the
-    /// receiver does not accept, [`Error::UnsupportedKey`] for a remote key
-    /// that the brand or the zone does not have, and
-    /// [`Error::UnsupportedZone`] for a setting that the zone does not have.
+    /// without a telnet name and for the select text `SOURCE`
+    /// ([`Source::MainSource`]) as the source of the main zone,
+    /// [`Error::ValueOutOfRange`] for a value that the receiver does not
+    /// accept, [`Error::UnsupportedKey`] for a remote key that the brand or
+    /// the zone does not have, and [`Error::UnsupportedZone`] for a setting
+    /// that the zone does not have.
     pub fn write_line(&self, brand: Brand, zone: Zone, out: &mut String) -> Result<(), Error> {
         let start = out.len();
         let mut result = self.write(brand, zone, out);
@@ -225,7 +231,7 @@ impl Command<'_> {
             }
             Self::Mute(true) => push_zone(out, zone, "", "MUON"),
             Self::Mute(false) => push_zone(out, zone, "", "MUOFF"),
-            Self::SelectSource(source) => push_source(out, zone_prefix(zone, "SI"), source)?,
+            Self::SelectSource(source) => push_zone_source(out, zone, source)?,
             Self::SelectSoundMode(name) => push_name(out, "MS", name)?,
             Self::SoundModeNext => out.push_str("MSRIGHT"),
             Self::SoundModePrevious => out.push_str("MSLEFT"),
@@ -376,6 +382,16 @@ fn push_source(out: &mut String, prefix: &str, source: &Source) -> Result<(), Er
         prefix,
         source.select_text().ok_or(Error::NoTelnetSource)?,
     )
+}
+
+/// Writes the source select of a zone. The main zone has no `SOURCE`: any
+/// source with this select text is refused there.
+fn push_zone_source(out: &mut String, zone: Zone, source: &Source) -> Result<(), Error> {
+    let text = source.select_text().ok_or(Error::NoTelnetSource)?;
+    if matches!(zone, Zone::Main) && Some(text) == Source::MainSource.telnet_name() {
+        return Err(Error::NoTelnetSource);
+    }
+    push_name(out, zone_prefix(zone, "SI"), text)
 }
 
 fn check_text(text: &str) -> Result<(), Error> {
@@ -708,6 +724,42 @@ mod tests {
             assert!(error.is_invalid_input());
             assert_eq!(out, "KEEP");
         }
+    }
+
+    #[test]
+    fn the_main_zone_refuses_the_main_source() {
+        // The select text decides, also for `Source::Other`.
+        let other = Source::Other("SOURCE".into());
+        for source in [&Source::MainSource, &other] {
+            for brand in [Brand::Denon, Brand::Marantz] {
+                let mut out = String::from("KEEP");
+                let error = Command::SelectSource(source)
+                    .write_line(brand, Zone::Main, &mut out)
+                    .unwrap_err();
+                assert_eq!(error, Error::NoTelnetSource, "{source:?} {brand:?}");
+                assert_eq!(out, "KEEP");
+            }
+        }
+        assert_eq!(
+            line(Command::SelectSource(&other), Zone::Zone2),
+            "Z2SOURCE\r"
+        );
+        assert_eq!(
+            line(Command::SelectSource(&Source::MainSource), Zone::Zone2),
+            "Z2SOURCE\r"
+        );
+        assert_eq!(
+            line(Command::SelectSource(&Source::MainSource), Zone::Zone3),
+            "Z3SOURCE\r"
+        );
+        assert_eq!(
+            line(Command::VideoSelectSource(&Source::MainSource), Zone::Main),
+            "SVSOURCE\r"
+        );
+        assert_eq!(
+            line(Command::RecordSource(&Source::MainSource), Zone::Main),
+            "SRSOURCE\r"
+        );
     }
 
     #[test]

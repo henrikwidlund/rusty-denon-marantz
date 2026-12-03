@@ -491,7 +491,7 @@ pub enum SoundSettingValue {
     /// form, see [`SoundSettings::subwoofer_value`].
     SubwooferCv(bool),
     /// Subwoofer level adjust on or off. The subwoofer levels apply only when
-    /// it is on.
+    /// it is on. Receivers of about 2014 to 2017 only.
     SubwooferLevelAdjust(bool),
     /// Level of a subwoofer. `number` is 1 to 4.
     SubwooferLevel {

@@ -82,9 +82,9 @@ impl<'a> VideoControl<'a> {
 
     picture_setters! {
         set_picture_mode(PictureMode) => Mode, "the picture mode";
-        set_contrast(i8) => Contrast, "the contrast, from -50 to +50";
-        set_brightness(i8) => Brightness, "the brightness, from -50 to +50";
-        set_saturation(i8) => Saturation, "the saturation, from -50 to +50";
+        set_contrast(i8) => Contrast, "the contrast, from -50 to +50, see [`PictureSettingValue`]";
+        set_brightness(i8) => Brightness, "the brightness, from -50 to +50, see [`PictureSettingValue`]";
+        set_saturation(i8) => Saturation, "the saturation, from -50 to +50, see [`PictureSettingValue`]";
         set_noise_reduction(NoiseReduction) => NoiseReduction, "the noise reduction";
         set_enhancer(u8) => Enhancer, "the enhancer, from 0 to 12";
     }

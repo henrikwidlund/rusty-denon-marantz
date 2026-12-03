@@ -22,8 +22,11 @@ pub const HD_RADIO_QUERIES: [&str; 4] = ["HD?", "TFHD?", "TPHD?", "TMHD?"];
 /// the station order. Only DAB models answer them.
 pub const DAB_QUERIES: [&str; 3] = ["DA ?", "DADRC ?", "DAODR ?"];
 
-/// Query for the RDS name of the station, for both brands. The receiver
-/// answers `TFANNAME`. Some specs also show `TPANNAME`, which is read too.
+/// Query for the RDS name of the station, sent to both brands. The answers
+/// `TFANNAME` and `TPANNAME` are both read.
+///
+/// The Marantz spec of 2022 lists `TPANNAME?` for the CINEMA 60 and CINEMA
+/// 70s (Europe and Australia models). Not tested on a Marantz receiver.
 pub const STATION_NAME_QUERY: &str = "TFANNAME?";
 
 /// Query for the names and frequencies of the tuner presets. The answers
@@ -566,7 +569,9 @@ pub enum TunerCommand {
     PresetUp,
     /// Goes to the previous preset.
     PresetDown,
-    /// Leaves the preset. North America models only.
+    /// Leaves the preset. Not on all models: the Denon spec of 2024 lists it
+    /// for North America models only, older specs also for other models,
+    /// some of them only outside Europe and Australia.
     PresetOff,
     /// Goes to a preset, from 1 to 56.
     Preset(u8),

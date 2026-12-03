@@ -170,8 +170,11 @@ pub enum Error {
     #[error("command text is empty, too long or contains a control character")]
     InvalidCommandText,
     /// The source has no known telnet name, so it cannot be selected on
-    /// telnet, for example [`Source::AirPlay`](crate::Source::AirPlay).
-    #[error("the source has no telnet name")]
+    /// telnet, for example [`Source::AirPlay`](crate::Source::AirPlay). Or
+    /// the telnet text of the source is `SOURCE`, as for
+    /// [`Source::MainSource`](crate::Source::MainSource), and the zone is the
+    /// main zone.
+    #[error("the source cannot be selected over telnet in this zone")]
     NoTelnetSource,
     /// A value for a command is not valid: a number outside the range that
     /// the receiver accepts or between its steps, or a volume with a half dB
