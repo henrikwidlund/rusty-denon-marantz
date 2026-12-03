@@ -188,7 +188,8 @@ impl std::fmt::Display for End {
     }
 }
 
-/// Sets the status to disconnected when the task ends, also if it is aborted.
+/// Sets the status to disconnected when the task ends, also if the runtime
+/// drops the task.
 struct StatusGuard(Shared);
 
 impl Drop for StatusGuard {

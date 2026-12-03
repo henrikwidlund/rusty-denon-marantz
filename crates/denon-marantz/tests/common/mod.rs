@@ -879,6 +879,7 @@ pub(crate) struct FakeTelnet {
     pub(crate) port: u16,
     connections: Arc<AtomicUsize>,
     closed_by_client: Arc<AtomicUsize>,
+    client_closes: Arc<ClientCloses>,
     received: Arc<Mutex<Vec<u8>>>,
     control: Arc<Mutex<Option<mpsc::UnboundedSender<Control>>>>,
     /// Commands that came before the first connection was accepted.
@@ -898,13 +899,15 @@ impl FakeTelnet {
             port,
             connections: Arc::new(AtomicUsize::new(0)),
             closed_by_client: Arc::new(AtomicUsize::new(0)),
+            client_closes: Arc::default(),
             received: Arc::new(Mutex::new(Vec::new())),
             control: Arc::new(Mutex::new(None)),
             backlog: Arc::new(Mutex::new(Vec::new())),
         };
-        let (connections, closed, received, control, backlog) = (
+        let (connections, closed, client_closes, received, control, backlog) = (
             fake.connections.clone(),
             fake.closed_by_client.clone(),
+            fake.client_closes.clone(),
             fake.received.clone(),
             fake.control.clone(),
             fake.backlog.clone(),
@@ -928,6 +931,7 @@ impl FakeTelnet {
                     commands,
                     received.clone(),
                     closed.clone(),
+                    client_closes.clone(),
                 ));
             }
         });
@@ -958,9 +962,24 @@ impl FakeTelnet {
         self.connections.load(Ordering::SeqCst)
     }
 
-    /// Connections that the client closed before this side did.
+    /// Connections that the client closed before this side did. A close
+    /// counts when [`client_waits_for_close`] ends. A failed write to the
+    /// client counts too.
     pub(crate) fn closed_by_client(&self) -> usize {
         self.closed_by_client.load(Ordering::SeqCst)
+    }
+
+    /// Connections that the client closed gracefully, see
+    /// [`client_waits_for_close`].
+    pub(crate) fn graceful(&self) -> usize {
+        self.client_closes.graceful.load(Ordering::SeqCst)
+    }
+
+    /// Lets the client close connections without a graceful close.
+    pub(crate) fn allow_plain_close(&self) {
+        self.client_closes
+            .plain_allowed
+            .store(true, Ordering::SeqCst);
     }
 
     /// Everything that the client sent, as text.
@@ -992,17 +1011,63 @@ pub(crate) fn count_lines(sent: &[&str], query: &str) -> usize {
     sent.iter().filter(|line| **line == query).count()
 }
 
+impl Drop for FakeTelnet {
+    fn drop(&mut self) {
+        self.client_closes.check();
+    }
+}
+
+/// How the client closed the connections. A fake panics when it is dropped
+/// after a close that was not graceful, unless the test allows it. Closes
+/// that end after the fake is dropped are not checked; a test waits for them
+/// to check them. Each clone of a [`FakeTelnet`] checks when it is dropped.
+#[derive(Default)]
+struct ClientCloses {
+    graceful: AtomicUsize,
+    plain: AtomicUsize,
+    plain_allowed: AtomicBool,
+}
+
+impl ClientCloses {
+    /// Counts a close by the client, see [`client_waits_for_close`].
+    fn add(&self, graceful: bool) {
+        let count = if graceful {
+            &self.graceful
+        } else {
+            &self.plain
+        };
+        count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Panics if a close was not graceful and the test does not allow it.
+    fn check(&self) {
+        let plain = self.plain.load(Ordering::SeqCst);
+        let allowed = self.plain_allowed.load(Ordering::SeqCst) || std::thread::panicking();
+        assert!(
+            plain == 0 || allowed,
+            "the client closed {plain} connection(s) without a graceful close"
+        );
+    }
+}
+
 async fn serve_telnet(
     mut socket: TcpStream,
     mut control: mpsc::UnboundedReceiver<Control>,
     received: Arc<Mutex<Vec<u8>>>,
     closed_by_client: Arc<AtomicUsize>,
+    client_closes: Arc<ClientCloses>,
 ) {
     let mut buffer = [0_u8; 1024];
     loop {
         tokio::select! {
             read = socket.read(&mut buffer) => match read {
-                Ok(0) | Err(_) => {
+                Ok(0) => {
+                    client_closes.add(client_waits_for_close(&mut socket).await);
+                    closed_by_client.fetch_add(1, Ordering::SeqCst);
+                    return;
+                }
+                Err(_) => {
+                    client_closes.add(false);
                     closed_by_client.fetch_add(1, Ordering::SeqCst);
                     return;
                 }
@@ -1011,6 +1076,8 @@ async fn serve_telnet(
             command = control.recv() => match command {
                 Some(Control::Send(bytes)) => {
                     if socket.write_all(&bytes).await.is_err() {
+                        client_closes.add(false);
+                        closed_by_client.fetch_add(1, Ordering::SeqCst);
                         return;
                     }
                 }
@@ -1040,6 +1107,20 @@ async fn close_gracefully(mut socket: TcpStream, received: &Mutex<Vec<u8>>) {
         }
     })
     .await;
+}
+
+/// True if the client keeps reading after the end of its stream, as a
+/// graceful close does. The fake writes three times, 50 ms apart. A socket
+/// that the client closes answers the next write with a reset, so a later
+/// write fails. A close in the last 50 ms is not seen.
+async fn client_waits_for_close(socket: &mut TcpStream) -> bool {
+    for _ in 0..2 {
+        if socket.write_all(b"\r").await.is_err() {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    socket.write_all(b"\r").await.is_ok()
 }
 
 /// How long [`close_gracefully`] waits for the client to close.

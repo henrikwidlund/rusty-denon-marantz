@@ -63,6 +63,44 @@ async fn connect_reads_the_players_and_their_state() {
 }
 
 #[tokio::test]
+async fn a_drop_closes_both_connections_gracefully() {
+    let fake = Fake::start(from_data).await;
+    let heos = connect(&fake).await;
+    drop(heos);
+    wait_until(|| fake.closed() == 2).await;
+    assert_eq!(fake.graceful(), 2);
+}
+
+#[tokio::test]
+async fn a_drop_after_a_shutdown_closes_both_connections_gracefully() {
+    let fake = Fake::start(from_data).await;
+    let heos = connect(&fake).await;
+    heos.shutdown();
+    // The task is in its close when the value is dropped.
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    drop(heos);
+    wait_until(|| fake.closed() == 2).await;
+    assert_eq!(fake.graceful(), 2);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a plain socket that connects without the shared helper"
+)]
+async fn a_dropped_socket_is_a_plain_close_for_the_fake() {
+    let fake = Fake::start(from_data).await;
+    let socket = tokio::net::TcpStream::connect(("127.0.0.1", fake.port))
+        .await
+        .unwrap();
+    drop(socket);
+    wait_until(|| fake.closed() == 1).await;
+    assert_eq!(fake.graceful(), 0);
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(fake)));
+    assert!(dropped.is_err(), "the fake did not see the plain close");
+}
+
+#[tokio::test]
 async fn events_change_the_state() {
     let fake = Fake::start(from_data).await;
     let heos = connect(&fake).await;
@@ -355,6 +393,8 @@ async fn a_command_without_an_answer_times_out_and_connects_again() {
         _ => from_data(line),
     })
     .await;
+    // The client drops a lost connection without a graceful close.
+    fake.allow_plain_close();
     let heos = connect(&fake).await;
     let mut status = heos.watch_status();
     // A command that waits behind it was not sent.
@@ -423,6 +463,9 @@ async fn a_refused_register_fails_the_connect() {
 #[tokio::test]
 async fn a_refused_register_opens_the_connections_again() {
     let fake = Fake::start(from_data).await;
+    // The client drops the connections after a refused register without a
+    // graceful close.
+    fake.allow_plain_close();
     let heos = connect(&fake).await;
     wait_for_registers(&fake, 1).await;
     let mut status = heos.watch_status();
@@ -484,6 +527,9 @@ async fn a_sent_command_is_not_failed_by_a_refused_register() {
 #[tokio::test]
 async fn the_wait_doubles_with_each_refused_register_in_a_row() {
     let fake = Fake::start(from_data).await;
+    // The client drops the connections after a refused register without a
+    // graceful close.
+    fake.allow_plain_close();
     let mut config = test_heos_config(fake.port);
     config.reconnect_min = Duration::from_millis(100);
     config.reconnect_max = Duration::from_secs(2);
@@ -529,6 +575,8 @@ async fn a_silent_device_counts_as_lost() {
         _ => from_data(line),
     })
     .await;
+    // The client drops a lost connection without a graceful close.
+    fake.allow_plain_close();
     let mut config = test_heos_config(fake.port);
     config.keep_alive = Duration::from_millis(100);
     config.command_timeout = Duration::from_secs(5);
@@ -621,6 +669,8 @@ async fn receivers_close_after_close() {
     until_closed(&mut changes).await;
     until_closed(&mut events).await;
     until_watch_closed(&mut players).await;
+    wait_until(|| fake.closed() == 2).await;
+    assert_eq!(fake.graceful(), 2);
 }
 
 #[tokio::test]

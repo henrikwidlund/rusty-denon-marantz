@@ -734,7 +734,7 @@ impl Telnet {
         // The connection is open when this returns, so a command can follow.
         set_status(&self.status, TelnetStatus::Connected);
         // The task owns the guard from the start, so the status is reset also
-        // if the task is stopped before it runs.
+        // if the runtime drops the task before it runs.
         let guard = StatusGuard(self.status.clone());
         let handle = tokio::spawn(
             worker
@@ -934,10 +934,12 @@ impl Telnet {
 }
 
 impl Drop for Task {
-    /// Stops the task if the receiver value goes away. The task then sets the
-    /// status back to disconnected and closes the connection.
+    /// Tells the task to stop when the value is dropped, for example with the
+    /// `Avr`. The task is not aborted, so that it can close the connection.
+    /// It sets the status to disconnected, then closes the connection in the
+    /// background if one is open, which takes up to [`tcp::CLOSE_LIMIT`].
     fn drop(&mut self) {
-        self.handle.abort();
+        self.shutdown.send_replace(true);
     }
 }
 
@@ -950,7 +952,8 @@ fn set_status(status: &watch::Sender<TelnetStatus>, new: TelnetStatus) {
     });
 }
 
-/// Sets the status to disconnected when the task ends, also if it is aborted.
+/// Sets the status to disconnected when the task ends, also if the runtime
+/// drops the task.
 struct StatusGuard(watch::Sender<TelnetStatus>);
 
 impl Drop for StatusGuard {

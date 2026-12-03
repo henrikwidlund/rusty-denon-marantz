@@ -152,7 +152,8 @@ pub struct Page<T> {
 /// It keeps two connections open in a background task: one for commands and
 /// one for events. The task keeps the state of the players, connects again
 /// when a connection is lost, and then reads the state again. Dropping the
-/// value stops the task.
+/// value stops the task as [`Heos::shutdown`] does: the task closes the
+/// connections in the background, while the runtime runs.
 #[derive(Debug)]
 pub struct Heos {
     host: String,
@@ -540,10 +541,10 @@ fn list<'a, T: Deserialize<'a>, U>(
 }
 
 impl Drop for Heos {
+    /// Tells the task to stop. The task is not aborted, so that it can close
+    /// the connections in the background, which takes up to one second.
     fn drop(&mut self) {
-        if let Some(task) = &self.task {
-            task.abort();
-        }
+        self.shutdown.send_replace(true);
     }
 }
 

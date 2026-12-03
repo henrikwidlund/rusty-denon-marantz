@@ -1835,6 +1835,8 @@ impl Avr {
     /// Closes the telnet connection and stops the task that keeps it open.
     /// Waits up to one second for the receiver to close its side, so that it
     /// does not lose the last command.
+    /// Dropping the `Avr` also closes it, in the background without a wait,
+    /// while the runtime runs.
     #[cfg(feature = "telnet")]
     pub async fn telnet_disconnect(&self) {
         self.telnet.disconnect().await;
@@ -1877,6 +1879,8 @@ impl Avr {
     /// close its side, so that it does not lose the last command. With a kept
     /// client, the connection closes in the background and this does not
     /// wait.
+    /// Dropping the `Avr` also closes it, in the background without a wait,
+    /// while the runtime runs.
     #[cfg(feature = "heos")]
     pub async fn heos_disconnect(&self) {
         self.heos.disconnect().await;

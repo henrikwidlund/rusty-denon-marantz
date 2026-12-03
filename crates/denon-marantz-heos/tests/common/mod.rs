@@ -9,7 +9,7 @@
     reason = "the fake device writes without the shared helper"
 )]
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -151,6 +151,7 @@ pub(crate) struct Fake {
     seen: Arc<Mutex<Vec<String>>>,
     connections: Arc<AtomicUsize>,
     closed: Arc<AtomicUsize>,
+    client_closes: Arc<ClientCloses>,
     refusals: Arc<Refusals>,
     events: broadcast::Sender<String>,
     close: broadcast::Sender<()>,
@@ -173,15 +174,17 @@ impl Fake {
             seen: Arc::default(),
             connections: Arc::default(),
             closed: Arc::default(),
+            client_closes: Arc::default(),
             refusals: Arc::default(),
             events: broadcast::Sender::new(64),
             close: broadcast::Sender::new(4),
         };
         let handler = Arc::new(handler);
-        let (seen, connections, closed, refusals) = (
+        let (seen, connections, closed, client_closes, refusals) = (
             fake.seen.clone(),
             fake.connections.clone(),
             fake.closed.clone(),
+            fake.client_closes.clone(),
             fake.refusals.clone(),
         );
         let (events, close) = (fake.events.clone(), fake.close.clone());
@@ -195,6 +198,7 @@ impl Fake {
                     refusals.clone(),
                     events.clone(),
                     close.subscribe(),
+                    client_closes.clone(),
                 );
                 let closed = closed.clone();
                 tokio::spawn(async move {
@@ -227,9 +231,23 @@ impl Fake {
     }
 
     /// How many connections were closed. A close by [`Self::close_all`]
-    /// counts when [`close_gracefully`] ends.
+    /// counts when [`close_gracefully`] ends, a close by the client when
+    /// [`client_waits_for_close`] ends. A failed read or write counts too.
     pub(crate) fn closed(&self) -> usize {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    /// How many connections the client closed gracefully, see
+    /// [`client_waits_for_close`].
+    pub(crate) fn graceful(&self) -> usize {
+        self.client_closes.graceful.load(Ordering::SeqCst)
+    }
+
+    /// Lets the client close connections without a graceful close.
+    pub(crate) fn allow_plain_close(&self) {
+        self.client_closes
+            .plain_allowed
+            .store(true, Ordering::SeqCst);
     }
 
     /// Sends a line on every connection that registered for events.
@@ -253,6 +271,45 @@ impl Fake {
     }
 }
 
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.client_closes.check();
+    }
+}
+
+/// How the client closed the connections. A fake panics when it is dropped
+/// after a close that was not graceful, unless the test allows it. Closes
+/// that end after the fake is dropped are not checked; a test waits for them
+/// to check them.
+#[derive(Default)]
+struct ClientCloses {
+    graceful: AtomicUsize,
+    plain: AtomicUsize,
+    plain_allowed: AtomicBool,
+}
+
+impl ClientCloses {
+    /// Counts a close by the client, see [`client_waits_for_close`].
+    fn add(&self, graceful: bool) {
+        let count = if graceful {
+            &self.graceful
+        } else {
+            &self.plain
+        };
+        count.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Panics if a close was not graceful and the test does not allow it.
+    fn check(&self) {
+        let plain = self.plain.load(Ordering::SeqCst);
+        let allowed = self.plain_allowed.load(Ordering::SeqCst) || std::thread::panicking();
+        assert!(
+            plain == 0 || allowed,
+            "the client closed {plain} connection(s) without a graceful close"
+        );
+    }
+}
+
 async fn serve(
     socket: TcpStream,
     handler: Arc<dyn Fn(&str) -> Reply + Send + Sync>,
@@ -260,6 +317,7 @@ async fn serve(
     refusals: Arc<Refusals>,
     events: broadcast::Sender<String>,
     mut close: broadcast::Receiver<()>,
+    client_closes: Arc<ClientCloses>,
 ) {
     let (read, mut write) = socket.into_split();
     let mut lines = BufReader::new(read).lines();
@@ -280,6 +338,7 @@ async fn serve(
             }
             line = lines.next_line() => {
                 let Ok(Some(line)) = line else {
+                    client_closes.add(matches!(line, Ok(None)) && client_waits_for_close(&mut write).await);
                     return;
                 };
                 let line = record(&seen, &line);
@@ -318,6 +377,7 @@ async fn serve(
                 .await
                 .is_err()
             {
+                client_closes.add(false);
                 return;
             }
         }
@@ -350,6 +410,20 @@ async fn close_gracefully(
         }
     })
     .await;
+}
+
+/// True if the client keeps reading after the end of its stream, as a
+/// graceful close does. The fake writes three times, 50 ms apart. A socket
+/// that the client closes answers the next write with a reset, so a later
+/// write fails. A close in the last 50 ms is not seen.
+async fn client_waits_for_close(write: &mut OwnedWriteHalf) -> bool {
+    for _ in 0..2 {
+        if write.write_all(b"\r\n").await.is_err() {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    write.write_all(b"\r\n").await.is_ok()
 }
 
 /// How long [`close_gracefully`] waits for the client to close.

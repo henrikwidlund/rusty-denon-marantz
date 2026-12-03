@@ -208,6 +208,23 @@ async fn send_uses_telnet_while_it_is_open_and_http_otherwise() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a plain socket that connects without the shared helper"
+)]
+async fn a_dropped_socket_is_a_plain_close_for_the_fake() {
+    let telnet = FakeTelnet::start().await;
+    let socket = tokio::net::TcpStream::connect(("127.0.0.1", telnet.port))
+        .await
+        .unwrap();
+    drop(socket);
+    wait_until("the close", || telnet.closed_by_client() == 1).await;
+    assert_eq!(telnet.graceful(), 0);
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(telnet)));
+    assert!(dropped.is_err(), "the fake did not see the plain close");
+}
+
+#[tokio::test]
 async fn a_connect_during_a_disconnect_stays_connected() {
     let telnet = FakeTelnet::start().await;
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
@@ -236,6 +253,26 @@ async fn a_connect_after_a_dropped_disconnect_opens_a_new_connection() {
     wait_until("the second connection", || telnet.connections() == 2).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(*avr.telnet_status().borrow(), TelnetStatus::Connected);
+    wait_until("the client to close", || telnet.closed_by_client() == 1).await;
+    assert_eq!(telnet.graceful(), 1);
+}
+
+#[tokio::test]
+async fn dropping_the_avr_after_a_dropped_disconnect_closes_gracefully() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    status_is(&avr, TelnetStatus::Connected).await;
+    // The task is told to stop, then the `Avr` is dropped while the task
+    // closes the connection.
+    tokio::select! {
+        biased;
+        () = avr.telnet_disconnect() => {}
+        () = std::future::ready(()) => {}
+    }
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    drop(avr);
+    wait_until("the client to close", || telnet.closed_by_client() == 1).await;
+    assert_eq!(telnet.graceful(), 1);
 }
 
 #[tokio::test]
@@ -501,11 +538,13 @@ async fn the_connection_is_kept_alive_with_a_query() {
 #[tokio::test]
 async fn a_silent_connection_is_replaced() {
     let telnet = FakeTelnet::start().await;
+    // The client drops a lost connection without a graceful close.
+    telnet.allow_plain_close();
     let mut config = telnet_config(telnet.port);
     config.keep_alive = Duration::from_millis(100);
     let (_avr, _http) = connected(config).await;
     wait_until("a new connection", || telnet.connections() >= 2).await;
-    assert!(telnet.closed_by_client() >= 1);
+    wait_until("the client to close", || telnet.closed_by_client() >= 1).await;
 }
 
 #[tokio::test]
@@ -517,6 +556,7 @@ async fn disconnect_stops_the_task() {
     avr.telnet_disconnect().await;
     status_is(&avr, TelnetStatus::Disconnected).await;
     wait_until("the client to close", || telnet.closed_by_client() == 1).await;
+    assert_eq!(telnet.graceful(), 1);
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(
         telnet.connections(),
@@ -550,6 +590,7 @@ async fn dropping_the_avr_closes_the_connection() {
     .await;
     drop(avr);
     wait_until("the client to close", || telnet.closed_by_client() == 1).await;
+    assert_eq!(telnet.graceful(), 1);
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(telnet.connections(), 1, "the task is gone");
     drop(http);
@@ -3784,7 +3825,7 @@ async fn refresh_reads_the_device_settings_that_telnet_does_not_fetch() {
 }
 
 #[tokio::test]
-async fn the_status_is_reset_when_the_task_stops_before_it_runs() {
+async fn the_status_is_reset_when_the_avr_is_dropped_before_the_task_runs() {
     // This test runs on one thread, so the task does not run before the drop.
     let telnet = FakeTelnet::start().await;
     let http = avr_x_receiver().await;
@@ -3801,6 +3842,8 @@ async fn the_status_is_reset_when_the_task_stops_before_it_runs() {
         *status.borrow() == TelnetStatus::Disconnected
     })
     .await;
+    wait_until("the client to close", || telnet.closed_by_client() == 1).await;
+    assert_eq!(telnet.graceful(), 1);
 }
 
 #[tokio::test]
