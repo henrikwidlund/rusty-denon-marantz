@@ -8,7 +8,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use common::{CLOSED_PORT, Fake, Reply, test_http_config};
+use common::{CLOSED_PORT, Fake, Reply, is_refused, test_http_config};
 use denon_marantz::{Error, HttpClient, HttpConfig, Pacing};
 
 fn fake_client(fake: &Fake, config: HttpConfig) -> HttpClient {
@@ -166,12 +166,7 @@ async fn a_forbidden_page_is_its_own_error() {
 async fn refused_connection_is_a_network_error() {
     let client = HttpClient::new("127.0.0.1", CLOSED_PORT, test_http_config()).unwrap();
     let error = client.get("/x").await.unwrap_err();
-    // Windows reports a refused connection after about two seconds, so the
-    // short timeout of the test can come first.
-    assert!(
-        error.is_network() || (cfg!(windows) && error.is_timeout()),
-        "{error:?}"
-    );
+    assert!(is_refused(&error), "{error:?}");
 }
 
 #[tokio::test]

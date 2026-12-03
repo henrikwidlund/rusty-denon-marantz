@@ -10,10 +10,10 @@ use common::{
     DISTANCES_PAGE, Fake, LogBuffer, OLD_STATUS, OLD_ZONE_PAGE, Reply, UPDATE_ANSWER,
     appcommand0300_answer, appcommand0300_item, appcommand0300_requests, avr_x_receiver,
     avr_x_receiver_with_info, avr_x_receiver_without_appcommand, fake_builder,
-    friendly_name_answer, is_friendly_name_request, local_builder, output_settings_item,
-    receiver_with_audyssey, receiver_with_blank_ids, receiver_with_info_and_signal_answers,
-    receiver_with_info_that_refuses_tone_control, receiver_with_signal_answers, src,
-    test_http_config, web_interface_with_pages,
+    friendly_name_answer, is_friendly_name_request, is_refused, local_builder,
+    output_settings_item, receiver_with_audyssey, receiver_with_blank_ids,
+    receiver_with_info_and_signal_answers, receiver_with_info_that_refuses_tone_control,
+    receiver_with_signal_answers, src, test_http_config, web_interface_with_pages,
 };
 use denon_marantz::{
     Avr, Error, ListedQueries, PageStatus, Query, QuerySet, TypeProof, UpdateMethod,
@@ -1535,9 +1535,18 @@ async fn verify_reports_a_receiver_that_does_not_answer() {
         .clone();
     // Nothing listens on this port.
     info.port = common::CLOSED_PORT;
-    let avr = local_builder().known(info).connect().await.unwrap();
+    // The request limit is longer than the connect limit, so that a timeout
+    // is known to be from the connect.
+    let mut config = test_http_config();
+    config.request_timeout = std::time::Duration::from_secs(3);
+    let avr = local_builder()
+        .http_config(config)
+        .known(info)
+        .connect()
+        .await
+        .unwrap();
     let error = avr.verify().await.unwrap_err();
-    assert!(error.is_network() && error.is_not_sent(), "{error:?}");
+    assert!(is_refused(&error) && error.is_not_sent(), "{error:?}");
 }
 
 #[tokio::test]

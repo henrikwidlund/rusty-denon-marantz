@@ -6,7 +6,7 @@ mod common;
 
 use common::{
     AVR_X_DIRAC_INFO, CLOSED_PORT, Fake, INVALID_PACING_RULE, OTHER_CLOSED_PORT, Reply,
-    assert_no_requests, invalid_pacing, test_http_config,
+    assert_no_requests, invalid_pacing, is_refused, test_http_config,
 };
 use denon_marantz::{Error, TypeProof, identify_on};
 use denon_marantz_proto::ReceiverType;
@@ -231,12 +231,7 @@ async fn nothing_answering_is_an_error() {
     let error = identify_on("127.0.0.1", &candidates, test_http_config())
         .await
         .unwrap_err();
-    // Windows reports a refused connection after about two seconds, so the
-    // short timeout of the test can come first.
-    assert!(
-        error.is_network() || (cfg!(windows) && error.is_timeout()),
-        "{error:?}"
-    );
+    assert!(is_refused(&error), "{error:?}");
 }
 
 #[tokio::test]

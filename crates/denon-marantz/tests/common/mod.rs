@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_marantz::{
-    Adaptive, Avr, AvrBuilder, ConfigRule, FollowUpRead, HttpConfig, Pacing, Source,
+    Adaptive, Avr, AvrBuilder, ConfigRule, Error, FollowUpRead, HttpConfig, Pacing, Source,
 };
 use denon_marantz_proto::ReceiverType;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -67,6 +67,13 @@ pub(crate) fn test_http_config() -> HttpConfig {
         interval: Duration::ZERO,
     };
     config
+}
+
+/// Returns true if `error` fits a connection to a port where nothing listens.
+/// Windows reports a refused connection after about two seconds, so a short
+/// timeout of a test can come first there.
+pub(crate) const fn is_refused(error: &Error) -> bool {
+    error.is_network() || (cfg!(windows) && error.is_timeout())
 }
 
 /// Adaptive pacing that is not valid: `k` is 0.
