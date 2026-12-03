@@ -126,7 +126,8 @@ jobs:
         run: |
           args=""
           for name in $CRATES; do
-            status="$(curl -sS --proto =https --retry 3 -o /dev/null -w '%{http_code}' \
+            status="$(curl -sS --proto =https --retry 3 --max-time 30 \
+              -o /dev/null -w '%{http_code}' \
               -A "${GITHUB_REPOSITORY} release workflow" \
               "https://crates.io/api/v1/crates/${name}/${VERSION}")"
             case "$status" in
@@ -177,10 +178,10 @@ jobs:
           mkdir dist
           for name in $CRATES; do
             file="dist/${name}-${VERSION}.crate"
-            curl -sSfL --proto =https --proto-redir =https --retry 3 \
+            curl -sSfL --proto =https --proto-redir =https --retry 3 --max-time 120 \
               -A "${GITHUB_REPOSITORY} release workflow" -o "$file" \
               "https://static.crates.io/crates/${name}/${name}-${VERSION}.crate"
-            expected="$(curl -sSf --proto =https --retry 3 \
+            expected="$(curl -sSf --proto =https --retry 3 --max-time 30 \
               -A "${GITHUB_REPOSITORY} release workflow" \
               "https://crates.io/api/v1/crates/${name}/${VERSION}" | jq -r '.version.checksum')"
             echo "${expected}  ${file}" | sha256sum --check
