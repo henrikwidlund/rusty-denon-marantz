@@ -10,6 +10,7 @@ use denon_marantz_heos::{
     PlayMode, PlayState, PlayerId, PlayerState, QueueId, QueueItem, QuickSelect, RepeatMode,
 };
 use denon_marantz_proto::Power;
+use denon_marantz_shared::task::set_if_changed;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{OwnedMutexGuard, broadcast, watch};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -560,7 +561,7 @@ impl HeosLink {
             .start_error
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
-        set_status(&self.status, HeosPlayerStatus::Connecting);
+        set_if_changed(&self.status, HeosPlayerStatus::Connecting);
         // Sets the status back if the future is dropped.
         let mut guard = StatusGuard(Some(&self.status));
         // A connection whose task ended, for example after a shutdown through
@@ -571,7 +572,7 @@ impl HeosLink {
             heos.shutdown();
             let _ = watcher.await;
             // The watcher can have set it during the wait.
-            set_status(&self.status, HeosPlayerStatus::Connecting);
+            set_if_changed(&self.status, HeosPlayerStatus::Connecting);
         }
         let opened = match self.addresses().await {
             Ok(addresses) => Heos::connect_with(self.host.as_str(), self.config)
@@ -585,7 +586,7 @@ impl HeosLink {
             Err((failure, error)) => {
                 let error = failed(error);
                 guard.0 = None;
-                set_status(&self.status, HeosPlayerStatus::Failed(failure));
+                set_if_changed(&self.status, HeosPlayerStatus::Failed(failure));
                 return Err(error);
             }
         };
@@ -627,7 +628,7 @@ impl HeosLink {
         // is dropped. A watcher that runs on another thread can still set it
         // once.
         if self.supported {
-            set_status(&self.status, HeosPlayerStatus::Disconnected);
+            set_if_changed(&self.status, HeosPlayerStatus::Disconnected);
         }
         if let Some(Running { heos, watcher }) = running {
             watcher.abort();
@@ -635,7 +636,7 @@ impl HeosLink {
             // The watcher can set the status until it has ended.
             let _ = watcher.await;
             if self.supported {
-                set_status(&self.status, HeosPlayerStatus::Disconnected);
+                set_if_changed(&self.status, HeosPlayerStatus::Disconnected);
             }
             // Waits for the task if no client is kept.
             if let Some(heos) = Arc::into_inner(heos) {
@@ -723,7 +724,7 @@ impl HeosOwner {
         // Right after a shutdown through a kept client, the old watcher can
         // still set `Disconnected` once before the task sets `Connecting`
         // again.
-        set_status(&self.link.status, HeosPlayerStatus::Connecting);
+        set_if_changed(&self.link.status, HeosPlayerStatus::Connecting);
         let link = Arc::clone(&self.link);
         // Held until the handle is stored, so that `disconnect` finds it.
         let mut start_task = self.start_task();
@@ -788,7 +789,7 @@ impl Drop for HeosLink {
             running.heos.shutdown();
         }
         if self.supported {
-            set_status(&self.status, HeosPlayerStatus::Disconnected);
+            set_if_changed(&self.status, HeosPlayerStatus::Disconnected);
         }
     }
 }
@@ -846,7 +847,7 @@ async fn watch_player(
                     .upgrade()
                     .is_none_or(|heos| heos.is_shut_down())
             {
-                set_status(&status, HeosPlayerStatus::Disconnected);
+                set_if_changed(&status, HeosPlayerStatus::Disconnected);
                 return;
             }
             let new = if *watched.connection.borrow_and_update() == HeosStatus::Connected {
@@ -856,7 +857,7 @@ async fn watch_player(
             } else {
                 HeosPlayerStatus::Connecting
             };
-            set_status(&status, new);
+            set_if_changed(&status, new);
         }
         update = true;
         tokio::select! {
@@ -864,13 +865,13 @@ async fn watch_player(
             // players is passed on.
             biased;
             changed = watched.connection.changed() => if changed.is_err() {
-                set_status(&status, HeosPlayerStatus::Disconnected);
+                set_if_changed(&status, HeosPlayerStatus::Disconnected);
                 return;
             },
             // The task of the client ended, for example after a shutdown
             // through a kept client.
             changed = watched.players.changed() => if changed.is_err() {
-                set_status(&status, HeosPlayerStatus::Disconnected);
+                set_if_changed(&status, HeosPlayerStatus::Disconnected);
                 return;
             },
             change = watched.changes.recv() => {
@@ -886,7 +887,7 @@ async fn watch_player(
                         }
                     }
                     Err(RecvError::Closed) => {
-                        set_status(&status, HeosPlayerStatus::Disconnected);
+                        set_if_changed(&status, HeosPlayerStatus::Disconnected);
                         return;
                     }
                 }
@@ -911,15 +912,6 @@ fn all_changes(players: &[PlayerState]) -> Vec<Change> {
     changes
 }
 
-/// Sets the status. Watchers are told only if it changed.
-fn set_status(status: &watch::Sender<HeosPlayerStatus>, new: HeosPlayerStatus) {
-    status.send_if_modified(|current| {
-        let changed = *current != new;
-        *current = new;
-        changed
-    });
-}
-
 /// Sets the status to disconnected when a connect does not finish. `None`
 /// after the connect worked.
 struct StatusGuard<'a>(Option<&'a watch::Sender<HeosPlayerStatus>>);
@@ -927,7 +919,7 @@ struct StatusGuard<'a>(Option<&'a watch::Sender<HeosPlayerStatus>>);
 impl Drop for StatusGuard<'_> {
     fn drop(&mut self) {
         if let Some(status) = self.0 {
-            set_status(status, HeosPlayerStatus::Disconnected);
+            set_if_changed(status, HeosPlayerStatus::Disconnected);
         }
     }
 }

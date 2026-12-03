@@ -5,6 +5,7 @@ use std::sync::Arc;
 use denon_marantz_heos_proto::{
     Controls, Event, NowPlaying, PlayMode, PlayState, Player, PlayerId, Progress, RepeatMode,
 };
+use denon_marantz_shared::task::set_if_changed;
 use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 
@@ -239,7 +240,7 @@ impl Shared {
 
     /// Sets the status. Watchers are told only if it changed.
     pub(crate) fn set_status(&self, new: HeosStatus) {
-        self.status.send_if_modified(|current| set(current, new));
+        set_if_changed(&self.status, new);
     }
 
     pub(crate) fn publish(&self, change: Change) {

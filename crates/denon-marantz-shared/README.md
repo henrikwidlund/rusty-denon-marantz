@@ -3,8 +3,8 @@
 Internal helpers of the
 [`denon-marantz`](https://crates.io/crates/denon-marantz) and
 [`denon-marantz-heos`](https://crates.io/crates/denon-marantz-heos) crates:
-TCP connections, host names, deadlines and request handling of the
-background tasks.
+TCP connections, host names, deadlines and helpers of the background
+tasks.
 
 The API is not stable. Do not use this crate directly.
 

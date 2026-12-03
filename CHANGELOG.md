@@ -18,6 +18,6 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - `denon-marantz-heos-proto`: protocol without I/O for the HEOS CLI.
 - `denon-marantz-shared`: internal helpers of `denon-marantz` and
   `denon-marantz-heos` (TCP connect, write and close, host names,
-  deadlines, request handling).
+  deadlines, helpers of the background tasks).
 
 [Unreleased]: https://github.com/henrikwidlund/rusty-denon-marantz/commits/main

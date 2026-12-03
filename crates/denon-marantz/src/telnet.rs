@@ -24,7 +24,9 @@ use denon_marantz_proto::{
     Brand, DAB_QUERIES, HD_RADIO_QUERIES, Power, SoundModeUse, TUNER_QUERIES, Zone,
 };
 use denon_marantz_shared::host::UrlHost;
-use denon_marantz_shared::task::{Refuse, drop_requests, refusing_requests, until_stopped};
+use denon_marantz_shared::task::{
+    Refuse, drop_requests, refusing_requests, set_if_changed, until_stopped,
+};
 use denon_marantz_shared::tcp::{self, ConnectError};
 use denon_marantz_shared::time;
 use tokio::io::AsyncReadExt;
@@ -733,7 +735,7 @@ impl Telnet {
             forget: self.forget.clone(),
         };
         // The connection is open when this returns, so a command can follow.
-        set_status(&self.status, TelnetStatus::Connected);
+        set_if_changed(&self.status, TelnetStatus::Connected);
         // The task owns the guard from the start, so the status is reset also
         // if the runtime drops the task before it runs.
         let guard = StatusGuard(self.status.clone());
@@ -944,22 +946,13 @@ impl Drop for Task {
     }
 }
 
-/// Sets the status. Watchers are told only if it changed.
-fn set_status(status: &watch::Sender<TelnetStatus>, new: TelnetStatus) {
-    status.send_if_modified(|current| {
-        let changed = *current != new;
-        *current = new;
-        changed
-    });
-}
-
 /// Sets the status to disconnected when the task ends, also if the runtime
 /// drops the task.
 struct StatusGuard(watch::Sender<TelnetStatus>);
 
 impl Drop for StatusGuard {
     fn drop(&mut self) {
-        set_status(&self.0, TelnetStatus::Disconnected);
+        set_if_changed(&self.0, TelnetStatus::Disconnected);
     }
 }
 
@@ -2035,14 +2028,14 @@ impl Worker {
                 drop_requests(&mut requests);
                 stream
             };
-            set_status(&self.status, TelnetStatus::Connected);
+            set_if_changed(&self.status, TelnetStatus::Connected);
             // Other tools read this text. Keep it as it is.
             tracing::debug!(host = %self.host, "telnet connected");
             let background = self.first.take().unwrap_or_else(|| self.queries().all());
             let end = self
                 .session(stream, background, &mut requests, &mut shutdown)
                 .await;
-            set_status(&self.status, TelnetStatus::Disconnected);
+            set_if_changed(&self.status, TelnetStatus::Disconnected);
             if matches!(end, End::Shutdown) {
                 return;
             }
@@ -2181,7 +2174,7 @@ impl Worker {
         queue.fail_all();
         drop_requests(requests);
         if matches!(end, End::Shutdown) {
-            set_status(&self.status, TelnetStatus::Disconnected);
+            set_if_changed(&self.status, TelnetStatus::Disconnected);
             tcp::close(stream).await;
         }
         end
@@ -2363,6 +2356,9 @@ impl Worker {
 
 /// Waits until `time`. Returns at once if the time has come: a tokio timer
 /// waits until the next millisecond, also for a time that has come.
+///
+/// Use it only where the work after it awaits. Else a loop can run without
+/// a pause while the time stays due.
 async fn until(time: Instant) {
     if time > Instant::now() {
         tokio::time::sleep_until(time).await;

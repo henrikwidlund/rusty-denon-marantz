@@ -376,7 +376,7 @@ async fn all_synced_ends_with_no_answer_after_the_wait() {
     assert_eq!(report.telnet_sync, TelnetSync::NoAnswer);
     assert!(matches!(report.telnet, TelnetStart::Open));
     // The written queries are open, each once, as sent. The last query is
-    // open too, written or not: on Windows, each write waits for a timer tick.
+    // open too, written or not: the wait can end before it is written.
     let open = &report.telnet_not_answered;
     assert!(
         open.iter().any(|query| query == "SSINFSIGECI ?"),
