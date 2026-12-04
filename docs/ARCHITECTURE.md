@@ -7,8 +7,8 @@ build messages. The other crates do the IO with tokio.
 
 Dashed arrows are optional dependencies. The label lists the features of
 `denon-marantz` that turn them on directly. Any one of the listed features is
-enough. `telnet`, `discovery`, `heos` and `mdns` turn on `http`, and `mdns`
-turns on `discovery`.
+enough. `telnet`, `discovery`, `heos`, `mdns` and `https` turn on `http`, and
+`mdns` turns on `discovery`.
 
 ```mermaid
 flowchart TD
@@ -49,7 +49,7 @@ flowchart TD
 flowchart LR
     subgraph receiver[Receiver]
         ssdp["SSDP 1900 / mDNS"]
-        http["HTTP: AppCommand, status pages,<br/>web interface 11080"]
+        http["HTTP: AppCommand, status pages,<br/>web interface 11080 or HTTPS 10443"]
         telnet["Telnet 23"]
         heosport["HEOS 1255"]
     end

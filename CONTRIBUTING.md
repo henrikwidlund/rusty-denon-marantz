@@ -59,6 +59,8 @@ Describe breaking changes in the PR and explain why they are needed.
     cargo clippy --locked --workspace --all-targets --all-features
     cargo clippy --locked -p denon-marantz-heos --all-targets
     cargo test --locked --workspace --all-features
+    cargo test --locked -p denon-marantz --lib https
+    cargo test --locked -p denon-marantz --test avr https
     cargo test --locked -p denon-marantz --test telnet logs_hide
     cargo test --locked -p denon-marantz-heos --test client logs_hide
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
@@ -66,7 +68,7 @@ Describe breaking changes in the PR and explain why they are needed.
     cargo deny check
     cargo audit
     cargo audit --file fuzz/Cargo.lock
-    for f in "" telnet http discovery mdns telnet,http serde http,serde heos telnet,heos; do
+    for f in "" telnet http https discovery mdns telnet,http serde http,serde heos telnet,heos; do
       cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
       cargo check --locked -p denon-marantz --no-default-features --features "$f"
       cargo test --locked -p denon-marantz --no-default-features --features "$f" --doc

@@ -128,8 +128,9 @@ the parts that did not run on a receiver.
   is on.
 - The library uses these ports of the receiver: telnet on 23, HTTP on 80 or
   8080 (by model), the device description on 8080 or 60006 (by model), the
-  web interface on 11080 and HEOS on 1255. Discovery uses SSDP, and mDNS with
-  the `mdns` feature.
+  web interface on 11080 (some models use HTTPS on 10443, see the `https`
+  feature) and HEOS on 1255. Discovery uses SSDP, and mDNS with the `mdns`
+  feature.
 
 ## Install
 
@@ -521,6 +522,7 @@ Notes about HEOS:
 |---|---|---|
 | `telnet` | yes | Live events and commands on port 23, and `probe_tuner`. Needs `http`. |
 | `http` | yes | AppCommand XML, the web interface and commands over HTTP. |
+| `https` | no | HTTPS for the web interface on port 443 and on ports that end in 443, for example 10443 (`AvrBuilder::web_interface_port`). Accepts any certificate, because receivers use self-signed ones. Builds C code (`ring`): a cross build needs a C compiler for the target. Needs `http`. |
 | `discovery` | yes | Receiver search with SSDP (`discover`, `discover_until`). Needs `http`. |
 | `mdns` | no | Receiver search with mDNS too (`discover_mdns`, `discover_all`, `discover_all_until`). Starts a thread for each search. Needs `discovery`. |
 | `heos` | no | The HEOS player of the receiver for playback (`Avr::heos`). Needs `http`. |
@@ -706,6 +708,8 @@ have not run on a receiver:
   after power on before the network answers.
 - The XLR output assignment (`XlrAssign`) on a model that has XLR outputs. The
   AVC-A10H has none and answers the page with zeros.
+- HTTPS for the web interface (`https` feature) with a receiver. Tests use a
+  fake receiver with a self-signed certificate.
 - Receivers without the web interface on port 11080. The library waits up to
   one second to connect for each page call, see
   `AvrBuilder::web_interface_config`.

@@ -19,6 +19,9 @@ default = ["telnet", "http", "discovery"]
 telnet = ["http", "dep:denon-marantz-shared", "tokio/io-util", "tokio/macros", "tokio/rt"]
 # AppCommand XML over HTTP.
 http = ["dep:bytes", "dep:denon-marantz-shared", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio", "tokio/rt", "dep:tracing"]
+# HTTPS for the web interface on port 443 and on ports that end in 443,
+# for example 10443. Accepts any certificate of the receiver.
+https = ["http", "dep:hyper-rustls", "dep:rustls"]
 # Find receivers with SSDP.
 discovery = ["http", "tokio/macros", "tokio/rt", "dep:denon-marantz-discovery", "dep:if-addrs", "dep:socket2"]
 # Find receivers with mDNS too. Opens its own multicast sockets and a thread.
@@ -42,6 +45,8 @@ denon-marantz-shared = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
+hyper-rustls = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, optional = true, features = ["net", "sync", "time"] }
@@ -53,6 +58,7 @@ socket2 = { workspace = true, optional = true }
 [dev-dependencies]
 serde_json.workspace = true
 tracing-subscriber.workspace = true
+tokio-rustls.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "rt", "rt-multi-thread", "signal", "test-util"] }
 
 [[example]]

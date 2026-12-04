@@ -55,7 +55,7 @@ jobs:
       - name: Checks per feature
         shell: bash
         run: |
-          for f in "" telnet http discovery mdns telnet,http serde http,serde heos telnet,heos; do
+          for f in "" telnet http https discovery mdns telnet,http serde http,serde heos telnet,heos; do
             echo "::group::features '$f'"
             cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
             # Without the dev-dependencies, which add tokio features.
@@ -121,22 +121,28 @@ jobs:
       - name: Run tests
         run: cargo test --locked --workspace --all-features --no-fail-fast
 
-      # The tests above turn on sensitive-logs. These check that the logs hide
-      # personal data without it. The logs are the same on each system.
-      - name: Run log tests without sensitive-logs
+      # The tests above turn on sensitive-logs and https. These check that the
+      # logs hide personal data without sensitive-logs, and the error for an
+      # HTTPS port without https. The results are the same on each system.
+      - name: Run tests without sensitive-logs and https
         if: matrix.name == 'linux x64'
         shell: bash
         run: |
-          # Fails when the name filter matches no test.
-          log_tests() {
-            cargo test --locked "$@" logs_hide 2>&1 | tee "$RUNNER_TEMP/log_tests.txt"
-            if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/log_tests.txt"; then
-              echo "::error::No test matches logs_hide in: $*"
+          # Runs the tests with a name that has the first argument. Fails
+          # when the name matches no test.
+          named_tests() {
+            name="$1"
+            shift
+            cargo test --locked "$@" "$name" 2>&1 | tee "$RUNNER_TEMP/named_tests.txt"
+            if ! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/named_tests.txt"; then
+              echo "::error::No test matches $name in: $*"
               exit 1
             fi
           }
-          log_tests -p denon-marantz --test telnet
-          log_tests -p denon-marantz-heos --test client
+          named_tests logs_hide -p denon-marantz --test telnet
+          named_tests logs_hide -p denon-marantz-heos --test client
+          named_tests https -p denon-marantz --lib
+          named_tests https -p denon-marantz --test avr
 
   msrv:
     name: Minimum Rust version

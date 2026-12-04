@@ -549,6 +549,68 @@ async fn speaker_details_are_read_from_the_web_control_pages() {
     assert!(changes.try_recv().is_err());
 }
 
+#[cfg(feature = "https")]
+#[tokio::test]
+async fn web_interface_pages_are_read_over_https_on_ports_that_end_in_443() {
+    use tokio_rustls::rustls::version::{TLS12, TLS13};
+
+    let receiver = avr_x_receiver().await;
+    for version in [&TLS12, &TLS13] {
+        let web_interface = Fake::start_https(version, |seen| match seen.path.as_str() {
+            "/ajax/speakers/get_config?type=4" => Reply::Body(DISTANCES_PAGE.to_vec()),
+            _ => Reply::Status(404),
+        })
+        .await;
+        assert_eq!(web_interface.port % 1000, 443);
+        let avr = fake_builder(&receiver, ReceiverType::AvrX)
+            .web_interface_port(web_interface.port)
+            .web_interface_config(test_http_config())
+            .connect()
+            .await
+            .unwrap();
+        let result = avr.update_speaker_details().await.unwrap();
+        assert_eq!(result.distances, PageStatus::Read, "{version:?}");
+        assert_eq!(result.crossovers, PageStatus::NotFound, "{version:?}");
+        assert!(avr.snapshot().device().speaker_setup.distances.is_some());
+    }
+}
+
+#[cfg(feature = "https")]
+#[tokio::test]
+async fn a_failed_tls_handshake_makes_the_page_unreadable() {
+    let receiver = avr_x_receiver().await;
+    let web_interface = Fake::start_without_tls().await;
+    let mut config = test_http_config();
+    config.connect_retry = std::time::Duration::from_millis(500);
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_port(web_interface.port)
+        .web_interface_config(config)
+        .connect()
+        .await
+        .unwrap();
+    let result = avr.update_speaker_details().await.unwrap();
+    assert_eq!(result.distances, PageStatus::Unreadable);
+    // Six pages with at most two requests each: a TLS error is not tried
+    // again within `connect_retry`.
+    assert!(web_interface.connection_count() <= 12);
+}
+
+#[cfg(not(feature = "https"))]
+#[tokio::test]
+async fn an_https_web_interface_port_needs_the_https_feature() {
+    let receiver = avr_x_receiver().await;
+    let error = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_port(10443)
+        .connect()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::InvalidConfig(denon_marantz::ConfigRule::HttpsFeatureOff)
+    ));
+    common::assert_no_requests(&receiver);
+}
+
 #[tokio::test]
 async fn a_missing_speaker_page_is_not_an_error() {
     let receiver = avr_x_receiver().await;

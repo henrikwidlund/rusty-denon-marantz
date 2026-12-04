@@ -36,7 +36,7 @@ pub enum PageStatus {
     /// The receiver did not answer in time.
     NoAnswer,
     /// The receiver answered, but the answer is not a page that the library
-    /// can read.
+    /// can read, or a TLS error came before the answer.
     Unreadable,
 }
 

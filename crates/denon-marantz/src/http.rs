@@ -1,8 +1,12 @@
 //! HTTP client for the HTTP interfaces of a receiver: AppCommand, the status
 //! pages and the web interface.
 //!
-//! Receivers speak plain HTTP on the local network. One client keeps a small
-//! pool of connections to one receiver and port.
+//! Receivers speak plain HTTP on the local network. Some serve the web
+//! interface with HTTPS, see [`web_interface_scheme`]. One client keeps a
+//! small pool of connections to one receiver and port.
+
+#[cfg(feature = "https")]
+mod tls;
 
 use std::error::Error as StdError;
 use std::io;
@@ -14,6 +18,7 @@ use denon_marantz_shared::host::{UrlHost, bare};
 use denon_marantz_shared::time;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
+use hyper::http::uri::Scheme;
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::{Client, Error as ClientError};
@@ -45,7 +50,8 @@ use crate::priority::Priority;
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct HttpConfig {
-    /// Time allowed to open a connection.
+    /// Time allowed to open the TCP connection. With HTTPS, the TLS
+    /// handshake is not counted here: `request_timeout` limits it.
     pub connect_timeout: Duration,
     /// Time allowed for a whole request, from sending it until the answer is read.
     /// It includes the connect time. The wait for the pacer and for commands
@@ -60,10 +66,10 @@ pub struct HttpConfig {
     /// How long a request tries again when the connection cannot be built,
     /// for example while the network of the caller comes up. The request was
     /// not sent then, so this is safe for commands too. A request that was
-    /// sent is never sent again. [`Duration::ZERO`] (the default) does not
-    /// try again. The tries stay within `request_timeout`. A short
-    /// `connect_timeout` makes a lost connect attempt end sooner, so that the
-    /// next try starts sooner.
+    /// sent is never sent again, and a TLS error is not tried again.
+    /// [`Duration::ZERO`] (the default) does not try again. The tries stay
+    /// within `request_timeout`. A short `connect_timeout` makes a lost
+    /// connect attempt end sooner, so that the next try starts sooner.
     pub connect_retry: Duration,
 }
 
@@ -73,6 +79,30 @@ const FIRST_CONNECT_PAUSE: Duration = Duration::from_millis(50);
 
 /// Longest pause between two tries to build a connection.
 const LAST_CONNECT_PAUSE: Duration = Duration::from_millis(250);
+
+/// Opens the connections. With the `https` feature, it can also open TLS
+/// connections.
+#[cfg(feature = "https")]
+type Connector = hyper_rustls::HttpsConnector<HttpConnector>;
+#[cfg(not(feature = "https"))]
+type Connector = HttpConnector;
+
+/// The scheme of the web interface on `port`: HTTPS on port 443 and on ports
+/// that end in 443, for example 10443, else HTTP.
+///
+/// # Errors
+///
+/// [`Error::InvalidConfig`] with [`ConfigRule::HttpsFeatureOff`] for an HTTPS
+/// port without the `https` feature.
+pub(crate) const fn web_interface_scheme(port: u16) -> Result<Scheme, Error> {
+    if port % 1000 != 443 {
+        Ok(Scheme::HTTP)
+    } else if cfg!(feature = "https") {
+        Ok(Scheme::HTTPS)
+    } else {
+        Err(Error::InvalidConfig(ConfigRule::HttpsFeatureOff))
+    }
+}
 
 impl HttpConfig {
     /// The default settings of the requests to the web interface pages on
@@ -151,7 +181,8 @@ impl Default for HttpConfig {
 /// Connections to one receiver on one port.
 #[derive(Debug)]
 pub struct HttpClient {
-    client: Client<HttpConnector, Full<Bytes>>,
+    client: Client<Connector, Full<Bytes>>,
+    scheme: Scheme,
     authority: hyper::http::uri::Authority,
     config: HttpConfig,
     pacer: Arc<Pacer>,
@@ -164,15 +195,34 @@ pub struct HttpClient {
 }
 
 impl HttpClient {
-    /// Creates a client. It does not connect yet. An IPv6 address in `host`
-    /// can have brackets. Link-local IPv6 addresses with a zone, for example
-    /// `fe80::1%en0`, are not supported.
+    /// Creates a client that uses plain HTTP. It does not connect yet. An
+    /// IPv6 address in `host` can have brackets. Link-local IPv6 addresses
+    /// with a zone, for example `fe80::1%en0`, are not supported.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidConfig`] if a setting is not valid, and
     /// [`Error::InvalidRequest`] if the host is not valid.
     pub fn new(host: &str, port: u16, config: HttpConfig) -> Result<Self, Error> {
+        Self::with_scheme(host, port, config, Scheme::HTTP)
+    }
+
+    /// Creates a client for the web interface, with the scheme of
+    /// [`web_interface_scheme`].
+    ///
+    /// # Errors
+    ///
+    /// See [`HttpClient::new`] and [`web_interface_scheme`].
+    pub(crate) fn web_interface(host: &str, port: u16, config: HttpConfig) -> Result<Self, Error> {
+        Self::with_scheme(host, port, config, web_interface_scheme(port)?)
+    }
+
+    fn with_scheme(
+        host: &str,
+        port: u16,
+        config: HttpConfig,
+        scheme: Scheme,
+    ) -> Result<Self, Error> {
         config.check()?;
         let authority = format!("{}:{port}", UrlHost(bare(host)))
             .parse()
@@ -180,12 +230,20 @@ impl HttpClient {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(config.connect_timeout));
         connector.set_nodelay(true);
+        #[cfg(feature = "https")]
+        let connector = {
+            // HttpConnector refuses https URIs by default. The TLS connector
+            // passes them to it.
+            connector.enforce_http(false);
+            hyper_rustls::HttpsConnector::from((connector, tls::config()))
+        };
         let client = Client::builder(TokioExecutor::new())
             .pool_idle_timeout(config.idle_timeout)
             .pool_max_idle_per_host(3)
             .build(connector);
         Ok(Self {
             client,
+            scheme,
             authority,
             config,
             pacer: Arc::new(Pacer::new(config.pacing)?),
@@ -224,6 +282,7 @@ impl HttpClient {
     pub(crate) fn without_pause(&self) -> Self {
         Self {
             client: self.client.clone(),
+            scheme: self.scheme.clone(),
             authority: self.authority.clone(),
             config: self.config,
             pacer: Arc::clone(&self.pacer),
@@ -370,7 +429,7 @@ impl HttpClient {
         body: Bytes,
     ) -> Result<(Bytes, Instant), Error> {
         let uri = Uri::builder()
-            .scheme("http")
+            .scheme(self.scheme.clone())
             .authority(self.authority.clone())
             .path_and_query(path)
             .build()
@@ -417,8 +476,13 @@ impl HttpClient {
             let try_started = Instant::now();
             match self.client.request(request).await {
                 Ok(response) => return Ok((response, try_started)),
-                // The request was not sent, so it can be sent again.
-                Err(error) if error.is_connect() && time::from_now(pause) <= deadline => {
+                // The request was not sent, so it can be sent again. A TLS
+                // error would come again.
+                Err(error)
+                    if error.is_connect()
+                        && time::from_now(pause) <= deadline
+                        && !causes(&error).any(is_tls) =>
+                {
                     tracing::debug!(host = self.authority(), %method, path, %error, "no connection, trying again");
                     tokio::time::sleep(pause).await;
                     pause = (pause * 2).min(LAST_CONNECT_PAUSE);
@@ -429,47 +493,54 @@ impl HttpClient {
     }
 
     fn describe(&self, method: &Method, path: &str) -> String {
-        format!("{method} http://{}{path}", self.authority)
+        format!("{method} {}://{}{path}", self.scheme, self.authority)
     }
 
     fn classify(&self, error: ClientError, method: &Method, path: &str) -> Error {
+        enum Kind {
+            Timeout,
+            Invalid,
+        }
+
         let request = self.describe(method, path);
         // A connect error means that nothing was written.
         let sent = !error.is_connect();
-        let mut source: Option<&(dyn StdError + 'static)> = Some(&error);
-        while let Some(cause) = source {
+        let kind = causes(&error).find_map(|cause| {
             if let Some(io) = cause.downcast_ref::<io::Error>()
                 && io.kind() == io::ErrorKind::TimedOut
             {
-                // A timeout of the socket after the connect: the request
-                // limit is the one that applies.
-                let limit = if sent {
+                return Some(Kind::Timeout);
+            }
+            // A connection that is closed before the answer is a network
+            // error, so that another try is made. A garbled answer and a
+            // TLS error are not.
+            let invalid = is_tls(cause)
+                || cause
+                    .downcast_ref::<hyper::Error>()
+                    .is_some_and(|hyper| hyper.is_parse() || hyper.is_parse_status());
+            invalid.then_some(Kind::Invalid)
+        });
+        match kind {
+            // A timeout of the socket after the connect: the request limit
+            // is the one that applies.
+            Some(Kind::Timeout) => Error::Timeout {
+                request,
+                limit: if sent {
                     self.config.request_timeout
                 } else {
                     self.config.connect_timeout
-                };
-                return Error::Timeout {
-                    request,
-                    limit,
-                    sent,
-                };
-            }
-            // A connection that is closed before the answer is a network
-            // error, so that another try is made. A garbled answer is not.
-            if let Some(hyper) = cause.downcast_ref::<hyper::Error>()
-                && (hyper.is_parse() || hyper.is_parse_status())
-            {
-                return Error::InvalidResponse {
-                    request,
-                    source: Box::new(error),
-                };
-            }
-            source = cause.source();
-        }
-        Error::Network {
-            request,
-            source: Box::new(error),
-            sent,
+                },
+                sent,
+            },
+            Some(Kind::Invalid) => Error::InvalidResponse {
+                request,
+                source: Box::new(error),
+            },
+            None => Error::Network {
+                request,
+                source: Box::new(error),
+                sent,
+            },
         }
     }
 
@@ -505,6 +576,36 @@ impl HttpClient {
             },
         }
     }
+}
+
+/// `error` and the chain of its sources.
+fn causes<'a>(
+    error: &'a (dyn StdError + 'static),
+) -> impl Iterator<Item = &'a (dyn StdError + 'static)> {
+    std::iter::successors(Some(error), |&cause| cause.source())
+}
+
+/// Returns true if `cause` is a TLS error. An [`io::Error`] that holds
+/// another error does not give it as its source, so this also looks inside.
+#[cfg(feature = "https")]
+fn is_tls(mut cause: &(dyn StdError + 'static)) -> bool {
+    loop {
+        if cause.is::<rustls::Error>() {
+            return true;
+        }
+        match cause
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::get_ref)
+        {
+            Some(inner) => cause = inner,
+            None => return false,
+        }
+    }
+}
+
+#[cfg(not(feature = "https"))]
+const fn is_tls(_cause: &(dyn StdError + 'static)) -> bool {
+    false
 }
 
 fn invalid_path(path: &str, error: &dyn std::fmt::Display) -> Error {
@@ -545,5 +646,27 @@ mod tests {
             HttpClient::new("127.0.0.1", 80, config),
             Err(Error::InvalidConfig(ConfigRule::HttpZeroValue))
         ));
+    }
+
+    #[test]
+    fn https_is_used_on_ports_that_end_in_443() {
+        for port in [80, 8080, 11080, 4430, 44] {
+            assert_eq!(
+                web_interface_scheme(port).ok(),
+                Some(Scheme::HTTP),
+                "{port}"
+            );
+        }
+        for port in [443, 8443, 10443] {
+            let scheme = web_interface_scheme(port);
+            if cfg!(feature = "https") {
+                assert_eq!(scheme.ok(), Some(Scheme::HTTPS), "{port}");
+            } else {
+                assert!(matches!(
+                    scheme,
+                    Err(Error::InvalidConfig(ConfigRule::HttpsFeatureOff))
+                ));
+            }
+        }
     }
 }

@@ -85,6 +85,9 @@ pub enum ConfigRule {
     /// `identify_on`, `AvrBuilder::probes` and `Probes::List`: the list of
     /// types and ports is empty.
     NoProbes,
+    /// `AvrBuilder::web_interface_port`: the port uses HTTPS, but the
+    /// `https` feature is off.
+    HttpsFeatureOff,
     /// A rule of the HEOS settings.
     #[cfg(feature = "heos")]
     Heos(denon_marantz_heos::ConfigRule),
@@ -116,6 +119,9 @@ impl ConfigRule {
             }
             Self::FollowUpZeroTime => "quiet, longest_wait and retry_every must be above 0",
             Self::NoProbes => "the list of types and ports to try must not be empty",
+            Self::HttpsFeatureOff => {
+                "web interface port 443 and ports that end in 443 use HTTPS, which needs the https feature"
+            }
             #[cfg(feature = "heos")]
             Self::Heos(rule) => rule.as_str(),
         }
@@ -174,7 +180,8 @@ pub enum Error {
         /// The request.
         request: String,
     },
-    /// The answer is not valid HTTP.
+    /// The answer is not valid HTTP, or a TLS error came before the answer,
+    /// for example a failed handshake.
     #[error("{request}: invalid answer: {}", Chain(&**source))]
     InvalidResponse {
         /// The request.
@@ -616,7 +623,8 @@ impl Error {
     }
 
     /// Returns true if the receiver answered, but not in a way that makes
-    /// sense, or nothing that was asked for could be read, also on HEOS.
+    /// sense, a TLS error came before the answer, or nothing that was asked
+    /// for could be read, also on HEOS.
     #[must_use]
     pub const fn is_invalid_response(&self) -> bool {
         matches!(self.heos(), Some(error) if error.is_invalid_response())

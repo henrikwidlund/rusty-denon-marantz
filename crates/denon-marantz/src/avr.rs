@@ -3125,7 +3125,12 @@ impl AvrBuilder {
         self
     }
 
-    /// Sets the port of the web interface. The default is 11080.
+    /// Sets the port of the web interface. The default is 11080. Port 443
+    /// and ports that end in 443, for example 10443, use HTTPS and accept any
+    /// certificate. HTTPS needs the `https` feature; without it, `connect`
+    /// fails with [`ConfigRule::HttpsFeatureOff`].
+    ///
+    /// [`ConfigRule::HttpsFeatureOff`]: crate::ConfigRule::HttpsFeatureOff
     #[must_use]
     pub const fn web_interface_port(mut self, port: u16) -> Self {
         self.web_interface_port = port;
@@ -3242,8 +3247,9 @@ impl AvrBuilder {
     ///
     /// Returns an error if the receiver cannot be reached, and
     /// [`Error::InvalidConfig`] if the telnet, HTTP, HEOS or follow-up read
-    /// settings are not valid, or if the list of [`AvrBuilder::probes`] is
-    /// empty. A missing or unusable device description is
+    /// settings are not valid, if the list of [`AvrBuilder::probes`] is
+    /// empty, or if the web interface port uses HTTPS and the `https` feature
+    /// is off. A missing or unusable device description is
     /// not an error: the brand is then the one from the device information,
     /// [`AvrBuilder::brand`] or [`Brand::Denon`], and the model is not known.
     pub async fn connect(self) -> Result<Avr, Error> {
@@ -3258,6 +3264,7 @@ impl AvrBuilder {
         self.telnet.check()?;
         self.http.check()?;
         self.web_interface.check()?;
+        crate::http::web_interface_scheme(self.web_interface_port)?;
         if let Some(follow_up) = &self.follow_up_read {
             follow_up.check()?;
         }
@@ -3371,7 +3378,7 @@ impl AvrBuilder {
             http.span().clone(),
         ));
         let web_interface =
-            HttpClient::new(&info.host, self.web_interface_port, self.web_interface)?
+            HttpClient::web_interface(&info.host, self.web_interface_port, self.web_interface)?
                 .with_priority(priority.clone())
                 .with_span(http.span().clone());
         Ok(Avr {

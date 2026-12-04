@@ -17,9 +17,11 @@ use denon_marantz::{
     Adaptive, Avr, AvrBuilder, ConfigRule, Error, FollowUpRead, HttpConfig, Pacing, Source,
 };
 use denon_marantz_proto::ReceiverType;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
+#[cfg(feature = "https")]
+use tokio_rustls::rustls::SupportedProtocolVersion;
 
 #[path = "../../../denon-marantz-heos/tests/common/closes.rs"]
 #[allow(
@@ -158,10 +160,70 @@ impl Fake {
         handler: impl Fn(&Seen) -> Reply + Send + Sync + 'static,
     ) -> Self {
         let listener = TcpListener::bind(bind).await.unwrap();
+        Self::listen(listener, handler, |socket| async move { Some(socket) })
+    }
+
+    /// Like [`Fake::start`], with HTTPS and a self-signed certificate, on a
+    /// free port that ends in 443. It allows only the TLS `version`.
+    #[cfg(feature = "https")]
+    pub(crate) async fn start_https(
+        version: &'static SupportedProtocolVersion,
+        handler: impl Fn(&Seen) -> Reply + Send + Sync + 'static,
+    ) -> Self {
+        use tokio_rustls::rustls::ServerConfig;
+        use tokio_rustls::rustls::crypto::ring;
+        use tokio_rustls::rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+
+        let certificate = CertificateDer::from(&include_bytes!("../data/tls/cert.der")[..]);
+        let key = PrivatePkcs8KeyDer::from(&include_bytes!("../data/tls/key.der")[..]);
+        #[expect(deprecated, reason = "the client uses ring")]
+        let provider = Arc::new(ring::default_provider());
+        let config = ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate], key.clone_key().into())
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+        Self::listen(https_listener().await, handler, move |socket| {
+            let accept = acceptor.accept(socket);
+            async move { accept.await.ok() }
+        })
+    }
+
+    /// A server on a free port that ends in 443 that answers the first bytes
+    /// of each connection with plain HTTP and closes it, so that a TLS
+    /// handshake fails.
+    #[cfg(feature = "https")]
+    pub(crate) async fn start_without_tls() -> Self {
+        Self::listen(
+            https_listener().await,
+            |_| Reply::Close,
+            |mut socket| async move {
+                let mut hello = [0_u8; 1024];
+                let _ = socket.read(&mut hello).await;
+                let _ = socket.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+                let _ = socket.shutdown().await;
+                while socket.read(&mut hello).await.is_ok_and(|read| read > 0) {}
+                None::<TcpStream>
+            },
+        )
+    }
+
+    /// Serves each connection of `listener` once `open` gave its stream.
+    fn listen<S, F>(
+        listener: TcpListener,
+        handler: impl Fn(&Seen) -> Reply + Send + Sync + 'static,
+        open: impl Fn(TcpStream) -> F + Send + 'static,
+    ) -> Self
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+        F: Future<Output = Option<S>> + Send + 'static,
+    {
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let connections = Arc::new(AtomicUsize::new(0));
-        let handler = Arc::new(handler);
+        let handler: Arc<dyn Fn(&Seen) -> Reply + Send + Sync> = Arc::new(handler);
         let (seen_for_task, connections_for_task) = (seen.clone(), connections.clone());
         tokio::spawn(async move {
             loop {
@@ -169,7 +231,13 @@ impl Fake {
                     return;
                 };
                 connections_for_task.fetch_add(1, Ordering::SeqCst);
-                tokio::spawn(serve(socket, handler.clone(), seen_for_task.clone()));
+                let (stream, handler, seen) =
+                    (open(socket), handler.clone(), seen_for_task.clone());
+                tokio::spawn(async move {
+                    if let Some(stream) = stream.await {
+                        serve(stream, handler, seen).await;
+                    }
+                });
             }
         });
         Self {
@@ -203,8 +271,19 @@ impl Fake {
     }
 }
 
+/// A listener on a free loopback port that ends in 443.
+#[cfg(feature = "https")]
+async fn https_listener() -> TcpListener {
+    for port in (20_443..=60_443).step_by(1000) {
+        if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+            return listener;
+        }
+    }
+    panic!("no free port that ends in 443");
+}
+
 /// Writes an answer with status 200. Returns false if the write failed.
-async fn write_body(socket: &mut TcpStream, body: &[u8]) -> bool {
+async fn write_body(socket: &mut (impl AsyncWrite + Unpin), body: &[u8]) -> bool {
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\n\r\n",
         body.len()
@@ -213,7 +292,7 @@ async fn write_body(socket: &mut TcpStream, body: &[u8]) -> bool {
 }
 
 async fn serve(
-    mut socket: TcpStream,
+    mut socket: impl AsyncRead + AsyncWrite + Unpin,
     handler: Arc<dyn Fn(&Seen) -> Reply + Send + Sync>,
     seen: Arc<Mutex<Vec<Seen>>>,
 ) {
@@ -253,7 +332,7 @@ async fn serve(
     }
 }
 
-async fn read_request(socket: &mut TcpStream, buffer: &mut Vec<u8>) -> Option<Seen> {
+async fn read_request(socket: &mut (impl AsyncRead + Unpin), buffer: &mut Vec<u8>) -> Option<Seen> {
     let head_end = loop {
         if let Some(position) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
             break position + 4;
