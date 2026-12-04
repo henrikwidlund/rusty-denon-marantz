@@ -181,7 +181,8 @@ impl HeosPlayer {
     /// shut down.
     #[must_use]
     pub fn now_playing(&self) -> Option<NowPlaying<'static>> {
-        self.state()?.current_media().cloned()
+        self.with_state(|state| state.current_media().cloned())
+            .flatten()
     }
 
     /// Plays, pauses or stops.
@@ -423,7 +424,7 @@ impl HeosPlayer {
     fn checked(&self, command: Command<'_>) -> Result<Arc<Heos>, denon_marantz_heos::Error> {
         self.heos().map_err(|error| {
             command
-                .write(&mut String::new())
+                .validate()
                 .map_or_else(denon_marantz_heos::Error::InvalidCommand, |()| error)
         })
     }
@@ -828,71 +829,79 @@ impl Match {
     }
 }
 
-/// Sets the status of the player from the connection and the players, each
-/// time one of them changes, and passes on the changes. Ends when the
-/// connection is gone.
+/// Sets the status of the player from the connection and the players, when
+/// the connection or the list of players changes or changes were lost, and
+/// passes on the changes. Ends when the connection is gone.
 async fn watch_player(
     mut watched: Watched,
     found: Match,
     status: Arc<watch::Sender<HeosPlayerStatus>>,
     forward: broadcast::Sender<Change>,
 ) {
-    let mut update = true;
+    if !watched.set_status(&found, &status) {
+        return;
+    }
     loop {
-        if update {
-            // The client was shut down, or its task ended.
-            if watched.players.has_changed().is_err()
-                || watched
-                    .heos
-                    .upgrade()
-                    .is_none_or(|heos| heos.is_shut_down())
-            {
-                set_if_changed(&status, HeosPlayerStatus::Disconnected);
-                return;
-            }
-            let new = if *watched.connection.borrow_and_update() == HeosStatus::Connected {
-                found
-                    .find(&watched.players.borrow_and_update())
-                    .map_or(HeosPlayerStatus::WaitingForPlayer, HeosPlayerStatus::Ready)
-            } else {
-                HeosPlayerStatus::Connecting
-            };
-            set_if_changed(&status, new);
-        }
-        update = true;
         tokio::select! {
-            // The status first, so that it is set before a change of the
-            // players is passed on.
             biased;
-            changed = watched.connection.changed() => if changed.is_err() {
-                set_if_changed(&status, HeosPlayerStatus::Disconnected);
-                return;
-            },
-            // The task of the client ended, for example after a shutdown
-            // through a kept client.
-            changed = watched.players.changed() => if changed.is_err() {
-                set_if_changed(&status, HeosPlayerStatus::Disconnected);
-                return;
-            },
-            change = watched.changes.recv() => {
-                update = false;
-                match change {
-                    // No subscriber is not an error.
-                    Ok(change) => drop(forward.send(change)),
-                    // Changes were lost: subscribers read everything again.
-                    Err(RecvError::Lagged(_)) => {
-                        let changes = all_changes(&watched.players.borrow());
-                        for change in changes {
-                            drop(forward.send(change));
-                        }
-                    }
-                    Err(RecvError::Closed) => {
-                        set_if_changed(&status, HeosPlayerStatus::Disconnected);
-                        return;
-                    }
+            changed = watched.connection.changed() => {
+                if changed.is_err() || !watched.set_status(&found, &status) {
+                    set_if_changed(&status, HeosPlayerStatus::Disconnected);
+                    return;
                 }
             }
+            change = watched.changes.recv() => match change {
+                Ok(change) => {
+                    // The status first, so that it is set before a change of
+                    // the players is passed on.
+                    if matches!(change, Change::Players) && !watched.set_status(&found, &status) {
+                        return;
+                    }
+                    // No subscriber is not an error.
+                    drop(forward.send(change));
+                }
+                // Changes were lost: subscribers read everything again.
+                Err(RecvError::Lagged(_)) => {
+                    if !watched.set_status(&found, &status) {
+                        return;
+                    }
+                    let changes = all_changes(&watched.players.borrow());
+                    for change in changes {
+                        drop(forward.send(change));
+                    }
+                }
+                // The task of the client ended, for example after a shutdown
+                // through a kept client.
+                Err(RecvError::Closed) => {
+                    set_if_changed(&status, HeosPlayerStatus::Disconnected);
+                    return;
+                }
+            },
         }
+    }
+}
+
+impl Watched {
+    /// Sets the status of the player from the connection and the players.
+    /// Returns false, with the status `Disconnected`, if the connection is
+    /// gone.
+    fn set_status(&mut self, found: &Match, status: &watch::Sender<HeosPlayerStatus>) -> bool {
+        // The client was shut down, or its task ended.
+        if self.players.has_changed().is_err()
+            || self.heos.upgrade().is_none_or(|heos| heos.is_shut_down())
+        {
+            set_if_changed(status, HeosPlayerStatus::Disconnected);
+            return false;
+        }
+        let new = if *self.connection.borrow_and_update() == HeosStatus::Connected {
+            found
+                .find(&self.players.borrow())
+                .map_or(HeosPlayerStatus::WaitingForPlayer, HeosPlayerStatus::Ready)
+        } else {
+            HeosPlayerStatus::Connecting
+        };
+        set_if_changed(status, new);
+        true
     }
 }
 

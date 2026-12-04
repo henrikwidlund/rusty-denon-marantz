@@ -25,7 +25,8 @@ discovery = ["http", "tokio/macros", "tokio/rt", "dep:denon-marantz-discovery", 
 mdns = ["discovery", "dep:mdns-sd"]
 # The HEOS player of the receiver, for playback. See `Avr::heos`.
 heos = ["http", "tokio/macros", "dep:denon-marantz-heos"]
-# Full message dumps in trace logs. Can contain personal data.
+# Full message dumps in trace logs. With `heos`, also the text of JSON errors
+# in HEOS debug logs. Can contain personal data.
 sensitive-logs = ["denon-marantz-heos?/sensitive-logs"]
 # Serialize and Deserialize for `Info`, `MissingSources`, `Probe`,
 # `FirmwareIds`, `QuerySet`, `StableId` and `PresetForm`, to store them, and

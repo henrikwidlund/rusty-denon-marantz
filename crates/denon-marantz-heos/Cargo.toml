@@ -13,7 +13,8 @@ categories = ["network-programming", "api-bindings"]
 exclude = ["/tests"]
 
 [features]
-# Full lines in trace logs. Can contain personal data.
+# Full lines in trace logs, and the text of JSON errors in debug logs. Can
+# contain personal data.
 sensitive-logs = []
 
 [dependencies]

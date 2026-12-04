@@ -18,8 +18,8 @@ You can use this crate alone for HEOS players. The
 [`denon-marantz`](https://crates.io/crates/denon-marantz) crate re-exports it
 as `denon_marantz::heos` (feature `heos`).
 
-Feature `sensitive-logs`: full lines in trace logs. They can contain personal
-data.
+Feature `sensitive-logs`: full lines in trace logs, and the text of JSON
+errors in debug logs. They can contain personal data.
 
 Minimum supported Rust version: 1.100.
 

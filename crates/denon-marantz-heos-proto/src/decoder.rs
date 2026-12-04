@@ -57,12 +57,6 @@ impl LineDecoder {
             self.pending.extend_from_slice(rest);
         }
     }
-
-    /// Forgets a partial line. Call this when the connection is closed.
-    pub fn reset(&mut self) {
-        self.pending.clear();
-        self.dropping = false;
-    }
 }
 
 /// Removes the carriage return. Only a line that is not valid UTF-8 is copied.
@@ -145,14 +139,6 @@ mod tests {
             lines(&mut decoder, b"\r\n"),
             [String::from_utf8(long).unwrap()]
         );
-    }
-
-    #[test]
-    fn reset_forgets_a_partial_line() {
-        let mut decoder = LineDecoder::new();
-        assert_eq!(lines(&mut decoder, b"{\"a\""), NONE);
-        decoder.reset();
-        assert_eq!(lines(&mut decoder, b"{}\r\n"), ["{}"]);
     }
 
     proptest::proptest! {

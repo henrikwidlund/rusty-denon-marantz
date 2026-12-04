@@ -155,7 +155,10 @@ pub enum Change {
     /// Players were added or removed, or their details changed.
     Players,
     /// The players could not be read. The list of players stays as it was.
-    /// The reason is in the debug log.
+    /// The reason is in the debug log. The client reads them again after a
+    /// wait: first `HeosConfig::reconnect_min`, then twice as long after
+    /// each read that did not work, up to 30 seconds. A longer
+    /// `HeosConfig::reconnect_min` stays as it is.
     PlayersNotRead,
     /// The play state of a player changed.
     PlayState(PlayerId),

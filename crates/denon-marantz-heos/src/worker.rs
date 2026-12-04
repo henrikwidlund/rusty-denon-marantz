@@ -8,7 +8,8 @@
 //! Answers to reads of the state, and to `set_play_mode`, also change the
 //! state. When a connection is idle, the task sends a heartbeat. When a
 //! connection is lost, both are opened again, and the players and their state
-//! are read again.
+//! are read again. When the players cannot be read, the task reads them
+//! again after a wait.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -41,6 +42,40 @@ const MAX_QUEUED: usize = 256;
 /// a sign, for example 4294937296 for -30000. A length like that was not seen,
 /// but is checked the same way.
 const MAX_PROGRESS_MS: u64 = 2_147_483_647;
+
+/// Longest wait before the players are read again after a read that did not
+/// work.
+const PLAYERS_WAIT_MAX: Duration = Duration::from_secs(30);
+
+/// The wait before the players are read again after a read that did not
+/// work.
+#[derive(Debug)]
+struct PlayersWait {
+    /// The wait after the first such read.
+    first: Duration,
+    /// The wait after the next such read.
+    next: Duration,
+}
+
+impl PlayersWait {
+    const fn new(first: Duration) -> Self {
+        Self { first, next: first }
+    }
+
+    /// The wait after a read that did not work. It doubles with each such
+    /// read in a row, up to [`PLAYERS_WAIT_MAX`], or up to the first wait if
+    /// that is longer.
+    fn after_failure(&mut self) -> Duration {
+        let wait = self.next;
+        self.next = wait.saturating_mul(2).min(PLAYERS_WAIT_MAX.max(self.first));
+        wait
+    }
+
+    /// Starts again at the first wait, after a read that worked.
+    const fn reset(&mut self) {
+        self.next = self.first;
+    }
+}
 
 const GET_PLAYERS: &str = Command::GetPlayers.name();
 const REGISTER: &str = Command::RegisterForChangeEvents { enable: true }.name();
@@ -327,6 +362,10 @@ struct Session<'a> {
     /// The last read of the players did not work. A waiter for
     /// [`Job::Synced`] gets this error.
     players_error: Option<PlayersError>,
+    /// When the players are read again after a read that did not work.
+    players_retry: Option<Instant>,
+    /// The wait before the next such read.
+    players_wait: PlayersWait,
     /// The queues may have changed while there was no connection. Subscribers
     /// are told after the players are read.
     queues_unknown: bool,
@@ -353,6 +392,8 @@ impl<'a> Session<'a> {
             event_read: now,
             event_asked: false,
             players_error: None,
+            players_retry: None,
+            players_wait: PlayersWait::new(worker.config.reconnect_min),
             queues_unknown: reconnected,
         }
     }
@@ -597,6 +638,9 @@ impl<'a> Session<'a> {
         for &(_, due) in &self.now_playing_due {
             wake = wake.min(due);
         }
+        if let Some(due) = self.players_retry {
+            wake = wake.min(due);
+        }
         wake
     }
 
@@ -626,6 +670,16 @@ impl<'a> Session<'a> {
             } else {
                 index += 1;
             }
+        }
+        // A read of the worker that waits for its answer sets the time again
+        // if it fails. A read of a caller can end without an answer.
+        if self.players_retry.take_if(|due| *due <= now).is_some()
+            && !matches!(
+                &self.pending,
+                Some(pending) if pending.name == GET_PLAYERS && pending.reply.is_none()
+            )
+        {
+            self.queue_once(Job::internal(Command::GetPlayers));
         }
         if self.pending.is_none()
             && self.held.is_none()
@@ -775,15 +829,19 @@ impl<'a> Session<'a> {
                         });
                     }
                     self.players_error = None;
+                    self.players_retry = None;
+                    self.players_wait.reset();
                 }
                 Err(error) => {
-                    tracing::debug!(%error, "HEOS players not valid");
+                    tracing::debug!(error = %LogError(&error), "HEOS players not valid");
                     self.players_failed(PlayersError::Invalid(error));
                 }
             },
             GET_PLAY_STATE => match (pid(), response.play_state()) {
                 (Some(pid), Ok(state)) => self.shared().set_play_state(pid, state),
-                (_, Err(error)) => tracing::debug!(%error, "HEOS play state not valid"),
+                (_, Err(error)) => {
+                    tracing::debug!(error = %LogError(&error), "HEOS play state not valid");
+                }
                 (None, Ok(_)) => {}
             },
             GET_NOW_PLAYING => match (pid(), response.now_playing()) {
@@ -792,7 +850,9 @@ impl<'a> Session<'a> {
                 (Some(pid), Ok(media)) => self
                     .shared()
                     .set_now_playing(pid, media.filter(|media| !media.is_empty())),
-                (_, Err(error)) => tracing::debug!(%error, "HEOS now playing not valid"),
+                (_, Err(error)) => {
+                    tracing::debug!(error = %LogError(&error), "HEOS now playing not valid");
+                }
                 (None, Ok(_)) => {}
             },
             GET_PLAY_MODE | SET_PLAY_MODE => match (pid(), response.play_mode()) {
@@ -800,7 +860,9 @@ impl<'a> Session<'a> {
                     self.shared()
                         .set_play_mode(pid, Some(mode.repeat), Some(mode.shuffle));
                 }
-                (_, Err(error)) => tracing::debug!(%error, "HEOS play mode not valid"),
+                (_, Err(error)) => {
+                    tracing::debug!(error = %LogError(&error), "HEOS play mode not valid");
+                }
                 (None, Ok(_)) => {}
             },
             _ => {}
@@ -808,8 +870,10 @@ impl<'a> Session<'a> {
     }
 
     /// Notes that the players could not be read, and tells the subscribers.
+    /// The players are read again after a wait.
     fn players_failed(&mut self, error: PlayersError) {
         self.players_error = Some(error);
+        self.players_retry = Some(time::from_now(self.players_wait.after_failure()));
         self.shared().publish(Change::PlayersNotRead);
     }
 
@@ -832,7 +896,7 @@ impl<'a> Session<'a> {
                 return None;
             }
             Err(error) => {
-                tracing::debug!(event = response.command(), %error, "HEOS event not valid");
+                tracing::debug!(event = response.command(), error = %LogError(&error), "HEOS event not valid");
                 return None;
             }
         };
@@ -892,6 +956,20 @@ fn log_line(line: &str) {
     }
 }
 
+/// The text of an error for the logs. Without `sensitive-logs`, a JSON error
+/// shows only its place: its text can quote a part of the line.
+struct LogError<'a>(&'a denon_marantz_heos_proto::Error);
+
+impl std::fmt::Display for LogError<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(not(feature = "sensitive-logs"))]
+        if let denon_marantz_heos_proto::Error::InvalidJson { line, column, .. } = self.0 {
+            return write!(f, "invalid JSON at line {line}, column {column}");
+        }
+        self.0.fmt(f)
+    }
+}
+
 /// Refuses the waiting requests and all that come later, when the task ends.
 fn refuse_all(requests: &mut mpsc::Receiver<Request>) {
     requests.close();
@@ -926,4 +1004,35 @@ async fn open(host: &str, config: &HeosConfig) -> Result<TcpStream, Error> {
                 ConnectError::Io(source) => Error::Network { request, source },
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_players_wait_doubles_up_to_its_limit() {
+        let mut wait = PlayersWait::new(Duration::from_secs(4));
+        let waits: Vec<_> = (0..6).map(|_| wait.after_failure().as_secs()).collect();
+        assert_eq!(waits, [4, 8, 16, 30, 30, 30]);
+    }
+
+    #[test]
+    fn the_players_wait_starts_again_after_a_read_that_worked() {
+        let mut wait = PlayersWait::new(Duration::from_secs(1));
+        assert_eq!(wait.after_failure(), Duration::from_secs(1));
+        assert_eq!(wait.after_failure(), Duration::from_secs(2));
+        wait.reset();
+        assert_eq!(wait.after_failure(), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_first_players_wait_above_the_limit_stays() {
+        let mut wait = PlayersWait::new(Duration::from_secs(40));
+        assert_eq!(wait.after_failure(), Duration::from_secs(40));
+        assert_eq!(wait.after_failure(), Duration::from_secs(40));
+        let mut wait = PlayersWait::new(Duration::MAX);
+        assert_eq!(wait.after_failure(), Duration::MAX);
+        assert_eq!(wait.after_failure(), Duration::MAX);
+    }
 }

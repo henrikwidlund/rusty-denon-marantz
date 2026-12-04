@@ -71,6 +71,10 @@ pub struct HeosConfig {
     /// Time to wait before the first try to connect again. It doubles with
     /// each failed try up to [`HeosConfig::reconnect_max`]. After a refused
     /// register for change events, it also doubles with each refusal in a row.
+    ///
+    /// It is also the first wait before the players are read again after a
+    /// read that did not work. That wait doubles with each such read in a
+    /// row, up to 30 seconds, or stays at this time if it is longer.
     pub reconnect_min: Duration,
     /// Longest time to wait between two tries to connect again.
     pub reconnect_max: Duration,
@@ -138,7 +142,7 @@ impl Answer {
         &self.line
     }
 
-    /// The parsed line.
+    /// The parsed line. Each call parses the line.
     #[must_use]
     pub fn response(&self) -> Response<'_> {
         // The task parsed the line before, so this works.
@@ -469,7 +473,9 @@ impl Heos {
 
     /// Reads the players and their state again. Returns when all is read.
     /// It is an error if the players cannot be read, or if there is no
-    /// connection or it ends.
+    /// connection or it ends. After players that cannot be read, the client
+    /// reads them again by itself after a wait, see
+    /// [`Change::PlayersNotRead`].
     pub async fn refresh(&self) -> Result<(), Error> {
         let (done, read) = oneshot::channel();
         self.request(Request::Refresh(done)).await?;

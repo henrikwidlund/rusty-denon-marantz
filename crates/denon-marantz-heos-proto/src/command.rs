@@ -285,7 +285,12 @@ impl Command<'_> {
         Ok(())
     }
 
-    fn validate(&self) -> Result<(), Error> {
+    /// Checks the values of the command, as [`Command::write`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ValueOutOfRange`] or [`Error::InvalidCommandText`].
+    pub fn validate(&self) -> Result<(), Error> {
         match *self {
             Self::GetQueue {
                 range: Some((first, last)),
@@ -725,6 +730,7 @@ mod tests {
             let mut out = String::from("kept");
             assert_eq!(command.write(&mut out), Err(expected.clone()));
             assert_eq!(out, "kept");
+            assert_eq!(command.validate(), Err(expected.clone()));
             assert!(expected.is_invalid_input());
         }
     }

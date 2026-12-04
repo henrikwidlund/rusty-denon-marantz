@@ -991,8 +991,42 @@ async fn connect_fails_if_the_device_refuses_the_players() {
         failed(error),
         ("player/get_players", Some(ErrorCode::InternalError))
     );
-    // A failure that is not a busy answer is not sent again.
+    // The failed connect stops the task, so the players are not read again.
     assert_eq!(fake.count("player/get_players"), 1);
+}
+
+#[tokio::test]
+async fn players_that_could_not_be_read_are_read_again() {
+    let reads = counter();
+    let fake = Fake::start(move |line| {
+        // The second read of the players fails.
+        if name(line) == "player/get_players" && reads() == 1 {
+            return Reply::Lines(vec![failure(
+                "player/get_players",
+                "eid=10&text=System error",
+            )]);
+        }
+        from_data(line)
+    })
+    .await;
+    let heos = connect(&fake).await;
+    wait_for_registers(&fake, 1).await;
+    let mut changes = heos.changes();
+    fake.push(event("players_changed", ""));
+    assert_eq!(next_change(&mut changes).await, Change::PlayersNotRead);
+    // No new event: the client asks again by itself.
+    wait_until("the third player list", || {
+        fake.count("player/get_players") == 3
+    })
+    .await;
+    wait_until("the reads of the player", || {
+        fake.count("player/get_play_state") == 2
+            && fake.count("player/get_now_playing_media") == 2
+            && fake.count("player/get_play_mode") == 2
+    })
+    .await;
+    heos.refresh().await.unwrap();
+    assert_eq!(fake.count("player/get_players"), 4);
 }
 
 #[tokio::test]
@@ -1096,6 +1130,35 @@ async fn the_worker_logs_in_the_heos_span() {
     let span = logs.span_of("HEOS connected", 0, "heos");
     assert!(span.contains("host=127.0.0.1"), "{span}");
     logs.assert_all_in(0, &[&span]);
+}
+
+#[cfg(not(feature = "sensitive-logs"))]
+#[tokio::test]
+async fn logs_hide_the_text_of_an_answer_that_is_not_valid() {
+    let (logs, _guard) = LogBuffer::capture("denon_marantz_heos=trace");
+    let reads = counter();
+    let fake = Fake::start(move |line| {
+        // The second read of the players has a text where a list must be.
+        if name(line) == "player/get_players" && reads() == 1 {
+            return Reply::Lines(vec![
+                r#"{"heos": {"command": "player/get_players", "result": "success", "message": ""}, "payload": "Private Song"}"#
+                    .to_owned(),
+            ]);
+        }
+        from_data(line)
+    })
+    .await;
+    let heos = connect(&fake).await;
+    wait_for_registers(&fake, 1).await;
+    fake.push(event("players_changed", ""));
+    wait_until("the log of the answer", || {
+        logs.text().contains("HEOS players not valid")
+    })
+    .await;
+    heos.close().await;
+    let text = logs.text();
+    assert!(text.contains("invalid JSON at line"), "{text}");
+    assert!(!text.contains("Private Song"), "{text}");
 }
 
 #[cfg(not(feature = "sensitive-logs"))]
