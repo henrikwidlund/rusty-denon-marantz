@@ -94,6 +94,29 @@ pub(crate) fn on_off(text: &str) -> Option<bool> {
     }
 }
 
+/// Returns true if `text` has `word`, ignoring ASCII case.
+pub(crate) fn contains_ignore_case(text: &str, word: &str) -> bool {
+    word.is_empty()
+        || text
+            .as_bytes()
+            .windows(word.len())
+            .any(|part| part.eq_ignore_ascii_case(word.as_bytes()))
+}
+
+/// `ON` or `OFF`, as telnet commands have them.
+pub(crate) const fn on_off_code(on: bool) -> &'static str {
+    if on { "ON" } else { "OFF" }
+}
+
+/// A number written with digits only, not more than `max`.
+pub(crate) fn number<T: TryFrom<u16>>(text: &str, max: u16) -> Option<T> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let value: u16 = text.parse().ok().filter(|value| *value <= max)?;
+    T::try_from(value).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
@@ -128,6 +151,23 @@ mod tests {
         assert_eq!(slot.as_deref(), Some("b"));
         assert!(set_text(&mut slot, None::<&str>));
         assert_eq!(slot, None);
+    }
+
+    #[test]
+    fn contains_ignore_case_finds_a_word_in_any_case() {
+        assert!(contains_ignore_case("Marantz SR7015", "marantz"));
+        assert!(!contains_ignore_case("Denon", "marantz"));
+        assert!(!contains_ignore_case("ma", "marantz"));
+    }
+
+    #[test]
+    fn number_reads_digits_only() {
+        assert_eq!(number::<u8>("07", 10), Some(7));
+        assert_eq!(number::<u8>("11", 10), None);
+        assert_eq!(number::<u8>("+7", 10), None);
+        assert_eq!(number::<u8>(" 7", 10), None);
+        assert_eq!(number::<u8>("", 10), None);
+        assert_eq!(number::<u8>("300", 999), None);
     }
 
     #[test]

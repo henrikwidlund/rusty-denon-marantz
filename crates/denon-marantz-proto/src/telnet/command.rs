@@ -10,6 +10,7 @@ use crate::error::{Argument, Error};
 use crate::network_audio::NetworkAudioCommand;
 use crate::picture::PictureSettingValue;
 use crate::remote_key::{RemoteKey, write_denon_code, write_marantz_code};
+use crate::shared::on_off_code;
 use crate::sound_settings::SoundSettingValue;
 use crate::source::Source;
 use crate::text::reject_control;
@@ -159,9 +160,9 @@ pub enum Command<'a> {
     SetChannelVolume(ChannelVolumeCommand),
     /// Sets a setting of the whole receiver, for example the dimmer.
     SetDeviceSetting(DeviceSettingValue),
-    /// Sets a setting of zone 2 or zone 3, for example the bass. The zone given
+    /// Sets a setting of a zone, for example the sleep timer. The zone given
     /// to [`Command::write_line`] chooses the zone. Returns
-    /// [`Error::UnsupportedZone`] for the main zone.
+    /// [`Error::UnsupportedZone`] for a setting that the zone does not have.
     SetZoneSetting(ZoneSettingValue),
     /// Controls the tuner.
     Tuner(TunerCommand),
@@ -176,7 +177,9 @@ pub enum Command<'a> {
     /// the errors.
     RemoteKey(RemoteKey),
     /// Presses a Denon key by its number, for example `945`. The zone gives
-    /// the category. Returns [`Error::UnsupportedKey`] for Marantz.
+    /// the category, so this cannot press a playback key: use
+    /// [`Command::RemoteKey`] for those. Returns [`Error::UnsupportedKey`]
+    /// for Marantz.
     DenonKeyCode(u16),
     /// Presses a Marantz key by the digits after `RCRC5`, for example
     /// `2708105`. Returns [`Error::UnsupportedKey`] for Denon.
@@ -295,7 +298,7 @@ impl Command<'_> {
                     Brand::Denon => "OPALSSET ",
                     Brand::Marantz => "SSHOSALS ",
                 });
-                out.push_str(if on { "ON" } else { "OFF" });
+                out.push_str(on_off_code(on));
             }
             Self::SetTrigger(trigger, on) => push_trigger(out, trigger, on),
             Self::SetInputMode(mode) => {
@@ -355,17 +358,12 @@ fn push_main_tone(out: &mut String, name: &str, level: ToneLevel) -> Result<(), 
 }
 
 fn push_trigger(out: &mut String, trigger: Trigger, on: bool) {
-    let _ = write!(
-        out,
-        "TR{} {}",
-        trigger.number(),
-        if on { "ON" } else { "OFF" }
-    );
+    let _ = write!(out, "TR{} {}", trigger.number(), on_off_code(on));
 }
 
 fn push_on_off(out: &mut String, prefix: &str, on: bool) {
     out.push_str(prefix);
-    out.push_str(if on { "ON" } else { "OFF" });
+    out.push_str(on_off_code(on));
 }
 
 /// Appends the prefix and the name, if the name is valid text.

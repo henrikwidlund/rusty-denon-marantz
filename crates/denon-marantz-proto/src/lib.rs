@@ -52,6 +52,9 @@ mod zone_settings;
 /// a source that comes after this is ignored.
 pub(crate) const MAX_SOURCES: usize = 64;
 
+/// Port of the web interface.
+pub const WEB_INTERFACE_PORT: u16 = 11080;
+
 pub mod appcommand;
 pub mod setting_names;
 mod sound_mode_list;
@@ -107,13 +110,12 @@ pub use sound_settings::{
 pub use source::Source;
 pub use source_list::{SourceInfo, SourceList};
 pub use speaker_extras::{
-    LfeDistribution, PLAYBACK_2CH_PATH, Playback2Ch, SubwooferOutput2Ch, XLR_ASSIGN_PATH,
-    XlrAssign, XlrOutput, XlrTarget,
+    PLAYBACK_2CH_PATH, Playback2Ch, XLR_ASSIGN_PATH, XlrAssign, XlrOutput, XlrTarget,
 };
 pub use speaker_setup::{Crossover, SpeakerGroup, SpeakerSetup};
 pub use speaker_tables::{
     BASS_PATH, BassSettings, CHANNEL_LEVELS_PATH, CROSSOVERS_PATH, DISTANCES_PATH, DistanceUnit,
-    LFE_DISTRIBUTION_OFF, SpeakerTable, SubwooferOutputMode, TableEntry, WEB_INTERFACE_PORT,
+    LfeDistribution, SpeakerTable, SubwooferOutputMode, TableEntry,
 };
 pub use spec::{SpecFeature, SpecGeneration, spec_feature_of_line};
 pub use state::{Change, DeviceState, DiracSlot, Setting, State, ZoneState};

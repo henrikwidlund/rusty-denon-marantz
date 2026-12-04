@@ -5,8 +5,10 @@
 //! something that is not a known value.
 //!
 //! Telnet events change one value at a time. An event with text that cannot be
-//! read is ignored, so the last known value stays. An `AppCommand` answer is a
-//! full snapshot. A value in it that cannot be read makes the value unknown.
+//! read is ignored, so the last known value stays. Signal values are the
+//! exception: a signal text that cannot be read makes the value unknown, see
+//! [`SignalState`]. An `AppCommand` answer is a full snapshot. A value in it
+//! that cannot be read makes the value unknown.
 //!
 //! The web interface has values that telnet does not report. A page fills its
 //! values when it is read, and the receiver does not send changes of it.
@@ -23,7 +25,7 @@ use crate::network_audio::MAX_NETWORK_PRESET;
 use crate::now_playing::{NowPlaying, PlayingKind};
 use crate::picture::PictureSettings;
 use crate::settings_availability::{GroupAvailability, SettingsAvailability};
-use crate::shared::{on_off, one_zero, set, set_text};
+use crate::shared::{number, on_off, one_zero, set, set_text};
 use crate::signal::ChannelLayout;
 use crate::signal::SignalState;
 use crate::signal_pages::{AudioChannelsPage, VideoSignalPage};
@@ -563,6 +565,15 @@ impl State {
         }
     }
 
+    /// Forgets the part of a `CV` list and of a sound mode list that came
+    /// without its `END` line. Call it when a telnet connection starts, so
+    /// that a list that the last connection did not finish is not joined
+    /// with the next list. The client does it.
+    pub fn connection_started(&mut self) {
+        self.pending_channels.clear();
+        self.device.sound_modes.forget_pending();
+    }
+
     /// Takes the changes that applied events caused besides the ones that they
     /// returned. A source change of the main zone clears
     /// [`DeviceState::now_playing`], which is a change of its own. A new
@@ -647,6 +658,9 @@ impl State {
     pub fn apply_message(&mut self, message: &Message<'_>) -> Option<Change> {
         let parameter = message.parameter;
         let zone = message.zone.zone();
+        if matches!(zone, Some(Zone::Zone2 | Zone::Zone3)) && !is_zone_event(message.event) {
+            return None;
+        }
         match message.event {
             Event::Zm if !self.single_zone => self.set_power(zone?, parameter),
             Event::Pw if self.single_zone => self.set_power(Zone::Main, parameter),
@@ -696,6 +710,8 @@ impl State {
                     return self.apply_device_ss(parameter);
                 };
                 let value = value.trim();
+                // The main zone limit has the form of `MV`. The limits of
+                // zone 2 and zone 3 are whole dB, see `apply_zone_volume`.
                 let limit = if matches!(value, "OFF" | "") {
                     None
                 } else {
@@ -767,6 +783,9 @@ impl State {
     /// write lines that the receiver does not send, so they can leave a value
     /// that the receiver never reports. Take a new state from the receiver
     /// after them.
+    ///
+    /// `None` means no change. It is also the result for a command that
+    /// cannot be written, for example with a value out of range.
     pub fn apply_command(
         &mut self,
         brand: Brand,
@@ -793,7 +812,11 @@ impl State {
             };
             return self.set_power(message.zone.zone()?, parameter);
         }
-        self.apply_message(&message)
+        // A command is not a line of a `CV` list.
+        let pending = self.pending_channels.len();
+        let change = self.apply_message(&message);
+        self.pending_channels.truncate(pending);
+        change
     }
 
     /// Stores the physical inputs of the sources, from the input assign page
@@ -998,8 +1021,9 @@ impl State {
                     set(&mut z.auto_standby, standby)
                 })
             }
-            // Only the main zone has a sound mode.
-            Field::SoundModeRaw if zone != Zone::Main => None,
+            // Only the main zone has a sound mode, and the answer has the bass
+            // and treble of the main zone only.
+            Field::SoundModeRaw | Field::Bass | Field::Treble if zone != Zone::Main => None,
             Field::SoundModeRaw => {
                 // A blank mode is no mode.
                 let mode = value
@@ -1232,14 +1256,9 @@ impl State {
 
     /// Applies the quick select of a zone, for example `QUICK3` or `SMART0`.
     fn apply_quick_select(&mut self, zone: Zone, parameter: &str) -> Option<Change> {
-        let number: u8 = parameter
-            .get(5..)?
-            .trim()
-            .parse()
-            .ok()
-            .filter(|n| *n <= MAX_QUICK_SELECT)?;
+        let slot: u8 = number(parameter.get(5..)?.trim(), u16::from(MAX_QUICK_SELECT))?;
         self.zone_change(zone, Setting::QuickSelect, |z| {
-            set(&mut z.quick_select, Some(number))
+            set(&mut z.quick_select, Some(slot))
         })
     }
 
@@ -1713,8 +1732,14 @@ impl State {
             return self.sound_change(|s| s.apply_subwoofer_cv(on));
         }
         let changed = if is_end(parameter) {
-            let list = std::mem::take(&mut self.pending_channels);
-            set_active_channels(&mut self.device.active_channels, list)
+            // An empty list is ignored. Both buffers are kept.
+            let changed = !self.pending_channels.is_empty()
+                && self.pending_channels != self.device.active_channels;
+            if changed {
+                std::mem::swap(&mut self.device.active_channels, &mut self.pending_channels);
+            }
+            self.pending_channels.clear();
+            changed
         } else {
             let (code, value) = parameter.split_once(' ')?;
             let channel = Channel::from_code(code)?;
@@ -1871,6 +1896,25 @@ impl State {
             setting,
         })
     }
+}
+
+/// Returns true for the events that a line of zone 2 or zone 3 can have. Any
+/// other event is a value of the receiver or of the main zone. A new arm for
+/// zone 2 or zone 3 in `apply_message` needs its event here.
+const fn is_zone_event(event: Event) -> bool {
+    matches!(
+        event,
+        Event::Z2
+            | Event::Z3
+            | Event::Mv
+            | Event::Mu
+            | Event::Si
+            | Event::Stby
+            | Event::Slp
+            | Event::Ps
+            | Event::Cv
+            | Event::Hd
+    )
 }
 
 /// Splits a volume setting event, for example `VCTZ2SLIM 070`, into the zone,
@@ -2147,6 +2191,15 @@ mod tests {
         // A value that is not known is kept as text.
         assert_eq!(apply(&mut state, "PSLFL 07"), changed());
         assert_eq!(state.device().sound_settings.lfe_external_input, Some(10));
+        assert_eq!(
+            state
+                .device()
+                .sound_settings
+                .other
+                .get("LFL")
+                .map(String::as_str),
+            Some("07")
+        );
     }
 
     #[test]
@@ -2517,6 +2570,76 @@ mod tests {
             state.apply_field(Zone::Main, Field::SoundModeRaw, Some("Stereo")),
             change(Some(Zone::Main), Setting::SoundMode)
         );
+    }
+
+    #[test]
+    fn only_the_main_zone_has_the_tone_of_an_answer() {
+        let mut state = State::new(false);
+        for zone in [Zone::Zone2, Zone::Zone3] {
+            assert_eq!(state.apply_field(zone, Field::Bass, Some("5")), None);
+            assert_eq!(state.apply_field(zone, Field::Treble, Some("8")), None);
+            assert_eq!(state.zone(zone).bass, None);
+            assert_eq!(state.zone(zone).treble, None);
+        }
+        assert_eq!(
+            state.apply_field(Zone::Main, Field::Bass, Some("5")),
+            change(Some(Zone::Main), Setting::Bass)
+        );
+        // The tone that a zone reported stays.
+        assert!(apply(&mut state, "Z2PSBAS 52").is_some());
+        let bass = state.zone(Zone::Zone2).bass;
+        assert!(bass.is_some());
+        assert_eq!(state.apply_field(Zone::Zone2, Field::Bass, Some("5")), None);
+        assert_eq!(state.zone(Zone::Zone2).bass, bass);
+    }
+
+    #[test]
+    fn zone_lines_do_not_change_receiver_values() {
+        let mut state = State::new(false);
+        let before = state.clone();
+        for line in [
+            "Z2DCPCM",
+            "Z2MNMEN ON",
+            "Z3MNMEN ON",
+            "Z2BTTX ON",
+            "Z2DIM BRI",
+            "Z2SYREMOTE LOCK ON",
+            "Z3NSFRN Name",
+            "Z2OPSTS",
+        ] {
+            assert_eq!(apply(&mut state, line), None, "{line}");
+        }
+        assert_eq!(state, before);
+        // The same events without a zone are read.
+        assert!(apply(&mut state, "DCPCM").is_some());
+        assert!(apply(&mut state, "MNMEN ON").is_some());
+    }
+
+    #[test]
+    fn a_channel_list_without_its_end_is_forgotten_at_a_new_connection() {
+        let mut state = State::new(false);
+        apply(&mut state, "CVFL 50");
+        apply(&mut state, "CVFR 50");
+        state.connection_started();
+        apply(&mut state, "CVC 50");
+        apply(&mut state, "CVEND");
+        assert_eq!(state.device().active_channels, [Channel::Center]);
+    }
+
+    #[test]
+    fn a_channel_volume_command_is_not_part_of_a_list() {
+        let mut state = State::new(false);
+        let level = ChannelLevel::from_code("505").unwrap();
+        let command =
+            Command::SetChannelVolume(crate::ChannelVolumeCommand::Set(Channel::FrontLeft, level));
+        assert!(
+            state
+                .apply_command(Brand::Denon, Zone::Main, &command)
+                .is_some()
+        );
+        apply(&mut state, "CVC 50");
+        apply(&mut state, "CVEND");
+        assert_eq!(state.device().active_channels, [Channel::Center]);
     }
 
     #[test]
@@ -3618,6 +3741,42 @@ mod tests {
     }
 
     #[test]
+    fn a_distances_page_with_missing_parts_keeps_the_known_values() {
+        let mut state = State::new(false);
+        let full = SpeakerTable::parse_distances(
+            br#"<Distances><SubwooferType><CurrentNumber>7</CurrentNumber></SubwooferType>
+            <List><Speaker index="0">25</Speaker></List></Distances>"#,
+        )
+        .unwrap();
+        assert!(state.apply_speaker_distances(full).is_some());
+        // A page without the number of subwoofers keeps the known number.
+        let without_count = SpeakerTable::parse_distances(
+            br#"<Distances><List><Speaker index="0">30</Speaker></List></Distances>"#,
+        )
+        .unwrap();
+        assert!(
+            state
+                .apply_speaker_distances(without_count.clone())
+                .is_some()
+        );
+        let setup = &state.device().speaker_setup;
+        assert_eq!(setup.subwoofer_count, Some(2));
+        assert_eq!(setup.distances.as_ref(), Some(&without_count));
+    }
+
+    #[test]
+    fn a_new_connection_forgets_a_sound_mode_list_that_did_not_end() {
+        let mut state = State::new(false);
+        apply(&mut state, "OPSMLALL MOV020Dolby Surround");
+        state.connection_started();
+        apply(&mut state, "OPSMLALL MUS030Rock Arena");
+        apply(&mut state, "OPSMLALL END");
+        let modes = state.device().sound_modes.as_slice();
+        assert_eq!(modes.len(), 1);
+        assert_eq!(modes[0].name, "Rock Arena");
+    }
+
+    #[test]
     fn speaker_pages_join_the_telnet_values() {
         let mut state = State::new(false);
         apply(&mut state, "SSCFRCEN 070");
@@ -3646,19 +3805,6 @@ mod tests {
             [(SpeakerGroup::Center, Crossover::Hz(80))]
         );
         assert_eq!(stored.bass.as_ref().unwrap().lpf_for_lfe, Some(120));
-    }
-
-    #[test]
-    fn the_parsers_refuse_a_document_of_another_kind() {
-        // The receiver can answer a page with a document of another kind.
-        let foreign = b"<Error/>";
-        assert!(SpeakerTable::parse_distances(foreign).is_err());
-        assert!(SpeakerTable::parse_crossovers(foreign).is_err());
-        assert!(SpeakerTable::parse_channel_levels(foreign).is_err());
-        assert!(BassSettings::parse(foreign).is_err());
-        assert!(SystemSettings::parse(foreign).is_err());
-        assert!(NowPlaying::parse_net_audio(foreign).is_err());
-        assert!(NowPlaying::parse_hd_radio(foreign).is_err());
     }
 
     #[test]

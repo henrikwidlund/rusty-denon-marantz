@@ -24,7 +24,7 @@ impl ProbeConditions {
     /// Returns true if the zone was on at the start and at the end.
     #[must_use]
     pub const fn zone_on(self, zone: Zone) -> bool {
-        self.zones_on[zone as usize]
+        self.zones_on[zone.index()]
     }
 }
 

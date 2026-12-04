@@ -736,10 +736,7 @@ pub fn settings_lines(
 ) {
     let mut external_input = None;
     for item in response.items() {
-        if item
-            .name()
-            .is_some_and(|name| name.trim() == "GetInputSelect")
-        {
+        if item.name().is_some_and(|name| name == "GetInputSelect") {
             item.params(|param, control, text| {
                 if param.trim() == "inputmode"
                     && control != Some(0)
@@ -755,10 +752,7 @@ pub fn settings_lines(
         let Some(name) = item.name() else {
             continue;
         };
-        let Some(query) = QUERIES
-            .iter()
-            .find(|query| query.listed.name() == name.trim())
-        else {
+        let Some(query) = QUERIES.iter().find(|query| query.listed.name() == name) else {
             continue;
         };
         item.params(|param, control, text| {

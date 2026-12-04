@@ -255,10 +255,7 @@ fn trigger_items(node: Node<'_>) -> Vec<TriggerItem> {
         if items.len() == MAX_ITEMS {
             break;
         }
-        let attribute = |name: &str| {
-            item.attribute(name)
-                .and_then(|value| value.trim().parse::<u8>().ok())
-        };
+        let attribute = |name: &str| item.number_attribute::<u8>(name);
         let (Some(group), Some(index), Some(enabled)) = (
             attribute("group"),
             attribute("index"),

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use super::pattern::Definition;
 use crate::error::Error;
-use crate::xml::{Child, Children, Node, non_blank};
+use crate::xml::{Child, Children, Node, non_blank, trimmed};
 use crate::zone::Zone;
 
 /// A checked answer. It borrows the body.
@@ -98,7 +98,7 @@ impl<'a> Response<'a> {
             let name = item.name()?;
             definitions
                 .iter()
-                .position(|definition| definition.cmd.name == Some(name.trim()))
+                .position(|definition| definition.cmd.name == Some(name.as_ref()))
                 .map(|index| (index, item))
         })
     }
@@ -137,11 +137,11 @@ impl<'a> Item<'a> {
         self.is_error
     }
 
-    /// Text of the `name` element, for example `GetVideoInfo`, not trimmed.
-    /// Only the answers of `AppCommand0300.xml` have it.
+    /// Trimmed text of the `name` element, for example `GetVideoInfo`. Only
+    /// the answers of `AppCommand0300.xml` have it.
     #[must_use]
     pub fn name(&self) -> Option<Cow<'a, str>> {
-        self.node.child("name")?.node().text()
+        self.node.child("name")?.node().text().map(trimmed)
     }
 
     /// Text of an `error` element, for example `2`.
@@ -187,9 +187,7 @@ impl<'a> Item<'a> {
             let Some(name) = param.attribute("name") else {
                 continue;
             };
-            let control = param
-                .attribute("control")
-                .and_then(|control| control.trim().parse().ok());
+            let control = param.number_attribute("control");
             let text = param.node().text();
             on_param(&name, control, text.as_deref().map_or("", str::trim));
         }

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::channel::Channel;
-use crate::shared::{insert_text, set};
+use crate::shared::{insert_text, keep_or_set, set};
 use crate::speaker_tables::{BassSettings, SpeakerTable};
 use crate::telnet::is_end;
 
@@ -89,7 +89,8 @@ pub struct SpeakerSetup {
     /// has been read.
     pub distances: Option<SpeakerTable<Channel>>,
     /// Number of subwoofers, from 1 to 4. `None` until the web interface page
-    /// has been read.
+    /// has been read. Read this field: the table in `distances` is the last
+    /// page, which can have no number.
     pub subwoofer_count: Option<u8>,
     /// Bass settings from the web interface page. `None` until it has been
     /// read.
@@ -174,20 +175,26 @@ impl SpeakerSetup {
                 changed |= self.set_crossover(entry.key, crossover);
             }
         }
-        let choices: Vec<_> = table
-            .choices
-            .iter()
-            .filter_map(|&hz| Crossover::from_page_value(hz))
-            .collect();
-        changed |= set(&mut self.crossover_choices, choices);
+        let choices = || {
+            table
+                .choices
+                .iter()
+                .filter_map(|&hz| Crossover::from_page_value(hz))
+        };
+        if !self.crossover_choices.iter().copied().eq(choices()) {
+            self.crossover_choices.clear();
+            self.crossover_choices.extend(choices());
+            changed = true;
+        }
         changed
     }
 
-    /// Stores the distances of the web interface page. Returns true if anything
+    /// Stores the distances of the web interface page. A page without the
+    /// number of subwoofers keeps the known number. Returns true if anything
     /// changed.
     pub(crate) fn apply_distances(&mut self, table: SpeakerTable<Channel>) -> bool {
         // Both values are stored, so no short-circuit.
-        set(&mut self.subwoofer_count, table.subwoofer_count)
+        keep_or_set(&mut self.subwoofer_count, table.subwoofer_count)
             | set(&mut self.distances, Some(table))
     }
 

@@ -78,10 +78,10 @@ impl<'a> Node<'a> {
             let piece: Cow<'a, str> = match reader.read_event().ok()? {
                 Event::Text(t) => t.xml10_content(),
                 Event::CData(c) => c.xml10_content(),
-                Event::GeneralRef(r) => match r.resolve_char_ref().ok()? {
-                    Some(ch) => Cow::Owned(ch.to_string()),
-                    None => Cow::Borrowed(resolve_predefined_entity(&r)?),
-                },
+                Event::GeneralRef(r) => r.resolve_char_ref().ok()?.map_or_else(
+                    || entity_text(&r),
+                    |character| Cow::Owned(character.to_string()),
+                ),
                 Event::Comment(_) | Event::PI(_) | Event::Decl(_) => continue,
                 Event::Start(_) | Event::Empty(_) | Event::End(_) | Event::Eof => break,
                 Event::DocType(_) => return None,
@@ -122,10 +122,17 @@ impl<'a> Child<'a> {
         self.node
     }
 
-    /// Value of an attribute. `None` if it is missing or not valid.
+    /// Value of an attribute. `None` if it is missing or not valid, also for
+    /// a reference that XML does not define.
     pub(crate) fn attribute(&self, name: &str) -> Option<Cow<'_, str>> {
         let attribute = self.start.try_get_attribute(name).ok()??;
         attribute.normalized_value(XmlVersion::Implicit1_0).ok()
+    }
+
+    /// Number in an attribute. Spaces around it are ignored. `None` if the
+    /// attribute is missing or not a number.
+    pub(crate) fn number_attribute<T: std::str::FromStr>(&self, name: &str) -> Option<T> {
+        self.attribute(name)?.trim().parse().ok()
     }
 }
 
@@ -161,6 +168,12 @@ impl<'a> Iterator for Descendants<'a, '_> {
             }
         }
     }
+}
+
+/// The text of the entity `name`. An entity that XML does not define, for
+/// example `&nbsp;`, is kept as it is written.
+fn entity_text<'a>(name: &str) -> Cow<'a, str> {
+    resolve_predefined_entity(name).map_or_else(|| Cow::Owned(format!("&{name};")), Cow::Borrowed)
 }
 
 /// The element that `start` opens, with its content. The reader moves past
@@ -241,7 +254,7 @@ pub(crate) fn root(body: &[u8]) -> Result<Child<'_>, Error> {
         .children()
         .next()
         .ok_or(Error::HtmlResponse)?;
-    if root.is("html") {
+    if root.local_name().eq_ignore_ascii_case("html") {
         return Err(Error::HtmlResponse);
     }
     Ok(root)
@@ -308,6 +321,31 @@ mod tests {
     fn root(text: &str) -> Child<'_> {
         check_well_formed(text.as_bytes()).unwrap();
         Node::new(text.as_bytes()).children().next().unwrap()
+    }
+
+    #[test]
+    fn a_reference_that_xml_does_not_define_is_kept_as_text() {
+        let name = root("<friendlyname>Living&nbsp;room &amp; more</friendlyname>");
+        assert_eq!(name.node().text().unwrap(), "Living&nbsp;room & more");
+        assert!(non_blank(root("<a>&nbsp;</a>").node().text().unwrap()).is_some());
+    }
+
+    #[test]
+    fn a_number_attribute_is_trimmed() {
+        let item = root("<a n=' 7 ' t='x'/>");
+        assert_eq!(item.number_attribute::<u8>("n"), Some(7));
+        assert_eq!(item.number_attribute::<u8>("t"), None);
+        assert_eq!(item.number_attribute::<u8>("missing"), None);
+    }
+
+    #[test]
+    fn an_html_page_is_refused_in_any_case() {
+        for page in ["<html><body/></html>", "<HTML><BODY/></HTML>"] {
+            assert!(matches!(
+                super::root(page.as_bytes()),
+                Err(Error::HtmlResponse)
+            ));
+        }
     }
 
     #[test]

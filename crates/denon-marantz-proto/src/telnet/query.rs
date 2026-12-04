@@ -905,12 +905,14 @@ pub fn has_on_off_line(text: &str) -> bool {
 }
 
 /// The texts that the answers to the queries of this brand start with.
-/// `None` gives the queries of both brands.
+/// `None` gives the queries of both brands. The longer tuner line starts
+/// (`tuner::LONGER_TUNER_ANSWERS`) are added for both brands.
 pub(super) fn known_answer_prefixes(brand: Option<Brand>) -> impl Iterator<Item = &'static str> {
     QUERIES
         .iter()
         .filter(move |query| brand.is_none_or(|brand| query.is_for(brand)))
         .map(|query| super::answers::answer_prefix(query.text))
+        .chain(tuner::LONGER_TUNER_ANSWERS)
 }
 
 static QUERIES: [Entry; 153] = [

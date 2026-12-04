@@ -23,14 +23,15 @@ const MANUFACTURERS: [&str; 3] = ["Denon", "DENON PROFESSIONAL", "Marantz"];
 pub struct DeviceDescription<'a> {
     /// Manufacturer, for example `Denon`.
     pub manufacturer: Cow<'a, str>,
-    /// Model, for example `Denon AVR-X1600H`.
+    /// Model, for example `Denon AVR-X1600H`. Trimmed; `None` if blank.
     pub model_name: Option<Cow<'a, str>>,
     /// Serial number. Trimmed; `None` if the receiver gives none or only
     /// white space.
     pub serial_number: Option<Cow<'a, str>>,
-    /// Name that the user sees, for example `Denon AVR-X1600H`.
+    /// Name that the user sees, for example `Denon AVR-X1600H`. Trimmed;
+    /// `None` if blank.
     pub friendly_name: Option<Cow<'a, str>>,
-    /// URL of the web interface.
+    /// URL of the web interface. Trimmed; `None` if blank.
     pub presentation_url: Option<Cow<'a, str>>,
     /// Firmware of the receiver: the first non-blank `firmware_version` of
     /// the device or of a device in its list, else the first non-blank
@@ -64,10 +65,10 @@ impl<'a> DeviceDescription<'a> {
         let part = find_part(device).ok_or(Error::UnsupportedDevice)?;
         Ok(Self {
             manufacturer,
-            model_name: text(&part, "modelName"),
+            model_name: text(&part, "modelName").and_then(non_blank),
             serial_number: text(&part, "serialNumber").and_then(non_blank),
-            friendly_name: text(&part, "friendlyName"),
-            presentation_url: text(&part, "presentationURL"),
+            friendly_name: text(&part, "friendlyName").and_then(non_blank),
+            presentation_url: text(&part, "presentationURL").and_then(non_blank),
             firmware,
         })
     }
@@ -166,6 +167,19 @@ mod tests {
         );
         let description = DeviceDescription::parse(&body).unwrap();
         assert_eq!(description.serial_number, None);
+    }
+
+    #[test]
+    fn blank_texts_are_none() {
+        let body = wrap(
+            "<deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>\
+             <manufacturer>Denon</manufacturer><modelName> </modelName>\
+             <friendlyName></friendlyName><presentationURL>  </presentationURL>",
+        );
+        let description = DeviceDescription::parse(&body).unwrap();
+        assert_eq!(description.model_name, None);
+        assert_eq!(description.friendly_name, None);
+        assert_eq!(description.presentation_url, None);
     }
 
     #[test]

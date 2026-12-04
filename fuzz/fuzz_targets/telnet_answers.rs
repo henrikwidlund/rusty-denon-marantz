@@ -5,19 +5,23 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use denon_marantz_proto::Brand;
 use denon_marantz_proto::telnet::{
     AnswerLine, AnswerTracker, Query, answer_prefix, answered_query, is_list_end,
     query_for_command, query_for_text,
 };
+use denon_marantz_proto::{Brand, DAB_QUERIES, STATION_NAME_QUERY, TUNER_QUERIES};
 use libfuzzer_sys::fuzz_target;
 
-/// The query texts of both brands.
+/// The query texts of both brands, and the tuner queries that have a longer
+/// query or line with the same start.
 static KNOWN: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     Query::ALL
         .iter()
         .flat_map(|query| [query.text(Brand::Denon), query.text(Brand::Marantz)])
         .flatten()
+        .chain(TUNER_QUERIES)
+        .chain(DAB_QUERIES)
+        .chain([STATION_NAME_QUERY])
         .collect()
 });
 
@@ -78,6 +82,17 @@ fuzz_target!(|data: &[u8]| {
         } else {
             // A query without text answers nothing.
             assert!(!tracker.answers("?", line));
+            // A tuner line with a longer text does not answer the short query.
+            for (short, long) in [
+                ("TFAN?", "TFANNAME"),
+                ("TPAN?", "TPANNAME"),
+                ("DA ?", "DADRC"),
+                ("DA ?", "DAODR"),
+            ] {
+                if line.starts_with(long) {
+                    assert!(!tracker.answers(short, line), "{line}");
+                }
+            }
             // With all known queries as candidates, the match is the query
             // that a command line sets.
             assert_eq!(

@@ -14,9 +14,11 @@ use std::collections::BTreeMap;
 use denon_marantz_proto::appcommand::{self as ac, Definition, Response};
 use denon_marantz_proto::telnet::{Message, state_queries};
 use denon_marantz_proto::{
-    Brand, DeviceDescription, DeviceFeature, DeviceInfo, Error, HdmiOutput, ListedQueries,
-    ListedQuery, NowPlaying, SpecGeneration, State, TunerBand, TunerInfo, TunerPage, ValueRange,
-    Zone, is_old_model_page,
+    AudioChannelsPage, BassSettings, Brand, DeviceDescription, DeviceFeature, DeviceInfo, Error,
+    GeneralPage, GroupAvailability, HdmiOutput, InputAssignment, ListedQueries, ListedQuery,
+    NowPlaying, Playback2Ch, SettingsGroup, SourceLevels, SourceNames, SpeakerTable,
+    SpecGeneration, State, SystemSettings, TunerBand, TunerInfo, TunerPage, ValueRange,
+    VideoMenuPage, VideoSignalPage, XlrAssign, Zone, is_old_model_page,
 };
 
 const DEFINITIONS: [(&str, Definition); 10] = [
@@ -696,4 +698,93 @@ fn marantz_settings_requests_ask_for_mdax() {
         lines.push(line.to_owned());
     });
     assert_eq!(lines, ["PSMDAX HI"]);
+}
+
+#[test]
+fn zone_names_and_the_friendly_name_are_read() {
+    let body = b"<rx>
+<cmd><zone1>Living room</zone1><zone2>Kitchen</zone2><zone3></zone3></cmd>
+<cmd><friendlyname>Receiver</friendlyname></cmd>
+</rx>";
+    let definitions = [ac::GET_ZONE_NAME, ac::GET_FRIENDLY_NAME];
+    let response = Response::parse(body, definitions.len()).unwrap();
+    let read = |zone| {
+        let mut values = Vec::new();
+        response.extract(&definitions, zone, |field, value| {
+            values.push((field, value.map(str::to_owned)));
+        });
+        values
+    };
+    let name = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        read(Zone::Main),
+        [
+            (ac::Field::ZoneName, name("Living room")),
+            (ac::Field::FriendlyName, name("Receiver")),
+        ]
+    );
+    assert_eq!(read(Zone::Zone2)[0], (ac::Field::ZoneName, name("Kitchen")));
+    assert_eq!(read(Zone::Zone3)[0], (ac::Field::ZoneName, None));
+}
+
+type PageParser = (&'static str, Box<dyn Fn(&[u8]) -> bool>);
+
+fn page<T>(root: &'static str, parse: impl Fn(&[u8]) -> Result<T, Error> + 'static) -> PageParser {
+    (root, Box::new(move |body| parse(body).is_ok()))
+}
+
+/// The parsers of the pages of the web interface, each with the name of the
+/// root element of its page.
+fn page_parsers() -> Vec<PageParser> {
+    let mut parsers = vec![
+        page("Distances", SpeakerTable::parse_distances),
+        page("Crossovers", SpeakerTable::parse_crossovers),
+        page("ChannelLevel", SpeakerTable::parse_channel_levels),
+        page("Bass", BassSettings::parse),
+        page("Playback2Ch", Playback2Ch::parse),
+        page("SwXLROutputAssign", XlrAssign::parse),
+        page("SourceLevels", SourceLevels::parse),
+        page("InputAssign", InputAssignment::parse),
+        page("SourceRename", SourceNames::parse),
+        page("Video", VideoSignalPage::parse),
+        page("Audio", AudioChannelsPage::parse),
+        page("AdvancedMenu", SystemSettings::parse),
+        page("item", NowPlaying::parse_net_audio),
+        page("item", NowPlaying::parse_hd_radio),
+    ];
+    // The three trigger pages have the same root.
+    let general = ["Language", "Firmware", "UsageData", "TriggerOut"];
+    for (index, general_page) in GeneralPage::ALL.into_iter().enumerate() {
+        let root = general[index.min(general.len() - 1)];
+        parsers.push(page(root, move |body| general_page.parse(body)));
+    }
+    let video = [
+        "OnScreenDisplay",
+        "TVFormat",
+        "HDCPSetup",
+        "ScreenSaver",
+        "HDMIScaler",
+        "FourKEightKSignalFormatPerInput",
+    ];
+    for (video_page, root) in VideoMenuPage::ALL.into_iter().zip(video) {
+        parsers.push(page(root, move |body| video_page.parse(body)));
+    }
+    for group in SettingsGroup::ALL {
+        parsers.push(page("listSetupMenu", move |body| {
+            GroupAvailability::parse(group, body)
+        }));
+    }
+    parsers
+}
+
+#[test]
+fn a_page_without_content_or_of_another_kind_is_refused() {
+    // Such a page must not replace what the state has.
+    for (root, parses) in page_parsers() {
+        assert!(!parses(b"<Error/>"), "{root}: a document of another kind");
+        let bare = format!("<{root}/>");
+        assert!(!parses(bare.as_bytes()), "{root}: only the root");
+        let empty = format!("<{root}></{root}>");
+        assert!(!parses(empty.as_bytes()), "{root}: an empty root");
+    }
 }

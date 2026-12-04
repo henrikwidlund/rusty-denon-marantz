@@ -8,7 +8,7 @@
 
 use crate::MAX_SOURCES;
 use crate::error::Error;
-use crate::input_pages::source_for_index;
+use crate::input_pages::{indexed_sources, source_for_index};
 use crate::settings_availability::Availability;
 use crate::shared::{keep_or_set, one_zero, set};
 use crate::source::Source;
@@ -293,19 +293,7 @@ fn source_settings<T>(
     from_code: fn(&str) -> Option<T>,
 ) -> Vec<SourceSetting<T>> {
     let mut settings: Vec<SourceSetting<T>> = Vec::new();
-    for source in node.children().filter(|c| c.is("Source")) {
-        let Some(index) = source
-            .attribute("index")
-            .and_then(|index| index.trim().parse::<u8>().ok())
-        else {
-            continue;
-        };
-        if settings.iter().any(|known| known.index == index) {
-            continue;
-        }
-        if settings.len() == MAX_SOURCES {
-            break;
-        }
+    for (index, source) in indexed_sources(node) {
         let content = source.node();
         settings.push(SourceSetting {
             index,
@@ -314,8 +302,7 @@ fn source_settings<T>(
             value: child_with(content, value_name, from_code),
             custom_offered: number::<u8>(content, custom_name) == Some(1),
             availability: source
-                .attribute("display")
-                .and_then(|display| display.trim().parse::<u8>().ok())
+                .number_attribute::<u8>("display")
                 .and_then(Availability::from_code),
         });
     }

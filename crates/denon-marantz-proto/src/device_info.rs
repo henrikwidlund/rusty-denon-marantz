@@ -17,13 +17,17 @@ pub const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
 pub struct DeviceInfo<'a> {
     /// Version of the communication API, for example `0301`.
     pub comm_api_version: Option<Cow<'a, str>>,
-    /// Model name, for example `AVC-X3700H`.
+    /// Model name, for example `AVC-X3700H`. Trimmed; `None` if the receiver
+    /// gives none or only white space.
     pub model_name: Option<Cow<'a, str>>,
     /// Number of zones. `1` means the receiver has only the main zone.
     pub device_zones: Option<u8>,
-    /// True if the receiver supports Dirac Live.
+    /// True if the receiver supports Dirac Live: the file has a `DiracLive`
+    /// element at any depth. This does not use [`DeviceInfo::features`],
+    /// because files of some receivers give no features.
     pub dirac_live: bool,
     /// Kind of device, for example `AV RECEIVER`. Older receivers have none.
+    /// Trimmed; `None` if the receiver gives none or only white space.
     pub category: Option<Cow<'a, str>>,
     /// MAC address of the wired network, in the form the receiver gives it:
     /// usually 12 hexadecimal digits without separators. Trimmed; `None` if
@@ -405,10 +409,10 @@ impl<'a> DeviceInfo<'a> {
         let (features, ranges) = capabilities::parse(root);
         Ok(Self {
             comm_api_version: text("CommApiVers"),
-            model_name: text("ModelName"),
+            model_name: text("ModelName").and_then(non_blank),
             device_zones: number(root, "DeviceZones"),
             dirac_live: root.contains_descendant("DiracLive"),
-            category: text("CategoryName"),
+            category: text("CategoryName").and_then(non_blank),
             mac_address: text("MacAddress").and_then(non_blank),
             brand: text("BrandCode").and_then(|code| Brand::from_code(&code)),
             tuner: TunerInfo::parse(root),
@@ -597,7 +601,11 @@ mod tests {
         assert!(info("AV RECEIVER").is_av_receiver());
         assert!(info(" av receiver ").is_av_receiver());
         assert!(!info("SOUND BAR").is_av_receiver());
-        assert!(!info("").is_av_receiver() || info("").category.is_none());
+        // A blank category is no category.
+        for blank in ["", "  "] {
+            assert_eq!(info(blank).category, None);
+            assert!(info(blank).is_av_receiver());
+        }
         // Older receivers have no category.
         let none = DeviceInfo::parse(b"<Device_Info></Device_Info>").unwrap();
         assert_eq!(none.category, None);

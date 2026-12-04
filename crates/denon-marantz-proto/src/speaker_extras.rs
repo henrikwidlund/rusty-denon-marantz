@@ -7,7 +7,9 @@
 
 use crate::channel::Channel;
 use crate::error::Error;
-use crate::speaker_tables::{DistanceUnit, LFE_DISTRIBUTION_OFF, TableEntry, read_entries};
+use crate::speaker_tables::{
+    DistanceUnit, LfeDistribution, SubwooferOutputMode, TableEntry, read_entries,
+};
 use crate::xml::{child_with, named_root, number, on_off_number};
 
 /// Path of the playback page of two-channel sources.
@@ -23,14 +25,6 @@ const MAX_OUTPUTS: usize = 8;
 const MAX_CHOICES: usize = 8;
 
 code_enum! {
-    /// Where the bass of a two-channel source goes.
-    pub enum SubwooferOutput2Ch {
-        Lfe = "1", "LFE";
-        LfeAndMain = "2", "LFE + Main";
-    }
-}
-
-code_enum! {
     /// The target of an XLR output.
     pub enum XlrTarget {
         Subwoofer = "1", "Subwoofer";
@@ -41,15 +35,6 @@ code_enum! {
     }
 }
 
-/// How much of the LFE channel goes to the main speakers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LfeDistribution {
-    /// None of it.
-    Off,
-    /// The level in whole dB, from -20 to 0.
-    Db(i8),
-}
-
 /// How the receiver plays two-channel sources.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Playback2Ch {
@@ -58,7 +43,7 @@ pub struct Playback2Ch {
     /// A subwoofer is used.
     pub subwoofer: Option<bool>,
     /// Where the bass goes.
-    pub subwoofer_output: Option<SubwooferOutput2Ch>,
+    pub subwoofer_output: Option<SubwooferOutputMode>,
     /// The crossover in Hz. `0` is full band.
     pub crossover_hz: Option<u16>,
     /// How much of the LFE channel goes to the main speakers.
@@ -90,7 +75,7 @@ impl Playback2Ch {
         // A speaker is listed once, and the first entry counts.
         let entries = |name: &str| {
             node.child(name)
-                .map_or_default(|list| read_entries(list.node(), front))
+                .map_or_default(|list| read_entries(list.node(), front, Some))
         };
         let page = Self {
             automatic: on_off_number(node, "Setting"),
@@ -99,13 +84,10 @@ impl Playback2Ch {
                 Some(5) => Some(false),
                 _ => None,
             },
-            subwoofer_output: child_with(node, "SubwooferOutput", SubwooferOutput2Ch::from_code),
+            subwoofer_output: child_with(node, "SubwooferOutput", SubwooferOutputMode::from_code),
             crossover_hz: number(node, "Crossover"),
-            lfe_distribution: match number::<i32>(node, "LFEDistribution") {
-                Some(LFE_DISTRIBUTION_OFF) => Some(LfeDistribution::Off),
-                Some(db @ -20..=0) => i8::try_from(db).ok().map(LfeDistribution::Db),
-                _ => None,
-            },
+            lfe_distribution: number::<i32>(node, "LFEDistribution")
+                .and_then(LfeDistribution::from_page_value),
             distance_unit: number::<u8>(node, "Unit").and_then(DistanceUnit::from_code),
             distances: entries("DistanceList"),
             levels: entries("LevelList"),
@@ -157,8 +139,7 @@ impl XlrAssign {
             // The page counts from 0. An index that cannot be shifted is not
             // a real output.
             let Some(output) = speaker
-                .attribute("index")
-                .and_then(|index| index.trim().parse::<u8>().ok())
+                .number_attribute::<u8>("index")
                 .and_then(|index| index.checked_add(1))
             else {
                 continue;
@@ -209,7 +190,7 @@ mod tests {
         .unwrap();
         assert_eq!(page.automatic, Some(true));
         assert_eq!(page.subwoofer, Some(true));
-        assert_eq!(page.subwoofer_output, Some(SubwooferOutput2Ch::Lfe));
+        assert_eq!(page.subwoofer_output, Some(SubwooferOutputMode::Lfe));
         assert_eq!(page.crossover_hz, Some(0));
         assert_eq!(page.lfe_distribution, Some(LfeDistribution::Off));
         assert_eq!(page.distance_unit, Some(DistanceUnit::Milliseconds));

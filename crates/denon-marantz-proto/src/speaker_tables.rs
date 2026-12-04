@@ -8,10 +8,8 @@
 use crate::channel::Channel;
 use crate::error::Error;
 use crate::speaker_setup::SpeakerGroup;
-use crate::xml::{Node, named_root, number};
+use crate::xml::{Child, Node, child_with, named_root, number};
 
-/// Port of the web interface.
-pub const WEB_INTERFACE_PORT: u16 = 11080;
 /// Path of the speaker distances page.
 pub const DISTANCES_PATH: &str = "/ajax/speakers/get_config?type=4";
 /// Path of the speaker crossovers page.
@@ -127,18 +125,18 @@ const CROSSOVER_ORDER: [SpeakerGroup; 16] = [
 
 /// One value of a speaker or a group of speakers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TableEntry<K> {
+pub struct TableEntry<K, V = i32> {
     /// The speaker or the group.
     pub key: K,
-    /// Value as the page gives it.
-    pub value: i32,
+    /// The value. A number is as the page gives it.
+    pub value: V,
     /// The `display` attribute of the page. The web interface shows an entry
     /// with `2` or `3` and hides one with `1`. With `3` the value can be
     /// changed, with `2` it is shown but cannot.
     pub display: Option<u8>,
 }
 
-impl<K> TableEntry<K> {
+impl<K, V> TableEntry<K, V> {
     /// Returns true if the web interface shows the entry.
     #[must_use]
     pub const fn is_shown(&self) -> bool {
@@ -193,7 +191,7 @@ impl DistanceUnit {
     /// A value of the page in this unit, for example `25` is `2.5` for
     /// milliseconds.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // Values are small.
+    #[expect(clippy::cast_precision_loss, reason = "the values are small")]
     pub fn from_raw(self, raw: i32) -> f32 {
         let raw = raw as f32;
         match self {
@@ -212,21 +210,13 @@ pub struct SpeakerTable<K> {
     /// Values that the page offers for the setting, for example crossover
     /// frequencies. Empty if the page has no list.
     pub choices: Vec<i32>,
-    /// The `Unit` of the page. Only the distances page has it. See
-    /// [`SpeakerTable::distance_unit`].
-    pub unit: Option<u8>,
+    /// The unit of the distances: meters, feet or milliseconds. Only the
+    /// distances page has it. `None` if the page has no unit or a number
+    /// that is not known.
+    pub unit: Option<DistanceUnit>,
     /// Number of subwoofers, from 1 to 4. The distances page has it. The
     /// receiver sends a setup code that is 5 plus the number.
     pub subwoofer_count: Option<u8>,
-}
-
-impl<K> SpeakerTable<K> {
-    /// The unit of the distances: meters, feet or milliseconds. `None` if the
-    /// page has no unit or a number that is not known.
-    #[must_use]
-    pub fn distance_unit(&self) -> Option<DistanceUnit> {
-        self.unit.and_then(DistanceUnit::from_code)
-    }
 }
 
 impl SpeakerTable<Channel> {
@@ -237,16 +227,20 @@ impl SpeakerTable<Channel> {
     /// # Errors
     ///
     /// Returns an error if the body is not valid XML, is an HTML page, is not
-    /// the distances page, or has no value. A page without content must not
-    /// replace what the state has.
+    /// the distances page, or has no distance. A page without distances must
+    /// not replace what the state has.
     pub fn parse_distances(body: &[u8]) -> Result<Self, Error> {
-        parse(body, "Distances", |index| {
+        let table = parse(body, "Distances", |index| {
             DISTANCE_ORDER.get(index).copied()
-        })
+        })?;
+        if table.entries.is_empty() {
+            return Err(Error::UnexpectedDocument {
+                expected: "a page with a distance",
+            });
+        }
+        Ok(table)
     }
-}
 
-impl SpeakerTable<Channel> {
     /// Reads the channel level page. The values are tenths of a dB: `-20` is
     /// -2 dB. The receiver lists all 34 channels. The channels of the current
     /// speaker setup are the shown ones, see [`TableEntry::is_shown`].
@@ -281,23 +275,22 @@ impl SpeakerTable<SpeakerGroup> {
     }
 }
 
-/// Reads the `Speaker` elements of a `List`. Entries that are not known or
-/// have no number are skipped. A speaker is listed once, and the first entry
-/// counts.
-pub(crate) fn read_entries<K: PartialEq>(
+/// Reads the `Speaker` elements of a `List`. `value` reads the number of an
+/// entry. Entries that are not known or have no value are skipped. A speaker
+/// is listed once, and the first entry counts.
+pub(crate) fn read_entries<K: PartialEq, V>(
     list: Node<'_>,
     key: impl Fn(usize) -> Option<K>,
-) -> Vec<TableEntry<K>> {
-    let mut entries: Vec<TableEntry<K>> = Vec::new();
+    value: impl Fn(i32) -> Option<V>,
+) -> Vec<TableEntry<K, V>> {
+    let mut entries: Vec<TableEntry<K, V>> = Vec::new();
     for speaker in list.children().filter(|c| c.is("Speaker")) {
-        let index = speaker
-            .attribute("index")
-            .and_then(|index| index.trim().parse::<usize>().ok());
-        let value = speaker
+        let index = speaker.number_attribute::<usize>("index");
+        let number = speaker
             .node()
             .text()
             .and_then(|text| text.trim().parse().ok());
-        if let (Some(key), Some(value)) = (index.and_then(&key), value) {
+        if let (Some(key), Some(value)) = (index.and_then(&key), number.and_then(&value)) {
             if entries.iter().any(|known| known.key == key) {
                 continue;
             }
@@ -307,17 +300,16 @@ pub(crate) fn read_entries<K: PartialEq>(
             entries.push(TableEntry {
                 key,
                 value,
-                display: speaker
-                    .attribute("display")
-                    .and_then(|display| display.trim().parse().ok()),
+                display: speaker.number_attribute("display"),
             });
         }
     }
     entries
 }
 
-/// Reads the `Item` elements of a `List`.
-fn read_choices(list: Node<'_>) -> Vec<i32> {
+/// Reads the `Item` elements of a `List`. Items that are not a number of the
+/// type are skipped.
+fn read_choices<T: std::str::FromStr>(list: Node<'_>) -> Vec<T> {
     list.children()
         .filter(|c| c.is("Item"))
         .filter_map(|item| item.node().text()?.trim().parse().ok())
@@ -334,12 +326,12 @@ fn parse<K: PartialEq>(
     let table = SpeakerTable {
         entries: node
             .child("List")
-            .map_or_default(|list| read_entries(list.node(), key)),
+            .map_or_default(|list| read_entries(list.node(), key, Some)),
         choices: node
             .child("SelectableValue")
             .and_then(|selectable| selectable.node().child("List"))
             .map_or_default(|list| read_choices(list.node())),
-        unit: number::<i32>(node, "Unit").and_then(|unit| u8::try_from(unit).ok()),
+        unit: number::<u8>(node, "Unit").and_then(DistanceUnit::from_code),
         subwoofer_count: node
             .child("SubwooferType")
             .and_then(|kind| number::<u8>(kind.node(), "CurrentNumber"))
@@ -370,28 +362,37 @@ const LFE_DISTRIBUTION_ORDER: [Option<SpeakerGroup>; 7] = [
     Some(SpeakerGroup::FrontWide),
 ];
 
-/// A value of the LFE distribution that means no LFE for the group.
-pub const LFE_DISTRIBUTION_OFF: i32 = 99;
+/// The number of the pages that means no LFE.
+const LFE_DISTRIBUTION_OFF: i32 = 99;
 
-/// Which low frequencies go to the subwoofer outputs.
+/// How much of the LFE channel goes to speakers that are not subwoofers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum SubwooferOutputMode {
-    /// Only the LFE channel.
-    Lfe,
-    /// The LFE channel and the low frequencies of the main channels.
-    LfeAndMain,
+pub enum LfeDistribution {
+    /// None of it.
+    Off,
+    /// The level in whole dB, from -20 to 0.
+    Db(i8),
 }
 
-impl SubwooferOutputMode {
-    /// The mode for the number of the page: `1` or `2`.
+impl LfeDistribution {
+    /// The distribution for the number of a page: `99` is off, and -20 to 0
+    /// is the level in dB.
     #[must_use]
-    pub const fn from_code(code: u8) -> Option<Self> {
-        match code {
-            1 => Some(Self::Lfe),
-            2 => Some(Self::LfeAndMain),
+    pub fn from_page_value(value: i32) -> Option<Self> {
+        match value {
+            LFE_DISTRIBUTION_OFF => Some(Self::Off),
+            -20..=0 => i8::try_from(value).ok().map(Self::Db),
             _ => None,
         }
+    }
+}
+
+code_enum! {
+    /// Which low frequencies go to the subwoofer outputs: only the LFE
+    /// channel, or also the low frequencies of the main channels.
+    pub enum SubwooferOutputMode {
+        Lfe = "1", "LFE";
+        LfeAndMain = "2", "LFE + Main";
     }
 }
 
@@ -410,9 +411,10 @@ pub struct BassSettings {
     pub lpf_for_lfe_display: Option<u8>,
     /// Frequencies that the receiver offers for the low pass filter.
     pub lpf_choices: Vec<u16>,
-    /// LFE that each group of speakers gets in dB, from -20 to 0 in steps of
-    /// 2, or [`LFE_DISTRIBUTION_OFF`]. The speakers need to be full range.
-    pub lfe_distribution: Vec<TableEntry<SpeakerGroup>>,
+    /// LFE that each group of speakers gets. The receiver takes steps of
+    /// 2 dB. The speakers need to be full range. A group with a number that
+    /// is not known is left out.
+    pub lfe_distribution: Vec<TableEntry<SpeakerGroup, LfeDistribution>>,
     /// The `display` attribute of the whole distribution.
     pub lfe_distribution_display: Option<u8>,
 }
@@ -427,17 +429,12 @@ impl BassSettings {
     /// replace what the state has.
     pub fn parse(body: &[u8]) -> Result<Self, Error> {
         let node = named_root(body, "Bass")?.node();
-        let display = |child: &crate::xml::Child<'_>| {
-            child
-                .attribute("display")
-                .and_then(|display| display.trim().parse().ok())
-        };
+        let display = |child: &Child<'_>| child.number_attribute("display");
         let output = node.child("SubwooferOutput");
         let lpf = node.child("LPFforLFE");
         let distribution = node.child("LFEDistribution");
         let page = Self {
-            subwoofer_output: number::<u8>(node, "SubwooferOutput")
-                .and_then(SubwooferOutputMode::from_code),
+            subwoofer_output: child_with(node, "SubwooferOutput", SubwooferOutputMode::from_code),
             subwoofer_output_display: output.as_ref().and_then(display),
             lpf_for_lfe: number(node, "LPFforLFE"),
             lpf_for_lfe_display: lpf.as_ref().and_then(display),
@@ -445,17 +442,16 @@ impl BassSettings {
                 .child("SelectableValue")
                 .and_then(|selectable| selectable.node().child("LPFforLFE"))
                 .and_then(|lpf| lpf.node().child("List"))
-                .map_or_default(|list| read_choices(list.node()))
-                .into_iter()
-                .filter_map(|hz| u16::try_from(hz).ok())
-                .collect(),
+                .map_or_default(|list| read_choices(list.node())),
             lfe_distribution: distribution
                 .as_ref()
                 .and_then(|d| d.node().child("List"))
                 .map_or_default(|list| {
-                    read_entries(list.node(), |index| {
-                        LFE_DISTRIBUTION_ORDER.get(index).copied().flatten()
-                    })
+                    read_entries(
+                        list.node(),
+                        |index| LFE_DISTRIBUTION_ORDER.get(index).copied().flatten(),
+                        LfeDistribution::from_page_value,
+                    )
                 }),
             lfe_distribution_display: distribution.as_ref().and_then(display),
         };
@@ -492,12 +488,11 @@ mod tests {
     #[test]
     fn distances_of_the_a10h() {
         let table = SpeakerTable::parse_distances(DISTANCES).unwrap();
-        assert_eq!(table.unit, Some(3));
         // The page has two subwoofers.
         assert_eq!(table.subwoofer_count, Some(2));
         assert_eq!(table.entries.len(), 13);
         // Unit 3 is milliseconds: the web interface shows 2.5, 2.8, 2.7 and so on.
-        let unit = table.distance_unit().unwrap();
+        let unit = table.unit.unwrap();
         assert_eq!(unit, DistanceUnit::Milliseconds);
         assert!((unit.from_raw(58) - 5.8).abs() < 1e-6);
         assert_eq!(entry(&table, 0), (Channel::FrontLeft, 25, Some(3)));
@@ -556,7 +551,7 @@ mod tests {
         assert!(
             bass.lfe_distribution
                 .iter()
-                .all(|e| e.value == LFE_DISTRIBUTION_OFF)
+                .all(|e| e.value == LfeDistribution::Off)
         );
         assert!(bass.lfe_distribution[0].is_editable());
         assert!(!bass.lfe_distribution[1].is_shown());
@@ -573,11 +568,18 @@ mod tests {
         assert_eq!(bass.lpf_choices.len(), 0);
         assert_eq!(bass.lfe_distribution.len(), 0);
         assert!(BassSettings::parse(b"<html/>").is_err());
-        assert_eq!(
-            SubwooferOutputMode::from_code(2),
-            Some(SubwooferOutputMode::LfeAndMain)
-        );
-        assert_eq!(SubwooferOutputMode::from_code(0), None);
+        assert_eq!(SubwooferOutputMode::from_code("0"), None);
+    }
+
+    #[test]
+    fn lfe_distribution_of_a_page_number() {
+        let read = LfeDistribution::from_page_value;
+        assert_eq!(read(99), Some(LfeDistribution::Off));
+        assert_eq!(read(0), Some(LfeDistribution::Db(0)));
+        assert_eq!(read(-20), Some(LfeDistribution::Db(-20)));
+        for other in [-21, 1, 98, 100] {
+            assert_eq!(read(other), None, "{other}");
+        }
     }
 
     #[test]
@@ -619,13 +621,22 @@ mod tests {
         assert_eq!(table.entries.len(), 1);
         assert_eq!(table.unit, None);
         assert_eq!(table.subwoofer_count, None);
-        for code in ["4", "10", "x"] {
+        let page = |count: &str, list: &str| {
             let xml = format!(
-                "<Distances><Unit>1</Unit><SubwooferType><CurrentNumber>{code}</CurrentNumber></SubwooferType></Distances>"
+                "<Distances><Unit>1</Unit><SubwooferType><CurrentNumber>{count}</CurrentNumber></SubwooferType>{list}</Distances>"
             );
-            let table = SpeakerTable::parse_distances(xml.as_bytes()).unwrap();
-            assert_eq!(table.subwoofer_count, None, "{code}");
+            SpeakerTable::parse_distances(xml.as_bytes())
+        };
+        let list = r#"<List><Speaker index="0">5</Speaker></List>"#;
+        for code in ["4", "10", "x"] {
+            assert_eq!(page(code, list).unwrap().subwoofer_count, None, "{code}");
         }
+        let table = page("7", list).unwrap();
+        assert_eq!(table.subwoofer_count, Some(2));
+        assert_eq!(table.unit, Some(DistanceUnit::Meters));
+        // A page with a unit and a subwoofer count but no distance is refused.
+        assert!(page("7", "").is_err());
+        assert!(SpeakerTable::parse_distances(b"<Distances><Unit>1</Unit></Distances>").is_err());
     }
 
     #[test]
@@ -695,7 +706,7 @@ mod tests {
         }
         xml.push_str("</List>");
         let list = named_root(xml.as_bytes(), "List").unwrap();
-        let entries = read_entries(list.node(), Some);
+        let entries = read_entries(list.node(), Some, Some);
         assert_eq!(entries.len(), MAX_ENTRIES);
     }
 }

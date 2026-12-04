@@ -1,5 +1,6 @@
 //! Sound mode groups and the raw modes reported by receivers.
 
+use crate::shared::contains_ignore_case;
 use crate::telnet::Query;
 
 code_enum! {
@@ -443,13 +444,6 @@ const fn mode_answers(kind: ModeKind, query: Query) -> Option<bool> {
         Query::CenterLevel | Query::CenterWidthCew => false,
         _ => return None,
     })
-}
-
-/// Returns true if `text` has `word`, ignoring ASCII case.
-fn contains_ignore_case(text: &str, word: &str) -> bool {
-    text.as_bytes()
-        .windows(word.len())
-        .any(|part| part.eq_ignore_ascii_case(word.as_bytes()))
 }
 
 /// Compares the words, ignoring ASCII case and the white space around them.

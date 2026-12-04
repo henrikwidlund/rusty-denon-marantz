@@ -29,6 +29,10 @@ pub const DAB_QUERIES: [&str; 3] = ["DA ?", "DADRC ?", "DAODR ?"];
 /// 70s (Europe and Australia models). Not tested on a Marantz receiver.
 pub const STATION_NAME_QUERY: &str = "TFANNAME?";
 
+/// Texts that start tuner lines and that are longer than the answer text of
+/// a tuner query: a `TFANNAME` line does not answer `TFAN?`.
+pub(crate) const LONGER_TUNER_ANSWERS: [&str; 4] = ["TFANNAME", "TPANNAME", "DADRC", "DAODR"];
+
 /// Query for the names and frequencies of the tuner presets. The answers
 /// fill [`TunerState::presets`].
 pub const TUNER_PRESETS_QUERY: &str = "OPTPN ?";

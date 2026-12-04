@@ -10,7 +10,7 @@ use crate::MAX_SOURCES;
 use crate::error::Error;
 use crate::reading::Reading;
 use crate::source::Source;
-use crate::xml::{Node, named_root, number};
+use crate::xml::{Child, Node, named_root, number};
 
 /// Path of the input assign page.
 pub const INPUT_ASSIGN_PATH: &str = "/ajax/inputs/get_config?type=2";
@@ -119,32 +119,19 @@ impl InputAssignment {
         let selection = node.child("SelectionList").map(|list| list.node());
         // The page gives the number of a list item, the text of the item is
         // the name of the input.
-        let label = |port: &str, element: &crate::xml::Child<'_>| -> Option<String> {
+        let label = |port: &str, element: &Child<'_>| -> Option<String> {
             let wanted: u32 = element.node().text()?.trim().parse().ok()?;
             let list = selection?.child(port)?.node().child("List")?;
-            let item = list.node().children().find(|item| {
-                item.attribute("index")
-                    .and_then(|index| index.trim().parse::<u32>().ok())
-                    == Some(wanted)
-            })?;
+            let item = list
+                .node()
+                .children()
+                .find(|item| item.number_attribute::<u32>("index") == Some(wanted))?;
             let text = item.node().text()?;
             let text = text.trim();
             (!text.is_empty() && text != "-").then(|| text.to_owned())
         };
         let mut assignments: Vec<Self> = Vec::new();
-        for source in node.children().filter(|c| c.is("Source")) {
-            let Some(index) = source
-                .attribute("index")
-                .and_then(|index| index.trim().parse::<u8>().ok())
-            else {
-                continue;
-            };
-            if assignments.iter().any(|known| known.index == index) {
-                continue;
-            }
-            if assignments.len() == MAX_SOURCES {
-                break;
-            }
+        for (index, source) in indexed_sources(node) {
             let content = source.node();
             let port = |name: &str| content.child(name).and_then(|e| label(name, &e));
             assignments.push(Self {
@@ -207,19 +194,7 @@ impl SourceNames {
             max_length: number(node, "CharacterMax"),
             entries: Vec::new(),
         };
-        for source in node.children().filter(|c| c.is("Source")) {
-            let Some(index) = source
-                .attribute("index")
-                .and_then(|index| index.trim().parse::<u8>().ok())
-            else {
-                continue;
-            };
-            if names.entries.iter().any(|known| known.index == index) {
-                continue;
-            }
-            if names.entries.len() == MAX_SOURCES {
-                break;
-            }
+        for (index, source) in indexed_sources(node) {
             let content = source.node();
             names.entries.push(SourceNameEntry {
                 index,
@@ -236,6 +211,20 @@ impl SourceNames {
         }
         Ok(names)
     }
+}
+
+/// The `Source` children of `node` with their index. A source is listed
+/// once, and the first entry counts. At most [`MAX_SOURCES`] are given.
+pub(crate) fn indexed_sources(node: Node<'_>) -> impl Iterator<Item = (u8, Child<'_>)> {
+    let mut seen = [false; 256];
+    node.children()
+        .filter(|child| child.is("Source"))
+        .filter_map(move |source| {
+            let index = source.number_attribute::<u8>("index")?;
+            let first = !std::mem::replace(&mut seen[usize::from(index)], true);
+            first.then_some((index, source))
+        })
+        .take(MAX_SOURCES)
 }
 
 /// The trimmed text of the child `name`. `None` if it is missing or empty.

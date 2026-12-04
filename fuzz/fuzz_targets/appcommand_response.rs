@@ -1,5 +1,6 @@
 //! XML answers of the `AppCommand` endpoints. A source is never empty and has
-//! no spaces at the end.
+//! no spaces at the end. An answer gives no bass or treble to zone 2 and
+//! zone 3.
 #![no_main]
 
 mod checks;
@@ -66,6 +67,10 @@ fuzz_target!(|data: &[u8]| {
         response.extract(&definitions[..expected], zone, |field, value| {
             state.apply_field(zone, field, value);
         });
+    }
+    for zone in [Zone::Zone2, Zone::Zone3] {
+        let zone = state.zone(zone);
+        assert!(zone.bass.is_none() && zone.treble.is_none());
     }
     for item in response.items() {
         let _ = item.is_error();

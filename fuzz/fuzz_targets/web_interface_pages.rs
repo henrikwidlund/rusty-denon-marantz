@@ -15,6 +15,7 @@ fuzz_target!(|data: &[u8]| {
     let mut state = State::new(false);
     if let Ok(table) = SpeakerTable::parse_distances(data) {
         assert!(table.subwoofer_count.is_none_or(|n| (1..=4).contains(&n)));
+        assert!(!table.entries.is_empty());
         let _ = state.apply_speaker_distances(table);
     }
     if let Ok(table) = SpeakerTable::parse_crossovers(data) {
@@ -24,6 +25,11 @@ fuzz_target!(|data: &[u8]| {
         let _ = state.apply_channel_level_table(&table);
     }
     if let Ok(bass) = BassSettings::parse(data) {
+        for entry in &bass.lfe_distribution {
+            if let LfeDistribution::Db(db) = entry.value {
+                assert!((-20..=0).contains(&db), "{db}");
+            }
+        }
         let _ = state.apply_bass_settings(bass);
     }
     if let Ok(list) = InputAssignment::parse(data) {

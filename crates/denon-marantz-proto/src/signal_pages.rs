@@ -152,7 +152,7 @@ impl AudioChannelsPage {
                 .filter_map(|speaker| {
                     // The receiver writes 2 for a channel that is active.
                     let is_active = speaker.node().text()?.trim() == "2";
-                    let index = speaker.attribute("index")?.trim().parse().ok()?;
+                    let index = speaker.number_attribute("index")?;
                     is_active.then_some(index)
                 });
             Reading::from_option(ChannelLayout::from_active(active, false))

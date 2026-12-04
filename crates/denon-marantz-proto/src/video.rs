@@ -2,7 +2,7 @@
 
 use core::fmt::Write as _;
 
-use crate::shared::{on_off, put};
+use crate::shared::{on_off, on_off_code, put};
 use crate::values::{
     AspectRatio, HdmiAudioDecode, HdmiOutput, VideoProcessingMode, VideoResolution,
 };
@@ -138,7 +138,7 @@ impl VideoSettingValue {
                 out.push_str(aspect.code());
             }
             Self::VerticalStretch(on) => {
-                let _ = write!(out, "VSVST {}", if on { "ON" } else { "OFF" });
+                let _ = write!(out, "VSVST {}", on_off_code(on));
             }
             Self::Resolution(resolution) => {
                 out.push_str("VSSC");

@@ -256,8 +256,9 @@ impl SourceList {
 
 /// Splits `MPLAY Apple TV` into the telnet name and the rest. A telnet name
 /// with a space, for example `USB DIRECT`, is kept whole, also with nothing
-/// after it. `None` for the end of a list (`FUN END`) and for text that has
-/// no telnet name.
+/// after it, so the source `USB` with the name `DIRECT` is read as
+/// `USB DIRECT` without a name. `None` for the end of a list (`FUN END`) and
+/// for text that has no telnet name.
 fn split_code(text: &str) -> Option<(&str, &str)> {
     let long = Source::KNOWN
         .iter()

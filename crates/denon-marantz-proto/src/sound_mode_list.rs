@@ -105,7 +105,8 @@ impl SoundModeEntry {
 /// The sound modes of a receiver, in the order that the receiver reports them.
 ///
 /// The receiver sends the whole list, then an end line. The list changes at
-/// the end line, so a list that is cut short does not change it.
+/// the end line, so a list that is cut short does not change it. If the
+/// lines of two answers mix, the order can differ.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SoundModeList {
     modes: Vec<SoundModeEntry>,
@@ -150,6 +151,11 @@ impl SoundModeList {
         self.modes.iter().find(|entry| entry.group() == Some(group))
     }
 
+    /// Forgets the lines of a list that has not ended.
+    pub(crate) fn forget_pending(&mut self) {
+        self.pending.clear();
+    }
+
     /// Applies the text of an `OP` event, for example
     /// `SMLALL MOV020Dolby Surround` or `SMLALL END`.
     ///
@@ -162,16 +168,14 @@ impl SoundModeList {
             return Some(!list.is_empty() && crate::shared::set(&mut self.modes, list));
         }
         if let Some(entry) = parse_entry(rest) {
-            // The same place again means that a new list has started, and the
-            // lines of a list that was cut short are not part of it.
-            if self
-                .pending
-                .iter()
-                .any(|e| e.category == entry.category && e.index == entry.index)
-            {
+            let same = |e: &SoundModeEntry| e.category == entry.category && e.index == entry.index;
+            // The first line again means that a new list has started, and
+            // the lines of a list that was cut short are not part of it.
+            if self.pending.first().is_some_and(same) {
                 self.pending.clear();
             }
-            if self.pending.len() < MAX_MODES {
+            // Any other line that comes again is kept once.
+            if self.pending.len() < MAX_MODES && !self.pending.iter().any(same) {
                 self.pending.push(entry);
             }
         }
@@ -292,6 +296,26 @@ mod tests {
             &["SMLALL MOV011Stereo", "SMLALL MOV011Stereo", "SMLALL END"],
         );
         assert_eq!(list.as_slice().len(), 1);
+    }
+
+    #[test]
+    fn a_repeated_later_line_loses_nothing() {
+        let names = |list: &SoundModeList| -> Vec<String> {
+            list.as_slice().iter().map(|e| e.name.clone()).collect()
+        };
+        let (a, b, c) = (
+            "SMLALL MOV011Stereo",
+            "SMLALL MOV020Dolby Surround",
+            "SMLALL MUS030Rock Arena",
+        );
+        let mut list = SoundModeList::default();
+        feed(&mut list, &[a, b, b, "SMLALL END"]);
+        assert_eq!(names(&list), ["Stereo", "Dolby Surround"]);
+        // Two answers at the same time: each line comes twice.
+        let mut list = SoundModeList::default();
+        let results = feed(&mut list, &[a, a, b, b, c, c, "SMLALL END", "SMLALL END"]);
+        assert_eq!(results[6..], [Some(true), Some(false)]);
+        assert_eq!(names(&list), ["Stereo", "Dolby Surround", "Rock Arena"]);
     }
 
     #[test]

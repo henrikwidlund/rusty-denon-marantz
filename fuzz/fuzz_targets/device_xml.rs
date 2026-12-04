@@ -48,7 +48,9 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
         }
-        let _ = info.is_av_receiver();
+        // A blank category is no category.
+        check_id(info.category.as_deref());
+        assert!(info.category.is_some() || info.is_av_receiver());
         let _ = info.is_avr_x();
         let _ = info.into_owned();
     } else {
@@ -57,6 +59,9 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(description) = DeviceDescription::parse(data) {
         check_id(description.serial_number.as_deref());
         check_id(description.firmware.as_deref());
+        check_id(description.model_name.as_deref());
+        check_id(description.friendly_name.as_deref());
+        check_id(description.presentation_url.as_deref());
         let _ = description.brand();
         let _ = description.into_owned();
     }

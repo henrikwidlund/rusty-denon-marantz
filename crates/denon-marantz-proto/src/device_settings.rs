@@ -4,6 +4,7 @@ use core::fmt::Write as _;
 
 use crate::brand::Brand;
 use crate::error::{Argument, Error};
+use crate::shared::on_off_code;
 use crate::values::{
     BluetoothOutputMode, DigitalCodec, DimmerMode, EcoMode, Illumination, PanelLock,
 };
@@ -82,7 +83,9 @@ impl DeviceSettingValue {
     /// # Errors
     ///
     /// Returns [`Error::UnsupportedKey`] for the status on a Marantz receiver,
-    /// and for the illumination on a Denon receiver.
+    /// and for the illumination on a Denon receiver. Returns
+    /// [`Error::ValueOutOfRange`] for a Bluetooth level or a favorite that
+    /// the receiver does not have.
     pub(crate) fn write(self, brand: Brand, out: &mut String) -> Result<(), Error> {
         let wrong_brand = match self {
             Self::Status => brand != Brand::Denon,
@@ -111,12 +114,12 @@ impl DeviceSettingValue {
             Self::Dimmer(mode) => write!(out, "DIM {}", mode.telnet_code()),
             Self::DimmerNext => write!(out, "DIM SEL"),
             Self::EcoMode(mode) => write!(out, "ECO{}", mode.telnet_code()),
-            Self::RemoteLock(on) => write!(out, "SYREMOTE LOCK {}", on_off(on)),
-            Self::VideoSelect(on) => write!(out, "SV{}", on_off(on)),
+            Self::RemoteLock(on) => write!(out, "SYREMOTE LOCK {}", on_off_code(on)),
+            Self::VideoSelect(on) => write!(out, "SV{}", on_off_code(on)),
             Self::PanelLock(PanelLock::Off) => write!(out, "SYPANEL LOCK OFF"),
             Self::PanelLock(PanelLock::Panel) => write!(out, "SYPANEL LOCK ON"),
             Self::PanelLock(PanelLock::PanelAndVolume) => write!(out, "SYPANEL+V LOCK ON"),
-            Self::BluetoothTransmitter(on) => write!(out, "BTTX {}", on_off(on)),
+            Self::BluetoothTransmitter(on) => write!(out, "BTTX {}", on_off_code(on)),
             Self::BluetoothOutput(mode) => write!(out, "BTTX {}", mode.code()),
             Self::BluetoothLevel(level) => write!(out, "BTLEV {level:02}"),
             Self::BluetoothLevelUp => write!(out, "BTLEV UP"),
@@ -133,10 +136,6 @@ impl DeviceSettingValue {
         };
         Ok(())
     }
-}
-
-const fn on_off(on: bool) -> &'static str {
-    if on { "ON" } else { "OFF" }
 }
 
 #[cfg(test)]

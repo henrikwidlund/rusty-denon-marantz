@@ -149,10 +149,10 @@ pub struct SettingAvailability {
     /// If the receiver offers the setting and lets the user change it now.
     pub availability: Availability,
     /// Why a blocked setting cannot be changed, as the code of the page.
-    /// `None` for a setting that is not blocked, or without a code. The
-    /// meaning of the code is different for each setting, and the receiver
-    /// gives the same code for different causes. `3` for `Crossovers` means that a Dirac ART
-    /// filter is active.
+    /// `None` for a setting without a code. A setting that is not blocked
+    /// can have a code too. The meaning of the code is different for each
+    /// setting, and the receiver gives the same code for different causes.
+    /// `3` for `Crossovers` means that a Dirac ART filter is active.
     pub reason_code: Option<u8>,
 }
 
@@ -183,8 +183,7 @@ impl GroupAvailability {
                 break;
             }
             let code = if group.is_detail() {
-                item.attribute("display")
-                    .and_then(|display| display.trim().parse::<u8>().ok())
+                item.number_attribute::<u8>("display")
             } else {
                 item.node()
                     .text()
@@ -196,10 +195,7 @@ impl GroupAvailability {
             items.push(SettingAvailability {
                 name: item.name(),
                 availability,
-                reason_code: item
-                    .attribute("gray")
-                    .and_then(|gray| gray.trim().parse().ok())
-                    .filter(|&code| code != 0),
+                reason_code: item.number_attribute("gray").filter(|&code| code != 0),
             });
         }
         if items.is_empty() {

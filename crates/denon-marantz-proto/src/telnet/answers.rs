@@ -110,7 +110,7 @@ impl AnswerTracker {
                     if index < self.passed {
                         self.passed -= 1;
                     }
-                    self.answered.push(open.query);
+                    self.note_answered(open.query);
                 }
                 return AnswerLine::Answer;
             }
@@ -128,12 +128,13 @@ impl AnswerTracker {
 
     /// True if `line` answers `query`, also when the query is not open. The
     /// line must start with the answer prefix of the query. A picture mode
-    /// line such as `PVSTD` answers only `PV?`. It must not match
-    /// a known query with a longer answer prefix. It must not match an open
-    /// query, or a query answered since the last
-    /// [`AnswerTracker::forget_answered`], with a longer answer prefix. A
-    /// query without text answers nothing. A list is answered by its `END`
-    /// line only.
+    /// line such as `PVSTD` answers only `PV?`. It must not match a known
+    /// query with a longer answer prefix, or one of the longer tuner line
+    /// starts `TFANNAME`, `TPANNAME`, `DADRC` and `DAODR`, which count for
+    /// both brands. It must not match an open query, or a query answered
+    /// since the last [`AnswerTracker::forget_answered`], with a longer
+    /// answer prefix. A query without text answers nothing. A list is
+    /// answered by its `END` line only.
     #[must_use]
     pub fn answers(&self, query: &str, line: &str) -> bool {
         let prefix = answer_prefix(query);
@@ -162,6 +163,14 @@ impl AnswerTracker {
     /// is only `?` is not kept.
     pub fn late_answer(&mut self, query: Cow<'static, str>) {
         if !answer_prefix(&query).is_empty() {
+            self.note_answered(query);
+        }
+    }
+
+    /// Keeps an answered query once, so the list does not grow while the
+    /// same queries are asked again and again.
+    fn note_answered(&mut self, query: Cow<'static, str>) {
+        if !self.answered.contains(&query) {
             self.answered.push(query);
         }
     }
@@ -269,12 +278,14 @@ impl AnswerTracker {
 /// Gives `None` if no candidate matches, or if a known query that is not a
 /// candidate matches the line with a longer answer prefix: `MSQUICK0`
 /// answers none of `["MS?"]` for a Denon receiver or with `None`. The known
-/// queries are those of `brand`, or of both brands if it is `None`. A
-/// candidate without text, such as `?`, matches nothing. Each line of a list
-/// matches its query; see [`is_list_end`](super::is_list_end) for the end
-/// line. If several candidates have the same answer prefix, the last one is
-/// given. A picture mode line such as `PVSTD` answers `PV?`, not `PVST ?`,
-/// as in [`query_for_command`](super::query_for_command).
+/// queries are those of `brand`, or of both brands if it is `None`. The
+/// longer tuner line starts `TFANNAME`, `TPANNAME`, `DADRC` and `DAODR` count
+/// as known for both brands. A candidate without text, such as `?`, matches
+/// nothing. Each line of a list matches its query; see
+/// [`is_list_end`](super::is_list_end) for the end line. If several
+/// candidates have the same answer prefix, the last one is given. A picture
+/// mode line such as `PVSTD` answers `PV?`, not `PVST ?`, as in
+/// [`query_for_command`](super::query_for_command).
 #[must_use]
 pub fn answered_query<'a, S: AsRef<str>>(
     line: &str,
@@ -353,6 +364,29 @@ mod tests {
         assert_eq!(tracker.line("PSIMAX AUTO"), AnswerLine::Answer);
         assert_eq!(tracker.line("Z2ON"), AnswerLine::Answer);
         assert!(tracker.is_idle());
+    }
+
+    #[test]
+    fn a_tuner_line_with_a_longer_text_does_not_answer_the_short_query() {
+        let mut tracker = tracker(&["TFAN?", "TPAN?", "DA ?"]);
+        for line in ["TFANNAME BBC R4", "TPANNAME BBC R4", "DADRC HLF", "DAODR 1"] {
+            assert_eq!(tracker.line(line), AnswerLine::Other, "{line}");
+        }
+        assert_eq!(tracker.line("TFAN009040"), AnswerLine::Answer);
+        assert_eq!(tracker.line("TPAN01"), AnswerLine::Answer);
+        assert_eq!(tracker.line("DAST 1"), AnswerLine::Answer);
+        assert!(tracker.is_idle());
+    }
+
+    #[test]
+    fn a_query_answered_again_is_kept_once() {
+        let mut tracker = tracker(&[]);
+        for _ in 0..3 {
+            tracker.written(Cow::Borrowed("MV?"), Instant::now());
+            assert_eq!(tracker.line("MV50"), AnswerLine::Answer);
+            tracker.late_answer(Cow::Borrowed("MU?"));
+        }
+        assert_eq!(tracker.answered, ["MV?", "MU?"]);
     }
 
     #[test]

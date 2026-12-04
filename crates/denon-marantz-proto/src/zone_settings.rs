@@ -26,11 +26,11 @@ const _: () = assert!(DEFAULT_QUICK_SELECTS <= MAX_QUICK_SELECT);
 
 /// A zone setting with the value to set.
 ///
-/// Every zone has the auto standby, the sleep timer, the volume limit, the
-/// power on volume and the mute level. Zone 2 and zone 3 also have the other
-/// settings except the volume display, and HDMI audio is for zone 2 only.
-/// The main zone also has the volume display. Any other combination gives
-/// [`Error::UnsupportedZone`].
+/// Every zone has the quick select and its store, the auto standby, the
+/// sleep timer, the volume limit, the power on volume and the mute level.
+/// Zone 2 and zone 3 also have the other settings except the volume display,
+/// and HDMI audio is for zone 2 only. The main zone also has the volume
+/// display. Any other combination gives [`Error::UnsupportedZone`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ZoneSettingValue {
@@ -125,11 +125,10 @@ impl ZoneSettingValue {
             }
             _ => {}
         }
-        let z = match zone {
-            Zone::Main => return self.write_volume_setting(zone, out),
-            Zone::Zone2 => "Z2",
-            Zone::Zone3 => "Z3",
-        };
+        if matches!(zone, Zone::Main) {
+            return self.write_volume_setting(zone, out);
+        }
+        let z = zone_start(zone);
         match self {
             Self::Bass(level) => push_level(out, z, "PSBAS", level),
             Self::BassUp => push(out, z, "PSBAS UP"),

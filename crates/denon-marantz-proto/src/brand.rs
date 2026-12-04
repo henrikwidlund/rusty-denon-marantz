@@ -1,5 +1,7 @@
 //! Receiver brand.
 
+use crate::shared::contains_ignore_case;
+
 /// Brand of a receiver. Some telnet commands and queries differ by brand.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,9 +38,9 @@ impl Brand {
     /// `None` if the text names no brand.
     #[must_use]
     pub fn from_model(model: &str) -> Option<Self> {
-        if contains_ignore_case(model, b"marantz") {
+        if contains_ignore_case(model, "marantz") {
             Some(Self::Marantz)
-        } else if contains_ignore_case(model, b"denon") {
+        } else if contains_ignore_case(model, "denon") {
             Some(Self::Denon)
         } else {
             None
@@ -54,19 +56,12 @@ impl Brand {
         let Some(name) = manufacturer.filter(|name| !name.is_empty()) else {
             return Self::Denon;
         };
-        if contains_ignore_case(name, b"denon") {
+        if contains_ignore_case(name, "denon") {
             Self::Denon
         } else {
             Self::Marantz
         }
     }
-}
-
-/// Returns true if the text contains the ASCII word, ignoring case.
-fn contains_ignore_case(text: &str, word: &[u8]) -> bool {
-    text.as_bytes()
-        .windows(word.len())
-        .any(|window| window.eq_ignore_ascii_case(word))
 }
 
 #[cfg(test)]

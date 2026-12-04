@@ -4,7 +4,7 @@
 use core::fmt::Write as _;
 
 use crate::error::{Argument, Error};
-use crate::shared::put;
+use crate::shared::{number, put};
 use crate::values::{NoiseReduction, PictureMode};
 
 /// Highest enhancer level.
@@ -39,11 +39,7 @@ impl PictureSettings {
     pub(crate) fn apply(&mut self, parameter: &str) -> Option<bool> {
         let parameter = parameter.trim();
         let adjust = |value: &str| -> Option<i8> {
-            let steps: i16 = value
-                .trim()
-                .parse()
-                .ok()
-                .filter(|steps| (0..=100).contains(steps))?;
+            let steps: i16 = number(value.trim(), 100)?;
             i8::try_from(steps - 50).ok()
         };
         if let Some(value) = parameter.strip_prefix("CN ") {
@@ -58,11 +54,7 @@ impl PictureSettings {
                 NoiseReduction::from_code(value.trim()),
             )
         } else if let Some(value) = parameter.strip_prefix("ENH ") {
-            let level = value
-                .trim()
-                .parse()
-                .ok()
-                .filter(|level| *level <= MAX_ENHANCER);
+            let level = number(value.trim(), u16::from(MAX_ENHANCER));
             put(&mut self.enhancer, level)
         } else {
             put(&mut self.mode, PictureMode::from_telnet(parameter))

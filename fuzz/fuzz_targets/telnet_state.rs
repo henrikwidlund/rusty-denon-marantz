@@ -3,7 +3,8 @@
 //! and has no spaces at the end. A Dirac slot name or kind is never blank and
 //! has no spaces at the ends. A tuner frequency is never zero. Each toggle
 //! that gives a command writes one line, and the command applied with
-//! `State::apply_command` switches it.
+//! `State::apply_command` switches it. A line of zone 2 or zone 3 changes no
+//! value of the receiver.
 //! Lines that start with `@` stand for HTTP values, so that telnet and HTTP
 //! source names mix: `@1Name` is the source name of zone 1 to 3 from an
 //! `AppCommand` answer, and `@RName=New` is a new name of a source. `@RName`
@@ -13,7 +14,7 @@
 mod checks;
 
 use denon_marantz_proto::appcommand::Field;
-use denon_marantz_proto::telnet::Message;
+use denon_marantz_proto::telnet::{EventZone, Message};
 use denon_marantz_proto::{
     Brand, ChannelLevel, MAX_QUICK_SELECT, MAX_TUNER_PRESET, State, Toggle, ToneLevel, Zone,
 };
@@ -29,7 +30,13 @@ fuzz_target!(|data: &[u8]| {
         if let Some(http) = line.strip_prefix('@') {
             apply_http(&mut state, http);
         } else if let Some(message) = Message::parse(line) {
-            state.apply_message(&message);
+            if matches!(message.zone, EventZone::Zone2 | EventZone::Zone3) {
+                let device = state.device().clone();
+                state.apply_message(&message);
+                assert_eq!(state.device(), &device, "{line:?}");
+            } else {
+                state.apply_message(&message);
+            }
         }
     }
     // The state must stay usable: read it back.

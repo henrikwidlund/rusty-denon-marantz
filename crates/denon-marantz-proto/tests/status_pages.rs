@@ -33,10 +33,10 @@ fn file(model: &str, path: &str) -> String {
 }
 
 /// Pages that are missing or that are error pages count as not read.
-fn parse<'a>(body: Option<&'a [u8]>, html_pages: &mut usize) -> Option<Page<'a>> {
+fn parse<'a>(body: Option<&'a [u8]>, error_pages: &mut usize) -> Option<Page<'a>> {
     let page = body.map(Page::parse);
     if matches!(page, Some(Err(_))) {
-        *html_pages += 1;
+        *error_pages += 1;
     }
     page.and_then(Result::ok)
 }
@@ -58,15 +58,15 @@ fn status_pages_have_the_expected_values() {
         }
     }
 
-    let (mut compared, mut html_pages) = (0, 0);
+    let (mut compared, mut error_pages) = (0, 0);
     for (model, zone_name, pages) in &cases {
         let zone = zone(zone_name);
         let read = |file: String| fs::read(data(&file)).ok();
         let status_body = read(file(model, status_path(zone)));
         let zone_body = read(file(model, zone_path(zone)));
         let (status, zone_page) = (
-            parse(status_body.as_deref(), &mut html_pages),
-            parse(zone_body.as_deref(), &mut html_pages),
+            parse(status_body.as_deref(), &mut error_pages),
+            parse(zone_body.as_deref(), &mut error_pages),
         );
         assert_eq!(
             (status.is_some(), zone_page.is_some()),
@@ -93,8 +93,8 @@ fn status_pages_have_the_expected_values() {
     }
     assert!(expected.is_empty());
     assert!(
-        cases.len() >= 60 && compared > 150 && html_pages > 0,
-        "{} {compared} {html_pages}",
+        cases.len() >= 60 && compared > 150 && error_pages > 0,
+        "{} {compared} {error_pages}",
         cases.len()
     );
 }
@@ -105,9 +105,9 @@ type Source = (String, Option<String>, Option<bool>);
 fn sources_of(model: &str) -> Vec<Source> {
     let read = |path| fs::read(data(&file(model, path))).ok();
     let (status, zone_page) = (read(status_path(Zone::Main)), read(zone_path(Zone::Main)));
-    let mut html_pages = 0;
-    let status = parse(status.as_deref(), &mut html_pages);
-    let zone_page = parse(zone_page.as_deref(), &mut html_pages);
+    let mut error_pages = 0;
+    let status = parse(status.as_deref(), &mut error_pages);
+    let zone_page = parse(zone_page.as_deref(), &mut error_pages);
     let mut found = Vec::new();
     sources(
         status.as_ref(),

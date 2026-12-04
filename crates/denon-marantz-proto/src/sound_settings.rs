@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::error::{Argument, Error};
-use crate::shared::{insert_text, keep_or_set, on_off, put, set};
+use crate::shared::{insert_text, keep_or_set, number, on_off, on_off_code, put, set};
 use crate::{
     AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, ChannelLevel, DacFilter,
     DialogEnhancerLevel, Drc, DynamicCompression, EffectSpeakerSelection, FrontSpeakers, ImaxAudio,
@@ -63,6 +63,9 @@ const MAX_OTHER: usize = 256;
 /// The sound settings of a receiver. A value is `None` until the receiver
 /// reports it. A setting that has a name or a value that this library does not
 /// know is kept as text in [`other`](Self::other).
+///
+/// A known name with a value that is not known keeps its typed value, so that
+/// value can be older than the text for the same name in `other`.
 ///
 /// Which receivers have a setting: see the variant of [`SoundSettingValue`]
 /// with the same name.
@@ -157,7 +160,7 @@ pub struct SoundSettings {
     pub front_speakers: Option<FrontSpeakers>,
     /// The effect is on.
     pub effect: Option<bool>,
-    /// Effect level, from 1 to 15.
+    /// Effect level. The setter takes 1 to 15. A reported 0 is kept.
     pub effect_level: Option<u8>,
     /// Center image in tenths, from 0 to 10 (0.0 to 1.0).
     pub center_image: Option<u8>,
@@ -426,12 +429,13 @@ impl SoundSettings {
     }
 
     /// Keeps the text of a setting that is not known. Names that are not
-    /// short letters and digits, and empty values, are ignored.
+    /// short letters and digits, empty values, queries and the steps `UP` and
+    /// `DOWN` are ignored.
     fn apply_other(&mut self, name: &str, value: &str) -> bool {
         let valid = (1..=16).contains(&name.len())
             && name.bytes().all(|b| b.is_ascii_alphanumeric())
             && !value.is_empty()
-            && value != "?";
+            && !matches!(value, "?" | "UP" | "DOWN");
         if !valid {
             return false;
         }
@@ -618,14 +622,21 @@ pub enum SoundSettingValue {
 impl SoundSettingValue {
     /// Appends the command, without the line end, to `out`.
     ///
-    /// `out` can have text added when this returns an error.
-    ///
     /// # Errors
     ///
     /// Returns [`Error::ValueOutOfRange`] for a number that the receiver does
-    /// not accept.
-    #[allow(clippy::too_many_lines)] // One arm for each setting.
+    /// not accept. `out` is not changed then.
     pub(crate) fn write(self, out: &mut String) -> Result<(), Error> {
+        let start = out.len();
+        let result = self.write_text(out);
+        if result.is_err() {
+            out.truncate(start);
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_lines)] // One arm for each setting.
+    fn write_text(self, out: &mut String) -> Result<(), Error> {
         match self {
             Self::AudioRestorer(v) => code(out, "PSRSTR ", v.code()),
             Self::RoomSize(v) => code(out, "PSRSZ ", v.code()),
@@ -932,10 +943,6 @@ fn code(out: &mut String, start: &str, value: &str) -> Result<(), Error> {
     Ok(())
 }
 
-const fn on_off_code(on: bool) -> &'static str {
-    if on { "ON" } else { "OFF" }
-}
-
 /// Returns true if `ms` is on a step of the delay time: 0 to 60 by 3, then
 /// by 10. The caller checks the range.
 const fn is_delay_time_step(ms: u16) -> bool {
@@ -1018,15 +1025,6 @@ fn decibels_answer(text: &str, max: i8) -> Option<i8> {
     }
     let db = number::<i8>(text, 99)? - 50;
     (-max..=max).contains(&db).then_some(db)
-}
-
-/// A number written with digits, not more than `max`.
-fn number<T: TryFrom<u16>>(text: &str, max: u16) -> Option<T> {
-    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let value: u16 = text.parse().ok().filter(|value| *value <= max)?;
-    T::try_from(value).ok()
 }
 
 #[cfg(test)]
@@ -1383,6 +1381,9 @@ mod tests {
         for (name, value) in [
             ("RSTR", "?"),
             ("RSTR", ""),
+            // The steps of a command are not values.
+            ("DELAY", "UP"),
+            ("DELAY", "DOWN"),
             ("", "x"),
             ("A-B", "x"),
             ("SOMETHINGVERYLONGNAME", "1"),
@@ -1733,6 +1734,13 @@ mod tests {
             );
             assert!(out.is_empty(), "{value:?}");
         }
+    }
+
+    #[test]
+    fn a_value_that_is_refused_leaves_the_text_as_it_was() {
+        let mut out = String::from("PSBAS 50");
+        assert!(SoundSettingValue::StageWidth(11).write(&mut out).is_err());
+        assert_eq!(out, "PSBAS 50");
     }
 
     #[test]
