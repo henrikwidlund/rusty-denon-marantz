@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use common::{
@@ -324,6 +325,14 @@ async fn a_player_with_a_mapped_ipv6_address_is_found_by_its_ipv4_address() {
     assert_eq!(heos.player_by_ip(IP.parse().unwrap()), Some(PID));
 }
 
+/// The command and the error code of a failed command.
+fn failed(error: Error) -> (&'static str, Option<ErrorCode>) {
+    let Error::Failed { command, failure } = error else {
+        panic!("not a failure: {error:?}");
+    };
+    (command, failure.code)
+}
+
 #[tokio::test]
 async fn commands_give_the_answer_or_the_failure() {
     let fake = Fake::start(|line| match name(line) {
@@ -345,11 +354,12 @@ async fn commands_give_the_answer_or_the_failure() {
     heos.set_play_state(PID, PlayState::Pause).await.unwrap();
     heos.play_next(PID).await.unwrap();
     let error = heos.play_previous(PID).await.unwrap_err();
-    let Error::Failed { command, failure } = error else {
-        panic!("not a failure: {error:?}");
-    };
-    assert_eq!(command, "player/play_previous");
-    assert_eq!(failure.code, Some(ErrorCode::InvalidId));
+    assert_eq!(
+        failed(error),
+        ("player/play_previous", Some(ErrorCode::InvalidId))
+    );
+    // A failure that is not a busy answer is not sent again.
+    assert_eq!(fake.count("player/play_previous"), 1);
     // The answer to a read changes the state.
     let answer = heos.send(Command::GetPlayState { pid: PID }).await.unwrap();
     assert_eq!(answer.response().command(), "player/get_play_state");
@@ -391,6 +401,203 @@ async fn a_command_whose_caller_stopped_waiting_is_not_sent() {
     assert!(given_up.is_err());
     heos.set_play_state(PID, PlayState::Pause).await.unwrap();
     assert_eq!(fake.count("player/play_previous"), 0);
+}
+
+/// A fake that counts the sends of `command` from 0. A send whose number is
+/// in `busy` gets a busy failure with the error id `eid`. All other lines
+/// get the answer from the data.
+async fn busy_fake(command: &'static str, eid: u8, busy: Range<usize>) -> Fake {
+    let sends = counter();
+    Fake::start(move |line| {
+        if name(line) == command && busy.contains(&sends()) {
+            Reply::Lines(vec![failure(command, &format!("eid={eid}&text=Busy"))])
+        } else {
+            from_data(line)
+        }
+    })
+    .await
+}
+
+/// Connects to the fake with this wait after a busy answer.
+async fn connect_with_busy_retry(fake: &Fake, wait: Option<Duration>) -> Heos {
+    let mut config = test_heos_config(fake.port);
+    config.busy_retry = wait;
+    connect_with(config).await
+}
+
+/// Collects the logs that show a busy answer, see [`busy_answer`].
+fn busy_logs() -> (LogBuffer, impl Sized) {
+    LogBuffer::capture("denon_marantz_heos=debug")
+}
+
+/// Waits until the client has read a failed answer. `logs` is from
+/// [`busy_logs`].
+async fn busy_answer(logs: &LogBuffer) {
+    wait_until("the busy answer", || {
+        logs.text().contains("HEOS command failed")
+    })
+    .await;
+}
+
+/// The names of the command lines of the fake that are in `names`.
+fn seen_names(fake: &Fake, names: &[&str]) -> Vec<String> {
+    let seen = fake.seen().into_iter().map(|line| name(&line).to_owned());
+    seen.filter(|name| names.contains(&name.as_str())).collect()
+}
+
+#[tokio::test]
+async fn a_busy_command_is_sent_once_more_and_keeps_its_place() {
+    let fake = busy_fake("player/play_next", 13, 0..1).await;
+    // Long enough that the second command comes during the wait.
+    let wait = Duration::from_secs(1);
+    let heos = connect_with_busy_retry(&fake, Some(wait)).await;
+    let start = Instant::now();
+    let (first, second) = tokio::join!(heos.play_next(PID), async {
+        wait_until("the next command", || fake.count("player/play_next") == 1).await;
+        heos.set_play_state(PID, PlayState::Pause).await
+    });
+    first.unwrap();
+    second.unwrap();
+    assert!(start.elapsed() >= wait);
+    let (next, state) = ("player/play_next", "player/set_play_state");
+    assert_eq!(seen_names(&fake, &[next, state]), [next, next, state]);
+    // The same line is sent both times.
+    let mut lines = fake.seen();
+    lines.retain(|line| name(line) == next);
+    assert_eq!(lines[0], lines[1]);
+}
+
+#[tokio::test]
+async fn a_device_that_stays_busy_fails_the_command() {
+    let fake = busy_fake("player/play_next", 16, 0..usize::MAX).await;
+    let heos = connect(&fake).await;
+    let error = heos.play_next(PID).await.unwrap_err();
+    assert!(error.is_transient() && error.is_rejected(), "{error:?}");
+    assert_eq!(fake.count("player/play_next"), 2);
+    heos.set_play_state(PID, PlayState::Pause).await.unwrap();
+}
+
+#[tokio::test]
+async fn without_busy_retry_a_busy_command_is_sent_once() {
+    let fake = busy_fake("player/play_next", 13, 0..1).await;
+    let heos = connect_with_busy_retry(&fake, None).await;
+    let error = heos.play_next(PID).await.unwrap_err();
+    assert!(error.is_transient() && error.is_rejected(), "{error:?}");
+    heos.set_play_state(PID, PlayState::Pause).await.unwrap();
+    assert_eq!(fake.count("player/play_next"), 1);
+}
+
+#[tokio::test]
+async fn a_zero_busy_retry_still_sends_the_command_again() {
+    let fake = busy_fake("player/play_next", 13, 0..1).await;
+    let heos = connect_with_busy_retry(&fake, Some(Duration::ZERO)).await;
+    heos.play_next(PID).await.unwrap();
+    assert_eq!(fake.count("player/play_next"), 2);
+}
+
+/// A client whose wait after a busy answer does not end in a test.
+async fn connect_with_long_busy_wait(fake: &Fake) -> Heos {
+    connect_with_busy_retry(fake, Some(WAIT_LIMIT * 2)).await
+}
+
+#[tokio::test]
+async fn a_busy_command_whose_caller_stopped_waiting_is_not_sent_again() {
+    let fake = busy_fake("player/play_next", 13, 0..1).await;
+    let (logs, _guard) = busy_logs();
+    let heos = connect_with_long_busy_wait(&fake).await;
+    // The caller stops waiting when the command is held.
+    tokio::select! {
+        result = heos.play_next(PID) => panic!("answered: {result:?}"),
+        () = busy_answer(&logs) => {}
+    }
+    // The next command does not wait for the held one.
+    tokio::time::timeout(WAIT_LIMIT, heos.set_play_state(PID, PlayState::Pause))
+        .await
+        .expect("the command waited for the held one")
+        .unwrap();
+    assert_eq!(fake.count("player/play_next"), 1);
+}
+
+/// Sends a command that the device refuses as busy, runs `end` during the
+/// wait, and checks that the caller gets the busy answer.
+async fn busy_command_fails_when(fake: &Fake, end: impl FnOnce(&Heos)) {
+    let (logs, _guard) = busy_logs();
+    let heos = connect_with_long_busy_wait(fake).await;
+    let (error, ()) = tokio::join!(heos.play_next(PID), async {
+        busy_answer(&logs).await;
+        end(&heos);
+    });
+    let error = error.expect_err("the command must fail");
+    assert_eq!(
+        failed(error),
+        (
+            "player/play_next",
+            Some(ErrorCode::ProcessingPreviousCommand)
+        )
+    );
+    assert_eq!(fake.count("player/play_next"), 1);
+}
+
+#[tokio::test]
+async fn a_busy_command_fails_if_the_task_stops_during_the_wait() {
+    let fake = busy_fake("player/play_next", 13, 0..1).await;
+    busy_command_fails_when(&fake, Heos::shutdown).await;
+}
+
+#[tokio::test]
+async fn a_busy_command_fails_if_the_connection_closes_during_the_wait() {
+    let fake = busy_fake("player/play_next", 13, 0..1).await;
+    // The client drops a lost connection without a graceful close.
+    fake.allow_plain_close();
+    busy_command_fails_when(&fake, |_| fake.close_all()).await;
+}
+
+#[tokio::test]
+async fn a_busy_read_of_the_state_is_sent_once_more() {
+    let fake = busy_fake("player/get_play_state", 13, 0..1).await;
+    let heos = connect(&fake).await;
+    assert!(heos.player(PID).unwrap().play_state.is_some());
+    assert_eq!(fake.count("player/get_play_state"), 2);
+}
+
+#[tokio::test]
+async fn a_busy_read_of_the_players_is_sent_once_more() {
+    let fake = busy_fake("player/get_players", 13, 0..1).await;
+    let heos = connect(&fake).await;
+    assert_eq!(heos.players().len(), 1);
+    assert_eq!(fake.count("player/get_players"), 2);
+}
+
+#[tokio::test]
+async fn a_held_read_of_the_players_is_not_queued_again() {
+    // The read after the connect gets a busy answer.
+    let fake = busy_fake("player/get_players", 13, 1..2).await;
+    let (logs, _guard) = busy_logs();
+    // Long enough that the second event comes during the wait.
+    let heos = connect_with_busy_retry(&fake, Some(Duration::from_secs(1))).await;
+    let mut events = heos.events();
+    wait_for_registers(&fake, 1).await;
+    fake.push(event("players_changed", ""));
+    busy_answer(&logs).await;
+    // This event comes while the read is held.
+    fake.push(event("players_changed", ""));
+    for _ in 0..2 {
+        let seen = tokio::time::timeout(WAIT_LIMIT, events.recv()).await;
+        assert_eq!(seen.unwrap().unwrap(), Event::PlayersChanged);
+    }
+    // A refresh waits for the held read too.
+    heos.refresh().await.unwrap();
+    assert_eq!(fake.count("player/get_players"), 3);
+}
+
+#[tokio::test]
+async fn connect_fails_if_the_device_stays_busy_for_the_players() {
+    let fake = busy_fake("player/get_players", 13, 0..usize::MAX).await;
+    let error = Heos::connect_with("127.0.0.1", test_heos_config(fake.port))
+        .await
+        .unwrap_err();
+    assert!(error.is_transient() && error.is_rejected(), "{error:?}");
+    assert_eq!(fake.count("player/get_players"), 2);
 }
 
 #[tokio::test]
@@ -780,11 +987,12 @@ async fn connect_fails_if_the_device_refuses_the_players() {
     let error = Heos::connect_with("127.0.0.1", test_heos_config(fake.port))
         .await
         .unwrap_err();
-    let Error::Failed { command, failure } = error else {
-        panic!("not a failure: {error:?}");
-    };
-    assert_eq!(command, "player/get_players");
-    assert_eq!(failure.code, Some(ErrorCode::InternalError));
+    assert_eq!(
+        failed(error),
+        ("player/get_players", Some(ErrorCode::InternalError))
+    );
+    // A failure that is not a busy answer is not sent again.
+    assert_eq!(fake.count("player/get_players"), 1);
 }
 
 #[tokio::test]

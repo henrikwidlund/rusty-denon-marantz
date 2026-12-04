@@ -444,6 +444,8 @@ The client keeps two connections: one for commands and one for events.
 
 - It sends one command at a time. A command whose future is dropped before it
   is sent is not sent.
+- If the device answers that it is busy, the command is sent once more after
+  a short wait, before the commands behind it (`HeosConfig::busy_retry`).
 - It connects again after a drop, waits longer after each failed try, and then
   reads the state again.
 - If the device refuses to send change events, it connects again too, and
@@ -704,8 +706,8 @@ have not run on a receiver:
 - HEOS volume and mute commands of players and groups in
   `denon-marantz-heos-proto`. They follow the HEOS CLI specification and are
   tested with unit tests only.
-- HEOS: connecting again after a lost connection, and the heartbeat. They are
-  tested with a fake device.
+- HEOS: connecting again after a lost connection, the heartbeat, and sending a
+  command again after a busy answer. They are tested with a fake device.
 - TCP keepalive on the telnet and HEOS connections. A test checks that the
   options are set. Finding a receiver that loses power was not tested.
 

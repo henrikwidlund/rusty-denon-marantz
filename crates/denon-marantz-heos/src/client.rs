@@ -51,6 +51,16 @@ pub struct HeosConfig {
     /// command was sent. Browsing HEOS Favorites sends such an answer. A
     /// limit below [`HeosConfig::command_timeout`] gives no extra time.
     pub slow_command_limit: Duration,
+    /// Time to wait before a command is sent once more, after the device
+    /// answered that it is busy
+    /// ([`ErrorCode::ProcessingPreviousCommand`](crate::ErrorCode::ProcessingPreviousCommand)
+    /// or [`ErrorCode::TooManyCommands`](crate::ErrorCode::TooManyCommands)).
+    /// No other command is sent during this wait, so the order of the
+    /// commands stays. If the device is still busy, the command gives
+    /// [`Error::Failed`]. Each send has its own
+    /// [`HeosConfig::command_timeout`]. A zero time sends it again at once.
+    /// `None` sends a command only once.
+    pub busy_retry: Option<Duration>,
     /// Time without data after which a heartbeat is sent on a connection.
     /// On the event connection, if there is still nothing after the same time
     /// again, the connections count as lost. On the command connection, the
@@ -77,6 +87,7 @@ impl Default for HeosConfig {
             write_timeout: Duration::from_secs(5),
             command_timeout: Duration::from_secs(15),
             slow_command_limit: Duration::from_secs(60),
+            busy_retry: Some(Duration::from_millis(250)),
             keep_alive: Duration::from_secs(30),
             reconnect_min: Duration::from_secs(1),
             reconnect_max: Duration::from_secs(600),
@@ -323,7 +334,9 @@ impl Heos {
     /// - Maybe sent: [`Error::Disconnected`], [`Error::Timeout`] with `sent`
     ///   true.
     /// - Answered: [`Error::Failed`] if the device says the command failed,
-    ///   [`Error::Protocol`] for an answer that cannot be read.
+    ///   [`Error::Protocol`] for an answer that cannot be read. A command
+    ///   that failed because the device is busy is sent once more first, see
+    ///   [`HeosConfig::busy_retry`].
     pub async fn send(&self, command: Command<'_>) -> Result<Answer, Error> {
         let mut line = String::new();
         command.write(&mut line).map_err(Error::InvalidCommand)?;

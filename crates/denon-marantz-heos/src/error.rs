@@ -158,25 +158,16 @@ impl Error {
     /// time or could not be reached, the connection ended before the answer,
     /// the connection is not open now, too many commands wait, or the device
     /// answered that it is busy ([`ErrorCode::ProcessingPreviousCommand`] or
-    /// [`ErrorCode::TooManyCommands`]).
+    /// [`ErrorCode::TooManyCommands`]). After a busy answer, the client
+    /// sends the command once more by itself, unless
+    /// [`HeosConfig::busy_retry`](crate::HeosConfig::busy_retry) is `None`
+    /// or the connection ended first.
     #[must_use]
     pub const fn is_transient(&self) -> bool {
         self.is_timeout()
             || self.is_network()
-            || matches!(
-                self,
-                Self::NotConnected
-                    | Self::QueueFull
-                    | Self::Failed {
-                        failure: Failure {
-                            code: Some(
-                                ErrorCode::ProcessingPreviousCommand | ErrorCode::TooManyCommands
-                            ),
-                            ..
-                        },
-                        ..
-                    }
-            )
+            || matches!(self, Self::NotConnected | Self::QueueFull)
+            || matches!(self, Self::Failed { failure, .. } if is_busy(failure))
     }
 
     /// Returns true if the device answered that the command failed, also if
@@ -218,6 +209,14 @@ impl Error {
     pub const fn is_invalid_config(&self) -> bool {
         matches!(self, Self::InvalidConfig(_))
     }
+}
+
+/// Returns true if the device answered that it is busy.
+pub(crate) const fn is_busy(failure: &Failure<'_>) -> bool {
+    matches!(
+        failure.code,
+        Some(ErrorCode::ProcessingPreviousCommand | ErrorCode::TooManyCommands)
+    )
 }
 
 /// Error code and text of a failure, for the error message.

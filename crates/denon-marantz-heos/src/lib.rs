@@ -63,6 +63,9 @@
 //!   ([`HeosConfig::slow_command_limit`]).
 //! - Commands are sent one at a time. If the future of a command is dropped
 //!   before the command is sent, it is not sent.
+//! - If the device answers that it is busy, the command is sent once more
+//!   after a short wait, before the commands behind it
+//!   ([`HeosConfig::busy_retry`]).
 
 mod client;
 mod error;

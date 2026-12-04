@@ -3,6 +3,8 @@
 //!
 //! Commands go one at a time. The task waits for the answer, also through
 //! "command under process" up to a limit, before it writes the next one.
+//! A command that the device refuses because it is busy is written once
+//! more after a wait, before the commands behind it.
 //! Answers to reads of the state, and to `set_play_mode`, also change the
 //! state. When a connection is idle, the task sends a heartbeat. When a
 //! connection is lost, both are opened again, and the players and their state
@@ -24,7 +26,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::client::{Answer, HeosConfig};
-use crate::error::{Error, FailureText};
+use crate::error::{Error, FailureText, is_busy};
 use crate::state::{Change, HeosStatus, Shared};
 
 /// Bytes read at once.
@@ -133,10 +135,24 @@ impl PlayersError {
 
 /// A command that was written and waits for its answer.
 struct Pending {
+    line: String,
     name: &'static str,
     reply: Option<AnswerSender>,
     sent: Instant,
     deadline: Instant,
+    /// The device refused the command once because it was busy.
+    resent: bool,
+}
+
+/// A command that the device refused because it is busy. It is written
+/// again at `due`, before the jobs in the queue.
+struct Held {
+    line: String,
+    name: &'static str,
+    reply: Option<AnswerSender>,
+    due: Instant,
+    /// The busy answer. The caller gets it if the session ends first.
+    failure: Failure<'static>,
 }
 
 impl Pending {
@@ -298,6 +314,7 @@ struct Session<'a> {
     worker: &'a Worker,
     queue: VecDeque<Job>,
     pending: Option<Pending>,
+    held: Option<Held>,
     /// Players whose now playing is read at this time. A burst of events
     /// gives one read.
     now_playing_due: Vec<(PlayerId, Instant)>,
@@ -330,6 +347,7 @@ impl<'a> Session<'a> {
             worker,
             queue,
             pending: None,
+            held: None,
             now_playing_due: Vec::new(),
             command_active: now,
             event_read: now,
@@ -375,6 +393,18 @@ impl<'a> Session<'a> {
             // The device may have done the command, so it is not failed. A
             // timeout has taken the pending command already.
             let _ = reply.send(Err(Error::Disconnected { command: name }));
+        }
+        if let Some(Held {
+            name,
+            reply: Some(reply),
+            failure,
+            ..
+        }) = self.held.take()
+        {
+            let _ = reply.send(Err(Error::Failed {
+                command: name,
+                failure,
+            }));
         }
         for job in self.queue.drain(..) {
             job.fail(error);
@@ -472,35 +502,50 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// Writes the next command if none waits for its answer.
+    /// Writes the next command if none waits for its answer. A held command
+    /// goes first, when its wait is over.
     async fn write_next(
         &mut self,
         stream: &mut TcpStream,
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<(), End> {
         while self.pending.is_none() {
-            let Some(job) = self.queue.pop_front() else {
+            // The caller stopped waiting: sending it again would be too late.
+            let gone = |held: &mut Held| held.reply.as_ref().is_some_and(AnswerSender::is_closed);
+            if let Some(held) = self.held.take_if(gone) {
+                tracing::trace!(command = held.name, "HEOS command dropped, nobody waits");
+                continue;
+            }
+            if matches!(&self.held, Some(held) if Instant::now() < held.due) {
                 return Ok(());
-            };
-            let (line, name, reply) = match job {
-                Job::Synced(done) => {
-                    let _ = done.send(
-                        self.players_error
-                            .as_ref()
-                            .map_or(Ok(()), |error| Err(error.to_error())),
-                    );
-                    continue;
+            }
+            let (line, name, reply, resent) = if let Some(held) = self.held.take() {
+                tracing::debug!(command = held.name, "HEOS command sent again");
+                (held.line, held.name, held.reply, true)
+            } else {
+                let Some(job) = self.queue.pop_front() else {
+                    return Ok(());
+                };
+                match job {
+                    Job::Synced(done) => {
+                        let _ = done.send(
+                            self.players_error
+                                .as_ref()
+                                .map_or(Ok(()), |error| Err(error.to_error())),
+                        );
+                        continue;
+                    }
+                    // The caller stopped waiting: sending it now would be too late.
+                    Job::Command {
+                        name,
+                        reply: Some(reply),
+                        ..
+                    } if reply.is_closed() => {
+                        tracing::trace!(command = name, "HEOS command dropped, nobody waits");
+                        continue;
+                    }
+                    Job::Command { line, name, reply } => (line, name, reply, false),
                 }
-                // The caller stopped waiting: sending it now would be too late.
-                Job::Command {
-                    name,
-                    reply: Some(reply),
-                    ..
-                } if reply.is_closed() => {
-                    tracing::trace!(command = name, "HEOS command dropped, nobody waits");
-                    continue;
-                }
-                Job::Command { line, name, reply } => (line, name, reply),
             };
             tracing::trace!(command = name, "HEOS command");
             if let Err(end) = self.write(stream, &line, shutdown).await {
@@ -512,10 +557,12 @@ impl<'a> Session<'a> {
             let now = Instant::now();
             self.command_active = now;
             self.pending = Some(Pending {
+                line,
                 name,
                 reply,
                 sent: now,
                 deadline: time::after(now, self.config().command_timeout),
+                resent,
             });
         }
         Ok(())
@@ -542,6 +589,8 @@ impl<'a> Session<'a> {
         let mut wake = time::after(self.event_read, config.keep_alive);
         if let Some(pending) = &self.pending {
             wake = wake.min(pending.deadline);
+        } else if let Some(held) = &self.held {
+            wake = wake.min(held.due);
         } else if self.queue.is_empty() {
             wake = wake.min(time::after(self.command_active, config.keep_alive));
         }
@@ -579,6 +628,7 @@ impl<'a> Session<'a> {
             }
         }
         if self.pending.is_none()
+            && self.held.is_none()
             && self.queue.is_empty()
             && time::after(self.command_active, config.keep_alive) <= now
         {
@@ -597,14 +647,17 @@ impl<'a> Session<'a> {
         Ok(Due::Nothing)
     }
 
-    /// Adds a command of the library, if the same one does not wait already.
+    /// Adds a command of the library, if the same one does not wait already,
+    /// in the queue or held.
     fn queue_once(&mut self, job: Job) {
         let Job::Command { line, .. } = &job else {
             return self.queue.push_back(job);
         };
-        let waits = self.queue.iter().any(|queued| {
-            matches!(queued, Job::Command { line: queued, reply: None, .. } if queued == line)
-        });
+        let held = matches!(&self.held, Some(Held { line: held, reply: None, .. }) if held == line);
+        let waits = held
+            || self.queue.iter().any(|queued| {
+                matches!(queued, Job::Command { line: queued, reply: None, .. } if queued == line)
+            });
         if !waits {
             self.queue.push_back(job);
         }
@@ -645,6 +698,9 @@ impl<'a> Session<'a> {
             }
             Status::Fail(failure) => {
                 tracing::debug!(command = name, code = ?failure.code, "HEOS command failed");
+                if is_busy(&failure) && self.hold(&failure) {
+                    return;
+                }
                 if name == GET_PLAYERS {
                     self.players_failed(PlayersError::Failed(failure.clone().into_owned()));
                 }
@@ -660,6 +716,25 @@ impl<'a> Session<'a> {
                 }),
             });
         }
+    }
+
+    /// The device is busy and refused the pending command: holds it to write
+    /// it once more after the wait. False if the command is not sent again.
+    fn hold(&mut self, failure: &Failure<'_>) -> bool {
+        let Some(wait) = self.config().busy_retry else {
+            return false;
+        };
+        let Some(pending) = self.pending.take_if(|pending| !pending.resent) else {
+            return false;
+        };
+        self.held = Some(Held {
+            line: pending.line,
+            name: pending.name,
+            reply: pending.reply,
+            due: time::from_now(wait),
+            failure: failure.clone().into_owned(),
+        });
+        true
     }
 
     /// The device still works on the pending command: allow the command

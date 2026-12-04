@@ -52,6 +52,7 @@ pub(crate) fn test_heos_config(port: u16) -> HeosConfig {
     config.write_timeout = Duration::from_millis(500);
     config.command_timeout = Duration::from_millis(500);
     config.slow_command_limit = Duration::from_millis(1200);
+    config.busy_retry = Some(Duration::from_millis(50));
     // Above `WAIT_LIMIT`, so that a test sees a closed connection by the
     // close and not by the keep-alive.
     config.keep_alive = Duration::from_secs(30);
