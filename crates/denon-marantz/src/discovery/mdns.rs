@@ -9,11 +9,11 @@ use denon_marantz_shared::time;
 use mdns_sd::{ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent};
 
 use super::{
-    Described, DiscoveredReceiver, DiscoveryConfig, Location, describe, is_local, search_ssdp,
-    sort_by_address,
+    Described, DiscoveredReceiver, DiscoveryConfig, Location, Probes, describe, is_local,
+    search_ssdp, sort_by_address,
 };
 use crate::error::Error;
-use crate::identify::{Identified, identify, identify_on};
+use crate::identify::Identified;
 use crate::ids::same_serial;
 
 /// Most services that are used. An announcement can name any number of them.
@@ -279,9 +279,9 @@ async fn search_mdns(
                     {
                         let announcement = announcement.clone();
                         let (http, probes) = (config.http, config.probes.clone());
-                        fetches.spawn(async move {
-                            receiver(&announcement, http, probes.as_deref()).await
-                        });
+                        fetches.spawn(
+                            async move { receiver(&announcement, http, &probes).await },
+                        );
                     }
                 }
             }
@@ -328,7 +328,7 @@ fn store(found: &mut HashMap<String, Announced>, name: &str, announced: Option<A
 async fn receiver(
     announced: &Announced,
     http: crate::http::HttpConfig,
-    probes: Option<&[(ReceiverType, u16)]>,
+    probes: &Probes,
 ) -> Option<DiscoveredReceiver> {
     let host = announced.address.to_string();
     let location = |receiver_type: ReceiverType| Location {
@@ -346,11 +346,7 @@ async fn receiver(
             Described::Unusable => {}
         }
     }
-    let identified = match probes {
-        Some(probes) => identify_on(&host, probes, http).await,
-        None => identify(&host, http).await,
-    }
-    .ok()?;
+    let identified = probes.identify(&host, http).await?;
     if !is_proven_receiver(&identified) {
         return None;
     }

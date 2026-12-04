@@ -82,8 +82,8 @@ pub enum ConfigRule {
     AdaptiveThresholdOrIntervalNotAboveZero,
     /// `FollowUpRead`: a time that must be above 0 is 0.
     FollowUpZeroTime,
-    /// `identify_on` and `AvrBuilder::probes`: the list of types and ports
-    /// is empty.
+    /// `identify_on`, `AvrBuilder::probes` and `Probes::List`: the list of
+    /// types and ports is empty.
     NoProbes,
     /// A rule of the HEOS settings.
     #[cfg(feature = "heos")]

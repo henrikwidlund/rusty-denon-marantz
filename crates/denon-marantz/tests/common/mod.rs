@@ -821,6 +821,10 @@ pub(crate) async fn receiver_with_info_and_signal_answers(
     Fake::start(
         move |seen| match (seen.method.as_str(), seen.path.as_str()) {
             ("GET", "/goform/Deviceinfo.xml") => Reply::Body(info.to_vec()),
+            // A command over HTTP.
+            ("GET", path) if path.starts_with("/goform/formiPhoneAppDirect.xml?") => {
+                Reply::Body(Vec::new())
+            }
             ("POST", "/goform/AppCommand0300.xml") => {
                 only_asked(answer(asked.fetch_add(1, Ordering::Relaxed)), &seen.body)
             }

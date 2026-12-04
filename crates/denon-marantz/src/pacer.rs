@@ -166,11 +166,8 @@ impl Pacer {
         pacing.check()?;
         let now = Instant::now();
         let (adaptive, rate, interval) = match pacing {
-            Pacing::Fixed { interval } => (
-                None,
-                1.0 / interval.as_secs_f64().max(f64::MIN_POSITIVE),
-                interval,
-            ),
+            // Only adaptive pacing reads the rate.
+            Pacing::Fixed { interval } => (None, 0.0, interval),
             Pacing::Adaptive(settings) => (
                 Some(settings),
                 settings.initial_rate,
@@ -200,13 +197,24 @@ impl Pacer {
     /// The slot is taken when the wait ends, so a call that is dropped while it
     /// waits delays no other call.
     pub async fn wait(&self) {
+        self.wait_if(|| true).await;
+    }
+
+    /// As [`Pacer::wait`], but asks `allowed` when the wait ends. If it is
+    /// false, the slot is not taken and this returns false, so the next
+    /// caller does not wait for it. `allowed` must not wait or use this
+    /// pacer.
+    pub(crate) async fn wait_if(&self, allowed: impl Fn() -> bool) -> bool {
         loop {
             let next = {
                 let mut inner = self.lock();
                 let now = Instant::now();
                 if inner.next <= now {
-                    inner.next = time::after(now, inner.interval);
-                    return;
+                    let allowed = allowed();
+                    if allowed {
+                        inner.next = time::after(now, inner.interval);
+                    }
+                    return allowed;
                 }
                 inner.next
             };
@@ -319,6 +327,20 @@ mod tests {
         }
         pacer.wait().await;
         assert_eq!(start.elapsed(), ms(50));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_that_is_not_allowed_takes_no_slot() {
+        let pacer = Pacer::new(Pacing::Fixed { interval: ms(40) }).unwrap();
+        pacer.wait().await;
+        let start = Instant::now();
+        // It waits for its time like every caller, and then gives it up.
+        assert!(!pacer.wait_if(|| false).await);
+        assert_eq!(start.elapsed(), ms(40));
+        pacer.wait().await;
+        assert_eq!(start.elapsed(), ms(40));
+        assert!(pacer.wait_if(|| true).await);
+        assert_eq!(start.elapsed(), ms(80));
     }
 
     #[tokio::test(start_paused = true)]

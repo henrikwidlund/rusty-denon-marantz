@@ -293,9 +293,9 @@ To read the values again, call `avr.refresh().await?`. If telnet is open, it
 asks on telnet. On a receiver with `AppCommand.xml`, it also reads over HTTP
 what telnet does not report: the zone names, and the dimmer, eco and auto
 standby if `TelnetConfig::query_groups` has no `Device` group. If telnet is
-not open, it reads the zones over HTTP and then the
-[settings without telnet](#settings-without-telnet). The web interface pages
-have their own calls. Your code does not choose.
+not open, or closes before the queries are sent, it reads the zones over HTTP
+and then the [settings without telnet](#settings-without-telnet). The web
+interface pages have their own calls. Your code does not choose.
 
 ### Signal
 
@@ -358,6 +358,10 @@ A program that does not want telnet never opens it: use
   telnet is not connected, also while it connects again.
 - After a command, the values that it changed are read. For example:
   - the volume and mute after a volume command,
+  - the source and the sound mode after a source command or a quick select
+    of the main zone, because the receiver keeps a sound mode for each
+    source,
+  - the dimmer, eco and auto standby after a command for one of them,
   - tone control after a bass or treble command of `avr.tone()`, or after
     `avr.send(..)` with such a command (these are of the main zone,
     whatever the zone of the call),
@@ -371,17 +375,23 @@ A program that does not want telnet never opens it: use
     quick select of the main zone.
 
   The reads also follow a request that failed after it was sent: the
-  receiver may have done the command. No read follows a power, volume or
-  source command for a zone that is not in `Info::zones`: the HTTP reads do
-  not have that zone.
+  receiver may have done the command. No read follows a power, volume,
+  source or auto standby command for a zone that is not in `Info::zones`:
+  the HTTP reads do not have that zone.
 
   The read waits until no command came for 500 ms, and not longer than 2 s,
-  so a held key causes few reads.
+  so a held key causes few reads. A call whose future is dropped before the
+  request has ended gets no read.
 
   The receiver shows a new power state, source or sound mode late. So these
-  are read again every 1.5 s until a read shows a change, at most 3 times. A
-  repeated read after a sound mode command or a source command of the main zone
-  also reads the fast ones of the settings without telnet. Change this with
+  are read again every 1.5 s until a read shows a change, at most 3 times.
+  Commands for other values that come in that time do not delay these reads:
+  the wait above ends when such a read is due, and the values of the commands
+  are read with it.
+  A repeated read after a sound mode command or a source command of the main
+  zone also reads the fast ones of the settings without telnet. The sound
+  mode after a source command is read with the source: it is not read again
+  once a read shows the new source. Change this with
   `AvrBuilder::follow_up_read`, or turn it off with `None`.
 - Commands go before the reads that wait, also those of the web interface.
   A read waits while a command waits or runs, and for 250 ms after it, so
@@ -514,11 +524,12 @@ Notes about HEOS:
 | `discovery` | yes | Receiver search with SSDP (`discover`, `discover_until`). Needs `http`. |
 | `mdns` | no | Receiver search with mDNS too (`discover_mdns`, `discover_all`, `discover_all_until`). Starts a thread for each search. Needs `discovery`. |
 | `heos` | no | The HEOS player of the receiver for playback (`Avr::heos`). Needs `http`. |
-| `sensitive-logs` | no | Full messages in trace logs. They can have personal data. |
+| `sensitive-logs` | no | Full messages in trace logs. With `heos`, also the text of JSON errors in HEOS debug logs. They can have personal data. |
 | `serde` | no | `Serialize` and `Deserialize` for `Info` and `MissingSources`, to store them for `AvrBuilder::known` and `AvrBuilder::missing`, for `Probe`, `FirmwareIds` and `QuerySet`, for `StableId` and `PresetForm`, and for `MacAddress`, `Source`, `ListedQuery` and `SamplingRate`. |
 
 The `denon-marantz-heos` crate has one feature, `sensitive-logs` (off by
-default): full lines in trace logs. They can have personal data.
+default): full lines in trace logs, and the text of JSON errors in debug
+logs. They can have personal data.
 
 ## Crates
 
@@ -802,10 +813,14 @@ To skip these requests, store a copy of `avr.info()`
 to `AvrBuilder::known` next time. `connect` then sends nothing, and commands
 can go out at once, over HTTP until telnet is open.
 
-`start` checks the stored values first, in the background:
-`started.info_check()` gives the result before the pages are read.
-`Avr::verify` does the same without a start. If the receiver gives other
-values, connect again with the new `Info` and store it. The `serde` feature
+`start` reads the zones with the stored values and then checks them, in the
+background: `started.info_check()` gives the result before the pages are
+read. `Avr::verify` does the same without a start. If the receiver gives
+other values, connect again with the new `Info` and store it. A new name of
+the receiver counts as another value too. If `start` fails with stored
+values, for example because the port is wrong, call `Avr::verify` or connect
+without them. If `AppCommand.xml` fails during the check with another answer
+than status 404, the check fails and reports no change. The `serde` feature
 makes `Info` serializable.
 
 To find the stored receiver in a search, for example after its address

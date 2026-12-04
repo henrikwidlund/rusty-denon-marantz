@@ -366,16 +366,14 @@ impl<'a> TunerControl<'a> {
 
     /// The form of the presets, see [`TunerControl::select_preset`].
     fn preset_form(self, hd: bool, form: Option<PresetForm>) -> Result<PresetForm, Error> {
-        let reported = {
-            let state = self.avr.state();
-            let state = state.borrow();
+        let reported = self.avr.with_state(|state| {
             let tuner = &state.device().tuner;
             if hd {
                 tuner.hd.preset_form()
             } else {
                 tuner.preset_form()
             }
-        };
+        });
         reported
             .or(form)
             .or_else(|| {

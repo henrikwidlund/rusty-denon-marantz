@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use denon_marantz_proto::appcommand::{
-    self, Cmd, Definition, Endpoint, Field, Response, SettingsPart, settings_request_asks,
-    write_body,
+    self, Definition, Endpoint, Field, Response, SettingsPart, settings_request_asks, write_body,
 };
 use denon_marantz_proto::status_page::{self, Page};
 use denon_marantz_proto::telnet::{
@@ -1286,8 +1285,10 @@ impl Avr {
     ///
     /// Returns an error if the receiver cannot be reached, and
     /// [`Error::NothingRead`] if [`Avr::info`] has a proven type but the
-    /// device information is not readable now. That can be a short failure,
-    /// so it is not reported as a change.
+    /// device information is not readable now, or if [`Avr::info`] has
+    /// [`UpdateMethod::AppCommand`] and `AppCommand.xml` fails with another
+    /// answer than status 404. Both can be a short failure, so they are not
+    /// reported as a change.
     pub async fn verify(&self) -> Result<Option<Info>, Error> {
         self.in_span(self.verify_in()).await
     }
@@ -1308,8 +1309,9 @@ impl Avr {
             other_port = HttpClient::new(&stored.host, identified.port, config)?;
             &other_port
         };
+        let known_appcommand = stored.update_method == UpdateMethod::AppCommand;
         let (update_method, friendly_name) =
-            detect_update_method(http, identified.receiver_type).await?;
+            detect_update_method(http, identified.receiver_type, known_appcommand).await?;
         let mut info = info_from(
             stored.host.clone(),
             identified,
@@ -1330,7 +1332,8 @@ impl Avr {
     }
 
     /// Watches the state. It is empty until the first [`Avr::start`] or
-    /// [`Avr::update`] has run.
+    /// [`Avr::update`] has run. The state is locked while a value of
+    /// `borrow()` is kept, so drop it soon: do not keep it over an `await`.
     #[must_use]
     pub fn state(&self) -> watch::Receiver<State> {
         self.channels.watch_state()
@@ -1405,9 +1408,9 @@ impl Avr {
     /// receiver with `AppCommand.xml`, it also reads over HTTP what telnet
     /// does not report: the names of the zones, and the dimmer, eco and auto
     /// standby if `TelnetConfig::query_groups` has no `Device` group. If
-    /// telnet is not open, it does what [`Avr::update`] does, and then reads
-    /// the settings over `AppCommand0300.xml` that the start reads without
-    /// telnet.
+    /// telnet is not open, or closes before the queries are sent, it does
+    /// what [`Avr::update`] does, and then reads the settings over
+    /// `AppCommand0300.xml` that the start reads without telnet.
     ///
     /// Values from telnet arrive as events after the call returns. With
     /// telnet open both are tried, and the first error is returned. Use
@@ -1432,9 +1435,13 @@ impl Avr {
         #[cfg(feature = "telnet")]
         if self.is_telnet_connected() {
             let http = self.update_http_only().await;
-            return http.and(self.telnet_refresh().await);
+            match self.telnet_refresh().await {
+                // Telnet closed after the check: read over HTTP.
+                Err(Error::NotConnected) => {}
+                telnet => return http.and(telnet),
+            }
         }
-        self.update().await?;
+        self.update_in().await?;
         // Only a receiver that does not answer counts as an error: a refused
         // settings query must not make each refresh fail.
         let settings = match self.read_settings(SettingsPart::Fast).await {
@@ -1816,7 +1823,8 @@ impl Avr {
 
     /// Asks for what plays. It picks the way. If the
     /// telnet connection is open it asks on telnet, see
-    /// `Avr::telnet_refresh_now_playing`. If not, it reads the status page, see
+    /// `Avr::telnet_refresh_now_playing`. If not, or if it closes before the
+    /// queries are sent, it reads the status page, see
     /// [`Avr::update_now_playing`].
     ///
     /// Either way the values reach
@@ -1837,9 +1845,13 @@ impl Avr {
     async fn refresh_now_playing_in(&self) -> Result<(), Error> {
         #[cfg(feature = "telnet")]
         if self.is_telnet_connected() {
-            return self.telnet_refresh_now_playing().await;
+            match self.telnet_refresh_now_playing().await {
+                // Telnet closed after the check: read the status page.
+                Err(Error::NotConnected) => {}
+                result => return result,
+            }
         }
-        self.update_now_playing().await.map(|_| ())
+        self.update_now_playing_in().await.map(|_| ())
     }
 
     /// The address of the picture of what plays, if the source has one.
@@ -1859,12 +1871,10 @@ impl Avr {
         match self.channels.read(State::main_playing_kind)? {
             PlayingKind::NetAudio => {
                 let mut hasher = std::hash::DefaultHasher::new();
-                {
-                    let state = self.channels.watch_state();
-                    let state = state.borrow();
+                self.channels.read(|state| {
                     let now = &state.device().now_playing;
                     (&now.title, &now.artist, &now.album).hash(&mut hasher);
-                }
+                });
                 Some(format!(
                     "http://{host}:{port}{}?{}",
                     denon_marantz_proto::COVER_ARTWORK_PATH,
@@ -1881,10 +1891,7 @@ impl Avr {
     /// Returns true if the state shows that a Dirac ART filter is active.
     fn dirac_art_active(&self) -> bool {
         self.channels
-            .watch_state()
-            .borrow()
-            .device()
-            .dirac_art_active()
+            .read(|state| state.device().dirac_art_active())
             == Some(true)
     }
 
@@ -1918,21 +1925,12 @@ impl Avr {
         parse: impl FnOnce(&[u8]) -> Result<T, denon_marantz_proto::Error>,
         apply: impl FnOnce(&mut State, T) -> Option<Change>,
     ) -> Result<PageStatus, Error> {
-        match client.get_parsed(path, parse).await {
-            Ok(value) => {
-                self.channels
-                    .modify(|state, notify| notify(apply(state, value)));
-                Ok(PageStatus::Read)
-            }
+        match read_page_into(client, &self.channels, path, parse, apply).await {
+            Ok(()) => Ok(PageStatus::Read),
             Err(error) if error.is_unreachable() => Err(error),
             Err(error) => {
                 tracing::debug!(host = %self.info().host, %error, "web interface page not read");
-                Ok(match error {
-                    Error::Status { status: 404, .. } => PageStatus::NotFound,
-                    Error::Status { status, .. } => PageStatus::Refused(status),
-                    Error::Forbidden { .. } => PageStatus::Refused(403),
-                    _ => PageStatus::Unreadable,
-                })
+                Ok(PageStatus::of_answer_error(&error))
             }
         }
     }
@@ -1958,10 +1956,7 @@ impl Avr {
     /// then.
     #[cfg(feature = "telnet")]
     pub async fn telnet_connect(&self) -> Result<(), Error> {
-        self.telnet
-            .connect(&self.info().host, &self.channels, None)
-            .await
-            .map(|_| ())
+        self.telnet.connect(&self.channels, None).await.map(|_| ())
     }
 
     /// Closes the telnet connection and stops the task that keeps it open.
@@ -2245,17 +2240,21 @@ impl Avr {
     /// answer does not say if the receiver did the command, as on telnet. The
     /// receiver does not send events over HTTP, so a command that changes a
     /// value of [`Avr::update`] makes a read of these values later, see
-    /// [`AvrBuilder::follow_up_read`]. No read follows a power, volume or
-    /// source command for a zone that is not in [`Info::zones`]: the HTTP
-    /// reads do not have that zone. A read also follows a command for one of
-    /// the settings that the start reads over `AppCommand0300.xml`. A sound
-    /// mode command reads the fast ones of these settings again, and a
-    /// source command or a quick select of the main zone all of them. The
-    /// settings reads are skipped while telnet is open. The values of other
-    /// settings change when they are read. The reads also follow a request
-    /// that failed after it was sent (a timeout or a network error for which
-    /// [`Error::is_not_sent`] is false, or an answer that cannot be read):
-    /// the receiver may have done the command.
+    /// [`AvrBuilder::follow_up_read`]. No read follows a power, volume,
+    /// source or auto standby command for a zone that is not in
+    /// [`Info::zones`]: the HTTP reads do not have that zone. A source
+    /// command or a quick select of the main zone also reads the sound mode
+    /// with the source, because the receiver keeps one for each source. A
+    /// read also follows a command for one of the settings that the start
+    /// reads over `AppCommand0300.xml`. A sound mode command reads the fast
+    /// ones of these settings again, and a source command or a quick select
+    /// of the main zone all of them. The settings reads are skipped while
+    /// telnet is open. The values of other settings change when they are
+    /// read. The reads also follow a request that failed after it was sent
+    /// (a timeout or a network error for which [`Error::is_not_sent`] is
+    /// false, or an answer that cannot be read): the receiver may have done
+    /// the command. No read follows a call whose future is dropped before
+    /// the request has ended.
     ///
     /// # Errors
     ///
@@ -2284,19 +2283,19 @@ impl Avr {
             }
         };
         if may_have_run && let Some(follow_up) = &self.follow_up {
+            let mut reads = Reads::after(zone, &command);
             // The HTTP reads have the zones in `Info::zones` only.
-            if let Some(reads) = Reads::after(&command)
-                && (info.zones.contains(&zone) || !reads.is_of_one_zone(&command))
-            {
-                follow_up.note(reads);
+            if !info.zones.contains(&zone) {
+                reads &= !Reads::of_one_zone(&command);
             }
             for part in appcommand::settings_parts_of_command(&line, info.brand) {
-                follow_up.note(if *part == SettingsPart::Fast {
-                    Reads::Settings
+                reads |= if *part == SettingsPart::Fast {
+                    Reads::Settings.bit()
                 } else {
-                    Reads::SlowSettings
-                });
+                    Reads::SlowSettings.bit()
+                };
             }
+            follow_up.note(reads);
         }
         result.map(drop)
     }
@@ -2805,12 +2804,13 @@ impl Avr {
         {
             return Ok((PageStatus::NotFound, Answered0300::default()));
         }
-        // Telnet reports the Audyssey values and the HDMI output, so a blank
-        // one must not clear them.
-        let telnet_open = self.is_telnet_connected();
         let result = self
             .http
             .post_parsed(Endpoint::AppCommand0300.path(), body.clone(), |body| {
+                // Telnet reports the Audyssey values and the HDMI output, so
+                // a blank one must not clear them. Telnet can open while the
+                // request runs.
+                let telnet_open = self.is_telnet_connected();
                 // A busy receiver can leave items out.
                 let response = Response::parse_at_most(body, commands.len())?;
                 let mut answered = Answered0300::default();
@@ -2862,16 +2862,11 @@ impl Avr {
             Err(error) if error.is_unreachable() => Err(error),
             Err(error) => {
                 tracing::debug!(host = %self.info().host, %error, "AppCommand0300 not read");
-                let status = match error {
-                    // Only a missing file means that the receiver does not have it.
-                    Error::Status { status: 404, .. } => {
-                        self.missing.appcommand0300.store(true, Ordering::Relaxed);
-                        PageStatus::NotFound
-                    }
-                    Error::Status { status, .. } => PageStatus::Refused(status),
-                    Error::Forbidden { .. } => PageStatus::Refused(403),
-                    _ => PageStatus::Unreadable,
-                };
+                let status = PageStatus::of_answer_error(&error);
+                // Only a missing file means that the receiver does not have it.
+                if status == PageStatus::NotFound {
+                    self.missing.appcommand0300.store(true, Ordering::Relaxed);
+                }
                 Ok((status, Answered0300::default()))
             }
         }
@@ -2969,6 +2964,7 @@ impl Avr {
             endpoint,
             commands,
             body,
+            || false,
         )
         .await
     }
@@ -2979,7 +2975,8 @@ impl Avr {
 }
 
 /// Sends `body`, the request for `commands`, and puts the answer into the
-/// state of `channels`.
+/// state of `channels`. `keep_known` is asked when the answer is there: if
+/// it is true, a blank value does not clear what the state has.
 async fn read_appcommand(
     http: &HttpClient,
     channels: &Channels,
@@ -2987,8 +2984,10 @@ async fn read_appcommand(
     endpoint: Endpoint,
     commands: &[Definition],
     body: Bytes,
+    keep_known: impl FnOnce() -> bool,
 ) -> Result<(), Error> {
     http.post_parsed(endpoint.path(), body, |body| {
+        let keep_known = keep_known();
         let response = Response::parse(body, commands.len())?;
         channels.modify(|state, notify| {
             // The source lists are for the whole receiver. They come first, so
@@ -3006,13 +3005,28 @@ async fn read_appcommand(
             }
             for &zone in zones {
                 response.extract(commands, zone, |field, value| {
-                    notify(state.apply_field(zone, field, value));
+                    if value.is_some() || !keep_known {
+                        notify(state.apply_field(zone, field, value));
+                    }
                 });
             }
         });
         Ok(())
     })
     .await
+}
+
+/// Reads one page from a client into the state of `channels`.
+async fn read_page_into<T>(
+    client: &HttpClient,
+    channels: &Channels,
+    path: &str,
+    parse: impl FnOnce(&[u8]) -> Result<T, denon_marantz_proto::Error>,
+    apply: impl FnOnce(&mut State, T) -> Option<Change>,
+) -> Result<(), Error> {
+    let value = client.get_parsed(path, parse).await?;
+    channels.modify(|state, notify| notify(apply(state, value)));
+    Ok(())
 }
 
 /// Sends each query with `send`, in order, and stops at the first error.
@@ -3154,10 +3168,13 @@ impl AvrBuilder {
     /// the description port and the brand are not used then. [`Info::new`]
     /// makes a value by hand.
     ///
-    /// [`Avr::start`] checks the values first and gives the result in
+    /// [`Avr::start`] reads the zones with the values, then checks them
+    /// before its other reads and gives the result in
     /// [`Started::info_check`]; [`Avr::verify`] checks them without a
     /// start. If the receiver gives other values, connect again with the new
-    /// [`Info`], or without this to look up everything again.
+    /// [`Info`], or without this to look up everything again. Values that
+    /// are wrong, for example the port, can make [`Avr::start`] fail before
+    /// the check: call [`Avr::verify`] then, or connect without this.
     ///
     /// A firmware update can change [`Info::features`] and [`Info::ranges`].
     /// The check finds such a change too.
@@ -3270,7 +3287,7 @@ impl AvrBuilder {
         let brand = identified.device_info.brand.or(self.brand);
         let description = self.description(identified.receiver_type, brand).await?;
         let (update_method, friendly_name) =
-            detect_update_method(&http, identified.receiver_type).await?;
+            detect_update_method(&http, identified.receiver_type, false).await?;
         let (brand, friendly_name) =
             brand_and_name(&self.host, description.as_ref(), brand, friendly_name);
         let mut info = info_from(
@@ -3306,7 +3323,6 @@ impl AvrBuilder {
                 MissingSources::default()
             },
         ));
-        let update_cmds = UPDATE_COMMANDS.map(|definition| definition.cmd);
         let appcommand0300_body = definitions_body(&appcommand0300_commands)?;
         let part = |first: bool| {
             Request0300::new(
@@ -3355,16 +3371,12 @@ impl AvrBuilder {
             http,
             web_interface,
             info: RwLock::new(Arc::new(info)),
-            update_body: request_body(&update_cmds)?,
-            update_body_without_tone: request_body(
-                &update_cmds[..UPDATE_COMMANDS_WITHOUT_TONE.len()],
-            )?,
+            update_body: definitions_body(&UPDATE_COMMANDS)?,
+            update_body_without_tone: definitions_body(UPDATE_COMMANDS_WITHOUT_TONE)?,
             #[cfg(feature = "telnet")]
-            http_only_body: request_body(&HTTP_ONLY_COMMANDS.map(|definition| definition.cmd))?,
+            http_only_body: definitions_body(&HTTP_ONLY_COMMANDS)?,
             #[cfg(feature = "telnet")]
-            http_only_with_device_body: request_body(
-                &HTTP_ONLY_WITH_DEVICE_COMMANDS.map(|definition| definition.cmd),
-            )?,
+            http_only_with_device_body: definitions_body(&HTTP_ONLY_WITH_DEVICE_COMMANDS)?,
             appcommand0300_commands,
             appcommand0300_body,
             appcommand0300_parts,
@@ -3434,16 +3446,22 @@ impl AvrBuilder {
 ///
 /// AVR-X receivers answer `AppCommand.xml`, unless the firmware lacks it.
 /// Then, and for all other receivers, the status pages are used.
+///
+/// `known_appcommand` is true for a receiver that answered `AppCommand.xml`
+/// before. One failed request does not show that the file is gone, so only
+/// status 404 selects the status pages then. Another failure gives
+/// [`Error::NothingRead`].
 async fn detect_update_method(
     http: &HttpClient,
     receiver_type: ReceiverType,
+    known_appcommand: bool,
 ) -> Result<(UpdateMethod, Option<String>), Error> {
     if receiver_type != ReceiverType::Avr {
         let command = appcommand::GET_FRIENDLY_NAME;
         let answer = http
             .post_parsed(
                 Endpoint::AppCommand.path(),
-                request_body(&[command.cmd])?,
+                definitions_body(&[command])?,
                 |body| {
                     let response = Response::parse(body, 1)?;
                     let mut name = None;
@@ -3462,6 +3480,12 @@ async fn detect_update_method(
         match answer {
             Ok(name) => return Ok((UpdateMethod::AppCommand, name)),
             Err(error) if error.is_unreachable() => return Err(error),
+            Err(error)
+                if known_appcommand && !matches!(error, Error::Status { status: 404, .. }) =>
+            {
+                tracing::debug!(%error, "AppCommand not read");
+                return Err(Error::NothingRead);
+            }
             Err(error) => {
                 tracing::info!(%error, "AppCommand is not supported, using the status pages");
             }
@@ -3549,17 +3573,12 @@ fn brand_and_name(
 
 /// The request body of these commands.
 fn definitions_body(definitions: &[Definition]) -> Result<Bytes, Error> {
-    let cmds: Vec<_> = definitions
+    let commands: Vec<_> = definitions
         .iter()
         .map(|definition| definition.cmd)
         .collect();
-    request_body(&cmds)
-}
-
-/// The request body for these commands.
-fn request_body(commands: &[Cmd<'_>]) -> Result<Bytes, Error> {
     let mut body = Vec::new();
-    write_body(commands, &mut body).map_err(|source| Error::Protocol {
+    write_body(&commands, &mut body).map_err(|source| Error::Protocol {
         request: "building the AppCommand request".to_owned(),
         source,
     })?;

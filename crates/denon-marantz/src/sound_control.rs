@@ -168,7 +168,8 @@ impl<'a> SoundControl<'a> {
 
     /// Reads the sound settings of the state.
     fn sound_settings<T>(self, read: impl FnOnce(&SoundSettings) -> T) -> T {
-        read(&self.avr.state().borrow().device().sound_settings)
+        self.avr
+            .with_state(|state| read(&state.device().sound_settings))
     }
 
     /// Sets the center width, from 0 to 7. Receivers use the name `PSCEN` or

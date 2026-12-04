@@ -141,9 +141,8 @@ impl Avr {
             }
             _ => {}
         }
-        let state = self.state();
-        let state = state.borrow();
-        status_of(feature.query(), &state, self.dirac().is_ok())
+        let has_dirac = self.dirac().is_ok();
+        self.with_state(|state| status_of(feature.query(), state, has_dirac))
     }
 
     /// Returns [`Error::AudysseyBlockedByDirac`] if a Dirac Live filter in

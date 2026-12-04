@@ -91,6 +91,10 @@ pub struct TelnetConfig {
     pub reconnect_max: Duration,
     /// Shortest time between a write and the next command from the caller.
     /// Receivers need at least 50 ms, and buffer commands that come faster.
+    /// The query that keeps the connection alive waits behind the commands.
+    /// If it waits longer than [`TelnetConfig::keep_alive`], a connection
+    /// that works can count as lost. So keep this time, multiplied by the
+    /// 256 lines that can wait, below [`TelnetConfig::keep_alive`].
     pub command_interval: Duration,
     /// Shortest time between a write and the next query that fills the state.
     /// A receiver answers a query with several events, so queries are sent
@@ -332,12 +336,18 @@ impl From<QueryGroup> for Ask<'_> {
 
 /// The error for a line that may have been written, at least in part, before
 /// the connection ended.
-fn maybe_written(request: String) -> Error {
+fn maybe_written(host: &str) -> Error {
+    send_error(
+        host,
+        std::io::Error::other("the connection ended while the line was sent"),
+    )
+}
+
+/// The error for a line to `host` of which a part can have been written.
+fn send_error(host: &str, source: std::io::Error) -> Error {
     Error::Network {
-        request,
-        source: Box::new(std::io::Error::other(
-            "the connection ended while the line was sent",
-        )),
+        request: format!("telnet send to {host}"),
+        source: Box::new(source),
         sent: true,
     }
 }
@@ -486,6 +496,8 @@ pub(crate) enum SyncResult {
 /// The telnet connection of one receiver.
 #[derive(Debug)]
 pub(crate) struct Telnet {
+    /// The host of the receiver.
+    host: Box<str>,
     config: TelnetConfig,
     /// See [`AvrBuilder::background_pause`](crate::AvrBuilder::background_pause).
     background_pause: Duration,
@@ -641,6 +653,7 @@ impl Telnet {
         span: Span,
     ) -> Self {
         Self {
+            host: info.host.as_str().into(),
             config,
             background_pause,
             queries: watch::Sender::new(Queries::new(config.query_groups, info)),
@@ -707,7 +720,6 @@ impl Telnet {
     /// already runs. A running task does not use `first`.
     pub(crate) async fn connect(
         &self,
-        host: &str,
         channels: &Channels,
         first: Option<Vec<&'static str>>,
     ) -> Result<bool, Error> {
@@ -720,11 +732,11 @@ impl Telnet {
             // must come after it.
             old.stop().await;
         }
-        let stream = open(host, &self.config).await?;
+        let stream = open(&self.host, &self.config).await?;
         let (shutdown, shutdown_receiver) = watch::channel(false);
         let (requests, request_receiver) = mpsc::channel(REQUEST_CAPACITY);
         let worker = Worker {
-            host: host.to_owned(),
+            host: self.host.to_string(),
             config: self.config,
             background_pause: self.background_pause,
             queries: self.queries.subscribe(),
@@ -776,7 +788,7 @@ impl Telnet {
         // The task ended while the line waited or was written.
         written
             .await
-            .unwrap_or_else(|_| Err(maybe_written("telnet send".to_owned())))
+            .unwrap_or_else(|_| Err(maybe_written(&self.host)))
     }
 
     /// Asks the task to query the state of the receiver again.
@@ -2089,6 +2101,8 @@ impl Worker {
         let mut filter = DuplicateFilter::new();
         // A new connection has no last values to forget.
         self.forget.store(false, Ordering::Relaxed);
+        // A list that the last connection did not finish is not continued.
+        self.channels.modify(|state, _| state.connection_started());
         let mut queue = Queue::new(background, self.queries().brand());
         let mut buffer = [0_u8; READ_BUFFER];
         let mut line = String::new();
@@ -2203,7 +2217,7 @@ impl Worker {
         let write = tcp::write_all(stream, text.as_bytes(), self.config.write_timeout);
         let Some(result) = until_stopped(shutdown, write).await else {
             if let Some(done) = done {
-                let _ = done.send(Err(maybe_written(format!("telnet send to {}", self.host))));
+                let _ = done.send(Err(maybe_written(&self.host)));
             }
             return Err(End::Shutdown);
         };
@@ -2223,12 +2237,10 @@ impl Worker {
         if let Some(done) = done {
             let _ = done.send(match &result {
                 Ok(()) => Ok(()),
-                Err(error) => Err(Error::Network {
-                    request: format!("telnet send to {}", self.host),
-                    source: Box::new(std::io::Error::new(error.kind(), error.to_string())),
-                    // Part of the line can have been written.
-                    sent: true,
-                }),
+                Err(error) => Err(send_error(
+                    &self.host,
+                    std::io::Error::new(error.kind(), error.to_string()),
+                )),
             });
         }
         result.map_err(End::Failed)
@@ -2927,9 +2939,10 @@ mod tests {
         assert!(matches!(error, Error::NotConnected), "{error:?}");
         assert!(error.is_not_sent());
 
-        let error = maybe_written("telnet send".to_owned());
+        let error = maybe_written("192.168.1.20");
         assert!(
-            matches!(error, Error::Network { sent: true, .. }),
+            matches!(&error, Error::Network { sent: true, request, .. }
+                if request == "telnet send to 192.168.1.20"),
             "{error:?}"
         );
         assert!(!error.is_not_sent());
@@ -3932,14 +3945,15 @@ mod tests {
     async fn a_dropped_asked_wait_is_removed() {
         let ms = Duration::from_millis;
         let quiet = ms(2000);
-        let mut queue = denon_queue(&[]);
+        let mut queue = denon_queue(&["MV?"]);
         let start = Instant::now();
         drop(asked_waiter(&mut queue, &["MU?"], start + ms(9000)));
+        // Another query gets no answer. The query of the wait is not written
+        // yet, so the wait ends only because its caller is gone.
         write_next(&mut queue);
-        queue.answer_line("MUOFF", start + ms(100));
-        queue.check_answers(start + ms(400), quiet, None);
+        assert_eq!(queue.background, ["MU?"]);
+        queue.check_answers(start + ms(2100), quiet, None);
         assert!(queue.waiters.is_empty());
-        assert_eq!(queue.answer_time(quiet), None);
     }
 
     #[tokio::test(start_paused = true)]

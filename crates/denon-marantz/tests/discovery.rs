@@ -13,7 +13,8 @@ use common::{
     receiver_with_blank_ids, ssdp_answer,
 };
 use denon_marantz::{
-    DiscoveredReceiver, DiscoveryConfig, Error, LocationPolicy, TypeProof, discover, discover_until,
+    ConfigRule, DiscoveredReceiver, DiscoveryConfig, Error, LocationPolicy, Probes, TypeProof,
+    discover, discover_until,
 };
 use denon_marantz_proto::{Brand, ReceiverType};
 
@@ -25,7 +26,7 @@ fn search_config(ssdp: &FakeSsdp, http: &Fake) -> DiscoveryConfig {
     config.wait = Duration::from_millis(300);
     config.interfaces = Some(vec![LOOPBACK]);
     config.target = ssdp.addr;
-    config.probes = Some(vec![(ReceiverType::AvrX, http.port)]);
+    config.probes = Probes::List(vec![(ReceiverType::AvrX, http.port)]);
     config
 }
 
@@ -217,6 +218,46 @@ async fn a_receiver_with_a_category_or_without_device_information_is_kept() {
         discover(&search_config(&ssdp, &http)).await.unwrap().len(),
         1
     );
+}
+
+#[tokio::test]
+async fn a_device_is_kept_without_the_device_information_if_it_is_not_asked() {
+    let http = avr_x_receiver().await;
+    let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
+    let mut config = search_config(&ssdp, &http);
+    config.probes = Probes::Skip;
+    let found = discover(&config).await.unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].type_proof, TypeProof::Failed);
+    assert_eq!(found[0].mac_address, None);
+    assert_eq!(http.count_path("/goform/Deviceinfo.xml"), 0);
+}
+
+#[tokio::test]
+async fn an_empty_probe_list_is_refused_before_a_search() {
+    let http = avr_x_receiver().await;
+    let ssdp = FakeSsdp::start(vec![ssdp_answer(&location(&http))]).await;
+    let mut config = search_config(&ssdp, &http);
+    config.probes = Probes::List(Vec::new());
+    let error = discover(&config).await.unwrap_err();
+    assert!(
+        matches!(error, Error::InvalidConfig(ConfigRule::NoProbes)),
+        "{error}"
+    );
+    assert_eq!(ssdp.requests(), [] as [String; 0]);
+    assert_no_requests(&http);
+}
+
+#[tokio::test]
+async fn the_locations_of_one_search_have_a_limit() {
+    // A device that answers with many locations. None has a description.
+    let http = Fake::start(|_| Reply::Status(404)).await;
+    let answers = (0..80)
+        .map(|n| ssdp_answer(&format!("http://127.0.0.1:{}/{n}.xml", http.port)))
+        .collect();
+    let ssdp = FakeSsdp::start(answers).await;
+    assert_eq!(discover(&search_config(&ssdp, &http)).await.unwrap(), []);
+    assert_eq!(http.requests().len(), 64);
 }
 
 #[tokio::test]

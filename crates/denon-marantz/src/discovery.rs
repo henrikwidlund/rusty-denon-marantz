@@ -13,9 +13,9 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use crate::error::Error;
+use crate::error::{ConfigRule, Error};
 use crate::http::{HttpClient, HttpConfig};
-use crate::identify::{TypeProof, identify, identify_on};
+use crate::identify::{Identified, TypeProof, identify, identify_on};
 use crate::ids::ReceiverIds;
 
 #[cfg(feature = "mdns")]
@@ -29,6 +29,10 @@ const DATAGRAM_BYTES: usize = 4096;
 /// SSDP answers that can wait to be read.
 const ANSWER_QUEUE: usize = 32;
 
+/// The most locations whose description is fetched in one search. A device on
+/// the network can answer with any number of locations.
+const MAX_LOCATIONS: usize = 64;
+
 /// Which location addresses in the answers of a search are used.
 ///
 /// The location is where the client fetches the device description. A device
@@ -38,9 +42,12 @@ const ANSWER_QUEUE: usize = 32;
 #[non_exhaustive]
 pub enum LocationPolicy {
     /// The location is an IP address in a private range: a home or office
-    /// network, loopback or link-local. This works with a router that relays
-    /// SSDP between networks, because the answer then comes from the router
-    /// and has the address of the receiver.
+    /// network or link-local. This works with a router that relays SSDP
+    /// between networks, because the answer then comes from the router and
+    /// has the address of the receiver. A loopback address is used only if
+    /// the answer came from a loopback address, so that a device on the
+    /// network cannot make the client send requests to the loopback address
+    /// of this computer.
     #[default]
     LocalNetwork,
     /// The location has the address that the answer came from. The strictest
@@ -54,10 +61,17 @@ impl LocationPolicy {
             return false;
         };
         match self {
-            Self::LocalNetwork => is_local(address),
+            Self::LocalNetwork => {
+                is_local(address) && (!is_loopback(address) || is_loopback(sender))
+            }
             Self::SameHost => address == sender,
         }
     }
+}
+
+/// An IPv4-mapped IPv6 address counts as its IPv4 address.
+const fn is_loopback(address: IpAddr) -> bool {
+    address.to_canonical().is_loopback()
 }
 
 /// An IPv4-mapped IPv6 address counts as its IPv4 address.
@@ -97,12 +111,9 @@ pub struct DiscoveryConfig {
     /// Settings for the requests that fetch the descriptions. The default is
     /// [`HttpConfig::description`]: start from it to change single fields.
     pub http: HttpConfig,
-    /// Types and ports to ask for `Deviceinfo.xml` with, to see that a device is
-    /// an AV receiver. `None` uses the same list as [`identify`]. With an
-    /// empty list `Deviceinfo.xml` is not asked: each device whose
-    /// description can be read is kept, with [`TypeProof::Failed`] and no MAC
-    /// address.
-    pub probes: Option<Vec<(ReceiverType, u16)>>,
+    /// How `Deviceinfo.xml` is asked for, to see that a device is an AV
+    /// receiver.
+    pub probes: Probes,
 }
 
 impl DiscoveryConfig {
@@ -113,7 +124,38 @@ impl DiscoveryConfig {
     /// [`Error::InvalidConfig`] if a setting is not valid. The
     /// [`ConfigRule`](crate::ConfigRule) in it names the broken rule.
     pub fn check(&self) -> Result<(), Error> {
-        self.http.check()
+        self.http.check()?;
+        if matches!(&self.probes, Probes::List(list) if list.is_empty()) {
+            return Err(Error::InvalidConfig(ConfigRule::NoProbes));
+        }
+        Ok(())
+    }
+}
+
+/// How discovery asks a device for `Deviceinfo.xml`, to see that it is an AV
+/// receiver, see [`DiscoveryConfig::probes`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum Probes {
+    /// With the same list of types and ports as [`identify`].
+    #[default]
+    Standard,
+    /// `Deviceinfo.xml` is not asked. Each device whose description can be
+    /// read is kept, with [`TypeProof::Failed`] and no MAC address.
+    Skip,
+    /// With these types and ports. The list must not be empty.
+    List(Vec<(ReceiverType, u16)>),
+}
+
+impl Probes {
+    /// Asks the device at `host` for its device information. `None` if it
+    /// is not asked or the device does not answer it.
+    async fn identify(&self, host: &str, http: HttpConfig) -> Option<Identified> {
+        match self {
+            Self::Standard => identify(host, http).await.ok(),
+            Self::Skip => None,
+            Self::List(probes) => identify_on(host, probes, http).await.ok(),
+        }
     }
 }
 
@@ -125,7 +167,7 @@ impl Default for DiscoveryConfig {
             target: ssdp::MULTICAST,
             locations: LocationPolicy::default(),
             http: HttpConfig::description(),
-            probes: None,
+            probes: Probes::default(),
         }
     }
 }
@@ -212,7 +254,8 @@ impl DiscoveredReceiver {
 /// receivers. Other devices from the same makers, for example speakers, are
 /// left out when they say that they are not an AV receiver. A receiver is in
 /// the result once, also if it answered several times. The result is sorted
-/// by address.
+/// by address. At most 64 locations are fetched in one search, counted over
+/// all devices that answer; a new location after that is skipped.
 ///
 /// A local address that cannot send is skipped. A device whose description
 /// cannot be read is skipped. If there is no local address to search from,
@@ -312,11 +355,17 @@ async fn search_ssdp(
                     tracing::debug!(%sender, location = %text, "SSDP answer with a location that is not allowed");
                     continue;
                 }
-                if !seen.insert((location.host.clone(), location.port, location.path.clone())) {
+                let key = (location.host.clone(), location.port, location.path.clone());
+                if seen.contains(&key) {
                     continue;
                 }
+                if seen.len() >= MAX_LOCATIONS {
+                    tracing::debug!(location = %text, "SSDP answer skipped: too many locations");
+                    continue;
+                }
+                seen.insert(key);
                 let (http, probes) = (config.http, config.probes.clone());
-                fetches.spawn(async move { describe(&location, http, probes.as_deref()).await });
+                fetches.spawn(async move { describe(&location, http, &probes).await });
             }
             Some(result) = searches.join_next() => {
                 let Ok((local, result)) = result else {
@@ -445,11 +494,7 @@ enum Described {
 }
 
 /// Fetches the description at the location and identifies the receiver.
-async fn describe(
-    location: &Location,
-    http: HttpConfig,
-    probes: Option<&[(ReceiverType, u16)]>,
-) -> Described {
+async fn describe(location: &Location, http: HttpConfig, probes: &Probes) -> Described {
     let Ok(client) = HttpClient::new(&location.host, location.port, http) else {
         return Described::Unusable;
     };
@@ -467,13 +512,9 @@ async fn describe(
     };
     // A device that does not answer the device information is kept: older
     // receivers have no such page.
-    let identified = match probes {
-        Some(probes) => identify_on(&location.host, probes, http).await,
-        None => identify(&location.host, http).await,
-    };
-    let (device_info, type_proof) = match identified {
-        Ok(identified) => (Some(identified.device_info), identified.type_proof),
-        Err(_) => (None, TypeProof::Failed),
+    let (device_info, type_proof) = match probes.identify(&location.host, http).await {
+        Some(identified) => (Some(identified.device_info), identified.type_proof),
+        None => (None, TypeProof::Failed),
     };
     if device_info
         .as_ref()
@@ -524,6 +565,20 @@ mod tests {
         // A name needs a lookup, and the answer could point anywhere.
         assert!(!local.allows(sender, &name));
 
+        // Only an answer from this computer can name this computer.
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        for own in [
+            "http://127.0.0.1:8080/d.xml",
+            "http://[::1]/d.xml",
+            "http://[::ffff:127.0.0.1]/d.xml",
+        ] {
+            let own = location(own);
+            assert!(!local.allows(sender, &own), "{own:?}");
+            assert!(local.allows(loopback, &own), "{own:?}");
+            assert!(local.allows("::1".parse().unwrap(), &own), "{own:?}");
+        }
+        assert!(local.allows(loopback, &from_receiver));
+
         let strict = LocationPolicy::SameHost;
         assert!(strict.allows(sender, &from_sender));
         assert!(strict.allows(sender, &mapped));
@@ -536,6 +591,21 @@ mod tests {
             type_proof: TypeProof::Read,
             ..DiscoveredReceiver::new(host, Brand::Denon, "Denon")
         }
+    }
+
+    #[test]
+    fn an_empty_probe_list_is_refused() {
+        let mut config = DiscoveryConfig::default();
+        assert!(config.check().is_ok());
+        config.probes = Probes::Skip;
+        assert!(config.check().is_ok());
+        config.probes = Probes::List(vec![(ReceiverType::AvrX, 80)]);
+        assert!(config.check().is_ok());
+        config.probes = Probes::List(Vec::new());
+        assert!(matches!(
+            config.check(),
+            Err(Error::InvalidConfig(ConfigRule::NoProbes))
+        ));
     }
 
     #[test]

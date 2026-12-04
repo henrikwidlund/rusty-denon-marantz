@@ -10,12 +10,15 @@ use std::time::Duration;
 
 use common::{
     AUDIO_INFO_ONLY_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO, Fake,
-    INVALID_PACING_RULE, LogBuffer, Reply, TUNER_PAGE, assert_no_requests,
+    INVALID_PACING_RULE, LogBuffer, Reply, TUNER_PAGE, WAIT_LIMIT, assert_no_requests,
     avr_x_receiver_with_pages, bodies_after, contains, fake_builder, friendly_name_answer,
     invalid_pacing, is_friendly_name_request, output_settings_item, quick_follow_up,
     test_http_config, update_answer_for, wait_until,
 };
-use denon_marantz::proto::{HdmiOutput, SoundSettingValue, TUNER_STATUS_PATH, TunerCommand};
+use denon_marantz::proto::{
+    AutoStandby, DeviceSettingValue, HdmiOutput, SoundSettingValue, TUNER_STATUS_PATH,
+    TunerCommand, ZoneSettingValue,
+};
 use denon_marantz::{
     Avr, Command, ConfigRule, Error, FollowUpRead, Pacing, ReceiverType, Source, Volume, Zone,
 };
@@ -239,6 +242,56 @@ async fn a_source_command_of_zone_2_does_not_read_the_settings() {
 }
 
 #[tokio::test]
+async fn a_source_command_reads_the_sound_mode_of_the_main_zone_only() {
+    let fake = avr_x_receiver_with_pages(AVR_X_SETTINGS_INFO, SETTINGS_PAGES).await;
+    let avr = connect(&fake, Some(quick_follow_up())).await;
+    let has = |known, marker: &str| {
+        reads_after(&fake, known)
+            .iter()
+            .any(|read| read.contains(marker))
+    };
+    // The receiver keeps a sound mode for each source of the main zone.
+    let known = fake.requests().len();
+    let command = Command::SelectSource(&Source::Game);
+    avr.http_send(Zone::Main, command).await.unwrap();
+    wait_until("the source and the sound mode", || {
+        has(known, "GetAllZoneSource") && has(known, "GetSurroundModeStatus")
+    })
+    .await;
+    // No more reads come.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let known = fake.requests().len();
+    avr.http_send(Zone::Zone2, command).await.unwrap();
+    wait_until("the source", || has(known, "GetAllZoneSource")).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!has(known, "GetSurroundModeStatus"));
+}
+
+/// The answers to the commands of
+/// [`the_device_read_follows_only_the_settings_that_it_has`].
+const DEVICE_PAGES: &[(&str, &[u8])] = &[
+    ("/goform/formiPhoneAppDirect.xml?STBY15M", b""),
+    ("/goform/formiPhoneAppDirect.xml?SYREMOTE%20LOCK%20ON", b""),
+];
+
+#[tokio::test]
+async fn the_device_read_follows_only_the_settings_that_it_has() {
+    let fake = avr_x_receiver_with_pages(AVR_X_INFO, DEVICE_PAGES).await;
+    let avr = connect(&fake, Some(quick_follow_up())).await;
+    let known = fake.requests().len();
+    // No read has the remote lock.
+    let lock = Command::SetDeviceSetting(DeviceSettingValue::RemoteLock(true));
+    avr.http_send(Zone::Main, lock).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(reads_after(&fake, known), [] as [String; 0]);
+    let standby = Command::SetZoneSetting(ZoneSettingValue::AutoStandby(AutoStandby::Minutes15));
+    avr.http_send(Zone::Main, standby).await.unwrap();
+    wait_until("the read", || !reads_after(&fake, known).is_empty()).await;
+    let reads = reads_after(&fake, known);
+    assert!(reads[0].contains("GetAutoStandby"), "{}", reads[0]);
+}
+
+#[tokio::test]
 async fn a_volume_command_reads_only_the_volume_and_mute() {
     let fake = receiver().await;
     let avr = connect(&fake, Some(quick_follow_up())).await;
@@ -276,6 +329,70 @@ async fn a_key_that_is_held_down_causes_few_reads() {
         reads >= 2 && reads as u128 <= most && reads < 30,
         "{reads} {elapsed:?}"
     );
+}
+
+#[tokio::test]
+async fn a_key_that_is_held_down_does_not_delay_the_late_values() {
+    // The fake receiver always answers the same, so the power is looked for
+    // again after its first read.
+    let fake = receiver().await;
+    let mut config = quick_follow_up();
+    // Above `WAIT_LIMIT`: the commands of the key do not end by this time.
+    config.longest_wait = WAIT_LIMIT * 2;
+    config.quiet = Duration::from_millis(300);
+    // Long enough to see the first read of the power before the next one.
+    config.retry_every = Duration::from_secs(1);
+    let avr = connect(&fake, Some(config)).await;
+    avr.update().await.unwrap();
+    let known = fake.requests().len();
+    let main = avr.zone(Zone::Main).unwrap();
+    main.power_on().await.unwrap();
+    let power_reads = || {
+        reads_after(&fake, known)
+            .iter()
+            .filter(|read| read.contains("GetAllZonePowerStatus"))
+            .count()
+    };
+    wait_until("the first read of the power", || power_reads() == 1).await;
+    // The key is held until the power was read again, so that read comes
+    // while commands keep coming.
+    let begin = std::time::Instant::now();
+    let mut sent = 0;
+    while power_reads() < 2 {
+        assert!(begin.elapsed() < WAIT_LIMIT, "the power was not read again");
+        main.volume_up().await.unwrap();
+        sent += 1;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(sent > 0, "the power was read again before a command");
+}
+
+#[tokio::test]
+async fn the_sound_mode_of_a_source_command_is_not_read_again_after_the_source_is_seen() {
+    let fake = receiver().await;
+    let avr = connect(&fake, Some(quick_follow_up())).await;
+    let main = avr.zone(Zone::Main).unwrap();
+    let count = |known, marker: &str| {
+        reads_after(&fake, known)
+            .iter()
+            .filter(|read| read.contains(marker))
+            .count()
+    };
+    // The state is empty, so the first read shows the sound mode.
+    main.select_sound_mode("MOVIE").await.unwrap();
+    wait_until("the sound mode", || {
+        avr.snapshot().zone(Zone::Main).sound_mode.is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The read after the source command shows the source, and the same
+    // sound mode.
+    let known = fake.requests().len();
+    main.select_source(&Source::Game).await.unwrap();
+    wait_until("the source", || count(known, "GetAllZoneSource") == 1).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(count(known, "GetAllZoneSource"), 1);
+    assert_eq!(count(known, "GetSurroundModeStatus"), 1);
 }
 
 #[tokio::test]

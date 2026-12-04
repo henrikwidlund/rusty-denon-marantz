@@ -7,7 +7,7 @@
 mod common;
 
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -2307,6 +2307,44 @@ async fn the_start_checks_the_known_values() {
         InfoCheck::Changed(new) => assert_eq!(**new, info),
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn a_failed_appcommand_request_is_not_a_change_of_the_known_values() {
+    // The status of the `AppCommand.xml` answers. 0 is the normal answer.
+    let status = Arc::new(AtomicU16::new(0));
+    let answer = Arc::clone(&status);
+    let http = Fake::start(
+        move |seen| match (seen.method.as_str(), seen.path.as_str()) {
+            ("GET", "/goform/Deviceinfo.xml") => Reply::Body(AVR_X_INFO.to_vec()),
+            ("POST", "/goform/AppCommand.xml") => match answer.load(Ordering::Relaxed) {
+                0 => Reply::Body(friendly_name_answer("X")),
+                status => Reply::Status(status),
+            },
+            _ => Reply::Status(404),
+        },
+    )
+    .await;
+    let info = fake_builder(&http, ReceiverType::AvrX)
+        .connect()
+        .await
+        .unwrap()
+        .info()
+        .as_ref()
+        .clone();
+    assert_eq!(info.update_method, UpdateMethod::AppCommand);
+    let avr = known_avr_x(&web_interface().await, info, test_http_config()).await;
+    assert_eq!(avr.verify().await.unwrap(), None);
+
+    // One failed request does not show that the file is gone.
+    status.store(500, Ordering::Relaxed);
+    let error = avr.verify().await.unwrap_err();
+    assert!(matches!(error, Error::NothingRead), "{error}");
+
+    // Only a missing file does.
+    status.store(404, Ordering::Relaxed);
+    let changed = avr.verify().await.unwrap().unwrap();
+    assert_eq!(changed.update_method, UpdateMethod::StatusPages);
 }
 
 // The task must not run before the stop. This needs a runtime with one thread.

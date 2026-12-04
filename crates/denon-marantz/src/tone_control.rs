@@ -125,7 +125,7 @@ impl<'a> ToneControl<'a> {
 
     /// Sends a level command, after tone control is turned on if needed.
     async fn change(&self, command: Command<'_>) -> Result<(), Error> {
-        let on = self.avr.state().borrow().device().tone_control;
+        let on = self.avr.with_state(|state| state.device().tone_control);
         if on != Some(true) {
             self.set_enabled(true).await?;
         }

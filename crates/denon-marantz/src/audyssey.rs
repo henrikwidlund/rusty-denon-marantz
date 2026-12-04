@@ -135,9 +135,8 @@ impl<'a> Audyssey<'a> {
 
     /// Fails if the state shows that a Dirac filter is selected.
     pub(crate) fn check_no_dirac(self) -> Result<(), Error> {
-        let state = self.avr.state();
-        let state = state.borrow();
-        self.avr.check_no_dirac_in(&state)
+        self.avr
+            .with_state(|state| self.avr.check_no_dirac_in(state))
     }
 
     async fn send(&self, command: Command<'_>) -> Result<(), Error> {

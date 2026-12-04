@@ -44,7 +44,9 @@ impl<'a> Dirac<'a> {
     /// Returns [`Error::UnknownDiracSlot`], and sends nothing, if no slot has
     /// the name. See also [`Dirac`].
     pub async fn select_slot_by_name(&self, name: &str) -> Result<(), Error> {
-        let filter = self.avr.state().borrow().device().dirac_filter_named(name);
+        let filter = self
+            .avr
+            .with_state(|state| state.device().dirac_filter_named(name));
         let filter = filter.ok_or_else(|| Error::UnknownDiracSlot(name.to_owned()))?;
         self.set_filter(filter).await
     }

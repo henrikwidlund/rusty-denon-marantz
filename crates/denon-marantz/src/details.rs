@@ -2,6 +2,8 @@
 
 use denon_marantz_proto::{GeneralPage, SettingsGroup, VideoMenuPage};
 
+use crate::error::Error;
+
 /// Why a page was not asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -52,6 +54,17 @@ impl PageStatus {
     #[must_use]
     pub const fn is_failed(self) -> bool {
         matches!(self, Self::Refused(_) | Self::NoAnswer | Self::Unreadable)
+    }
+
+    /// The status for a request that the receiver answered with `error`: a
+    /// refusal or an answer that cannot be read.
+    pub(crate) const fn of_answer_error(error: &Error) -> Self {
+        match error {
+            Error::Status { status: 404, .. } => Self::NotFound,
+            Error::Status { status, .. } => Self::Refused(*status),
+            Error::Forbidden { .. } => Self::Refused(403),
+            _ => Self::Unreadable,
+        }
     }
 
     /// Returns true if the state has the values of the page: it was read, or

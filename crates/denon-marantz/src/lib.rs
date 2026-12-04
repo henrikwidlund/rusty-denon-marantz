@@ -9,13 +9,14 @@
 //! # Naming
 //!
 //! The names of the calls say which way they use:
-//! - `update_*` reads over HTTP: `update` reads the zones, the others read
-//!   pages of the web interface on port 11080 or the status pages.
+//! - `update_*` reads over HTTP: `update` reads the zones,
+//!   `update_signal_and_settings` reads `AppCommand0300.xml`, and the others
+//!   read pages of the web interface on port 11080 or the status pages.
 //!   `refresh_signal_pages` reads the signal pages over HTTP too, and asks
 //!   telnet only for BT.2020 after a change.
-//! - `telnet_*` uses the telnet connection: `telnet_connect`, `telnet_send`,
-//!   `telnet_refresh`, `telnet_refresh_wait`, `telnet_ask`, `telnet_ask_wait`,
-//!   `telnet_events`.
+//! - `telnet_*` uses the telnet connection, for example `telnet_connect`,
+//!   `telnet_send`, `telnet_refresh`, `telnet_refresh_wait`, `telnet_ask`,
+//!   `telnet_ask_wait` and `telnet_events`.
 //! - `refresh*` picks the way for you: `refresh`, `refresh_signal` and
 //!   `refresh_now_playing`.
 //! - `send` and `http_send` send a command: `send` uses telnet while it is open
@@ -181,7 +182,7 @@ pub use device_control::{DeviceControl, ResetKey};
 pub use dirac::Dirac;
 #[cfg(feature = "discovery")]
 pub use discovery::{
-    DiscoveredReceiver, DiscoveryConfig, LocationPolicy, discover, discover_until,
+    DiscoveredReceiver, DiscoveryConfig, LocationPolicy, Probes, discover, discover_until,
 };
 #[cfg(feature = "mdns")]
 pub use discovery::{discover_all, discover_all_until, discover_mdns};

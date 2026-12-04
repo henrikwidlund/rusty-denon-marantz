@@ -5,6 +5,8 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use common::{
@@ -415,35 +417,30 @@ async fn telnet_and_http_agree_on_values() {
     );
 }
 
-#[tokio::test]
-async fn blank_audyssey_values_over_http_keep_the_telnet_values() {
-    let telnet = FakeTelnet::start().await;
-    // A receiver that is calibrated with Dirac answers with blank values.
-    let answer = appcommand0300_answer(
+/// An `AppCommand0300.xml` answer with blank Audyssey values. A receiver
+/// that is calibrated with Dirac answers so.
+fn blank_audyssey_answer() -> String {
+    appcommand0300_answer(
         "<param name=\"dynamiceq\" control=\"0\"></param>\
         <param name=\"reflevoffset\" control=\"0\"></param>\
         <param name=\"dynamicvol\" control=\"0\"></param>\
         <param name=\"multeq\" control=\"0\"></param>",
-    );
-    let answer: &'static str = Box::leak(answer.into_boxed_str());
-    let http = receiver_with_audyssey(Some(answer), true).await;
-    let avr = fake_builder(&http, ReceiverType::AvrX2016)
-        .telnet_config(telnet_config(telnet.port))
-        .connect()
-        .await
-        .unwrap();
+    )
+}
+
+/// Opens telnet and lets the fake receiver report the Audyssey values.
+async fn report_audyssey_on_telnet(avr: &Avr, telnet: &FakeTelnet) {
     avr.telnet_connect().await.unwrap();
-    status_is(&avr, TelnetStatus::Connected).await;
+    status_is(avr, TelnetStatus::Connected).await;
     telnet.send(b"PSDYNEQ OFF\rPSMULTEQ:OFF\rPSREFLEV 0\rPSDYNVOL OFF\r");
     wait_until("the events", || {
         avr.snapshot().device().dynamic_volume.is_some()
     })
     .await;
+}
 
-    assert_eq!(
-        avr.update_signal_and_settings().await.unwrap(),
-        PageStatus::Read
-    );
+/// Checks that the state has the values of [`report_audyssey_on_telnet`].
+fn assert_telnet_audyssey_values(avr: &Avr) {
     let state = avr.snapshot();
     let device = state.device();
     assert_eq!(device.dynamic_eq, Some(false));
@@ -453,6 +450,91 @@ async fn blank_audyssey_values_over_http_keep_the_telnet_values() {
         Some(ReferenceLevelOffset::Db0)
     );
     assert_eq!(device.dynamic_volume, Some(DynamicVolume::Off));
+}
+
+#[tokio::test]
+async fn blank_audyssey_values_over_http_keep_the_telnet_values() {
+    let telnet = FakeTelnet::start().await;
+    let answer: &'static str = Box::leak(blank_audyssey_answer().into_boxed_str());
+    let http = receiver_with_audyssey(Some(answer), true).await;
+    let avr = fake_builder(&http, ReceiverType::AvrX2016)
+        .telnet_config(telnet_config(telnet.port))
+        .connect()
+        .await
+        .unwrap();
+    report_audyssey_on_telnet(&avr, &telnet).await;
+
+    assert_eq!(
+        avr.update_signal_and_settings().await.unwrap(),
+        PageStatus::Read
+    );
+    assert_telnet_audyssey_values(&avr);
+}
+
+#[tokio::test]
+async fn blank_audyssey_values_keep_the_telnet_values_if_telnet_opens_during_the_request() {
+    let telnet = FakeTelnet::start().await;
+    // The receiver answers the request when the flag is set.
+    let release = Arc::new(AtomicBool::new(false));
+    let held = Arc::clone(&release);
+    let answer = blank_audyssey_answer().into_bytes();
+    let http = receiver_with_info_and_signal_answers(AVR_X_INFO, true, move |_| {
+        Reply::Held(Arc::clone(&held), answer.clone())
+    })
+    .await;
+    let avr = fake_builder(&http, ReceiverType::AvrX2016)
+        .telnet_config(telnet_config(telnet.port))
+        .connect()
+        .await
+        .unwrap();
+    let avr = Arc::new(avr);
+    let known = http.requests().len();
+    let reader = Arc::clone(&avr);
+    let read = tokio::spawn(async move { reader.update_signal_and_settings().await });
+    wait_until("the request", || http.requests().len() > known).await;
+    report_audyssey_on_telnet(&avr, &telnet).await;
+    release.store(true, Ordering::SeqCst);
+
+    assert_eq!(read.await.unwrap().unwrap(), PageStatus::Read);
+    assert_telnet_audyssey_values(&avr);
+}
+
+#[tokio::test]
+async fn blank_audyssey_values_after_a_command_keep_the_telnet_values_if_telnet_opens_then() {
+    let telnet = FakeTelnet::start().await;
+    // The receiver answers the request when the flag is set.
+    let release = Arc::new(AtomicBool::new(false));
+    let held = Arc::clone(&release);
+    let answer = blank_audyssey_answer().into_bytes();
+    let http = receiver_with_info_and_signal_answers(AVR_X_INFO, true, move |_| {
+        Reply::Held(Arc::clone(&held), answer.clone())
+    })
+    .await;
+    let avr = fake_builder(&http, ReceiverType::AvrX2016)
+        .telnet_config(telnet_config(telnet.port))
+        .follow_up_read(Some(quick_follow_up()))
+        .connect()
+        .await
+        .unwrap();
+    let known = http.requests().len();
+    let audyssey_reads = || {
+        common::bodies_after(&http, known, |seen| {
+            seen.path == "/goform/AppCommand0300.xml" && contains(&seen.body, "GetAudyssey")
+        })
+        .len()
+    };
+    // Telnet is not open, so the command goes over HTTP and a read follows.
+    avr.http_send(Zone::Main, Command::DynamicEq(true))
+        .await
+        .unwrap();
+    wait_until("the read after the command", || audyssey_reads() == 1).await;
+    report_audyssey_on_telnet(&avr, &telnet).await;
+    release.store(true, Ordering::SeqCst);
+
+    // The blank answer changes nothing.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(audyssey_reads(), 1);
+    assert_telnet_audyssey_values(&avr);
 }
 
 #[tokio::test]
@@ -1449,7 +1531,7 @@ async fn too_many_waiting_commands_are_refused() {
     let mut config = telnet_config(telnet.port);
     config.command_interval = Duration::from_secs(60);
     let (avr, _http) = connected(config).await;
-    let avr = std::sync::Arc::new(avr);
+    let avr = Arc::new(avr);
     let mut sends = tokio::task::JoinSet::new();
     for _ in 0..300 {
         let avr = avr.clone();
@@ -2803,7 +2885,7 @@ async fn set_absent_before_the_telnet_connect_and_for_group_queries() {
     let info = avr.info();
     // The same set again keeps the value.
     avr.set_absent(absent);
-    assert!(std::sync::Arc::ptr_eq(&info, &avr.info()));
+    assert!(Arc::ptr_eq(&info, &avr.info()));
     avr.telnet_connect().await.unwrap();
     avr.telnet_sync().await.unwrap();
     let asked = |text: &str| telnet.count_sent(text);
@@ -2890,6 +2972,28 @@ async fn channel_volumes_are_sent_and_read() {
     let levels = &state.device().channel_volumes;
     assert_eq!(levels[0], (Channel::FrontLeft, level));
     assert_eq!(levels[1].0, Channel::Subwoofer2);
+}
+
+#[tokio::test]
+async fn a_channel_list_that_did_not_end_is_not_joined_after_a_reconnect() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    telnet.send(b"CVC 50\r");
+    wait_until("the level of the first connection", || {
+        avr.snapshot().device().channel_volumes.len() == 1
+    })
+    .await;
+    telnet.close();
+    wait_until("the second connection", || telnet.connections() == 2).await;
+    telnet.send(b"CVFL 50\rCVEND\r");
+    wait_until("the list", || {
+        !avr.snapshot().device().active_channels.is_empty()
+    })
+    .await;
+    assert_eq!(
+        avr.snapshot().device().active_channels,
+        [Channel::FrontLeft]
+    );
 }
 
 #[tokio::test]
@@ -3861,7 +3965,7 @@ async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
     // Above `WAIT_LIMIT`, so that the write stays blocked during the waits.
     config.write_timeout = WAIT_LIMIT * 2;
     config.query_groups = &[];
-    let avr = std::sync::Arc::new(
+    let avr = Arc::new(
         fake_builder(&http, ReceiverType::AvrX)
             .telnet_config(config)
             .connect()
@@ -3871,7 +3975,7 @@ async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
     avr.telnet_connect().await.unwrap();
     // Lines of the longest size, until the buffers of both sockets are full.
     let line = "A".repeat(MAX_LINE_LEN - 1);
-    let sent = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let sender = tokio::spawn({
         let (avr, sent) = (avr.clone(), sent.clone());
         async move {
@@ -3879,7 +3983,7 @@ async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
                 if let Err(error) = avr.telnet_send(Zone::Main, Command::Raw(&line)).await {
                     return error;
                 }
-                sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                sent.fetch_add(1, Ordering::Relaxed);
             }
         }
     });
@@ -3889,7 +3993,7 @@ async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
         .unwrap();
     // The write is blocked when no more lines are sent. Two checks in a
     // row, so that one pause of the test process does not count.
-    let count = || sent.load(std::sync::atomic::Ordering::Relaxed);
+    let count = || sent.load(Ordering::Relaxed);
     timeout(WAIT_LIMIT, async {
         let (mut before, mut same) = (count(), 0);
         while same < 2 {
@@ -4316,7 +4420,7 @@ async fn a_page_does_not_hide_the_next_telnet_event_with_the_old_value() {
     })
     .await;
     let http = avr_x_receiver().await;
-    let avr = std::sync::Arc::new(
+    let avr = Arc::new(
         fake_builder(&http, ReceiverType::AvrX)
             .web_interface_port(web.port)
             .web_interface_config(common::test_http_config())

@@ -220,7 +220,8 @@ pub enum InfoCheck {
     Same,
     /// The receiver gives other values. Connect again with them, and store
     /// them: values stored by an older version of this library can lack
-    /// queries that newer versions read.
+    /// queries that newer versions read. A new friendly name of the receiver
+    /// also gives this.
     Changed(Box<Info>),
     /// The check failed. [`Error::Stopped`] if the start was stopped before
     /// the check ended.
@@ -314,9 +315,9 @@ pub struct Started {
 
 impl Started {
     /// Waits for the check of the values from
-    /// [`AvrBuilder::known`](crate::AvrBuilder::known). The start checks them
-    /// first, so this is there before the pages are read. Without known
-    /// values it is [`InfoCheck::NotNeeded`] at once.
+    /// [`AvrBuilder::known`](crate::AvrBuilder::known). The start reads the
+    /// zones and then checks them, so this is there before the pages are
+    /// read. Without known values it is [`InfoCheck::NotNeeded`] at once.
     pub async fn info_check(&mut self) -> &InfoCheck {
         if let Some(receiver) = &mut self.info_receiver {
             let check = receiver
@@ -618,7 +619,7 @@ impl Avr {
             }
             queries
         });
-        match self.telnet.connect(&info.host, &self.channels, first).await {
+        match self.telnet.connect(&self.channels, first).await {
             Ok(true) => TelnetStart::Open,
             Ok(false) => TelnetStart::AlreadyRunning,
             Err(error) => TelnetStart::Failed(error),
@@ -640,9 +641,9 @@ impl Avr {
     }
 
     /// The reads of the start. The report has [`HeosStart::Disabled`].
-    /// `info_sender` is set for known values, which are checked first, so
-    /// that [`Started::info_check`] has the result soon. The flag is true if
-    /// the slow settings should be read.
+    /// `info_sender` is set for known values, which are checked before the
+    /// pages are read, so that [`Started::info_check`] has the result soon.
+    /// The flag is true if the slow settings should be read.
     async fn finish_reads(
         &self,
         options: StartOptions,

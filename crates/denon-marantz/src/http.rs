@@ -310,15 +310,16 @@ impl HttpClient {
     }
 
     /// Waits for the pacer and, if set, for the commands. A command that comes
-    /// while the request waits for the pacer goes first.
+    /// while the request waits for the pacer goes first, and the request
+    /// leaves the time of the pacer to it.
     async fn wait_turn(&self) {
         let Some(priority) = &self.priority else {
             return self.pacer.wait().await;
         };
         loop {
             priority.read(self.pause).await;
-            self.pacer.wait().await;
-            if priority.read_allowed(self.pause) {
+            let allowed = || priority.read_allowed(self.pause);
+            if self.pacer.wait_if(allowed).await {
                 return;
             }
         }
@@ -440,9 +441,16 @@ impl HttpClient {
             if let Some(io) = cause.downcast_ref::<io::Error>()
                 && io.kind() == io::ErrorKind::TimedOut
             {
+                // A timeout of the socket after the connect: the request
+                // limit is the one that applies.
+                let limit = if sent {
+                    self.config.request_timeout
+                } else {
+                    self.config.connect_timeout
+                };
                 return Error::Timeout {
                     request,
-                    limit: self.config.connect_timeout,
+                    limit,
                     sent,
                 };
             }

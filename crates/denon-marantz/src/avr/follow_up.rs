@@ -19,7 +19,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 use tracing::Instrument;
 
 use super::{
-    Asked0300, Info, Missing, UpdateMethod, definitions_body, read_appcommand,
+    Asked0300, Info, Missing, UpdateMethod, definitions_body, read_appcommand, read_page_into,
     read_settings_request, read_status_pages,
 };
 use crate::channels::Channels;
@@ -35,11 +35,18 @@ use crate::telnet::{Telnet, TelnetStatus};
 /// down causes one read, not one for each command. It does not wait longer
 /// than `longest_wait` after the first command, so the state also changes
 /// while commands keep coming. The read has only the values that the command
-/// changed: for example the volume and mute for a volume command.
+/// changed: for example the volume and mute for a volume command. The wait
+/// also ends when a late value is due; the values of the commands are read
+/// with it.
 ///
 /// The receiver shows a new power state, source or sound mode late in its
 /// answers, up to a few seconds. So these are read again every `retry_every`,
-/// until a read shows a change, but not more than `retries` times.
+/// until a read shows a change, but not more than `retries` times. Such a
+/// read is not held back by commands for other values.
+///
+/// A source command of the main zone also reads the sound mode, because the
+/// receiver keeps a sound mode for each source. That sound mode is read with
+/// the source, until a read shows the new source.
 ///
 /// Start from `FollowUpRead::default()` and set the fields you need:
 ///
@@ -184,14 +191,18 @@ impl Request {
         })
     }
 
+    /// A receiver can answer blank Audyssey values or a blank HDMI output,
+    /// which would clear the values that telnet reported.
+    const fn can_undo_telnet(&self) -> bool {
+        matches!(self.reads, Reads::Audyssey | Reads::HdmiOutput)
+    }
+
     /// Whether to send the request: the receiver answers it, as far as is
     /// known, and the answer does not undo what telnet reported.
     fn useful(&self, reader: &Reader) -> bool {
         match self.reads {
             Reads::Tone => !reader.missing.tone_control.load(Ordering::Relaxed),
-            // A receiver can answer blank Audyssey values or a blank HDMI
-            // output, which would clear the values that telnet reported.
-            Reads::Audyssey | Reads::HdmiOutput => {
+            _ if self.can_undo_telnet() => {
                 !reader.missing.appcommand0300.load(Ordering::Relaxed) && !reader.telnet_open()
             }
             _ => true,
@@ -288,23 +299,101 @@ impl FollowUp {
         Ok(Self { wanted })
     }
 
-    /// Says that a command changed this kind of value.
-    pub(super) fn note(&self, reads: Reads) {
-        // There is an error if the task ended. Then nothing is read.
-        let _ = self.wanted.send(reads.bit());
+    /// Says that a command changed these kinds of values.
+    pub(super) fn note(&self, reads: ReadBits) {
+        if reads != 0 {
+            // There is an error if the task ended. Then nothing is read.
+            let _ = self.wanted.send(reads);
+        }
     }
 }
 
-/// The values that a later read still looks for.
-struct Retry {
-    at: Instant,
-    wanted: ReadBits,
-    /// Read again with `wanted`, but not looked for: the fast settings, if a
-    /// sound mode or source command of the main zone asked for them. The
-    /// receiver shows the settings of a new sound mode late too, and it keeps
-    /// a sound mode for each source. A settings read never counts as seen.
-    also: ReadBits,
-    left: u8,
+/// The late values that later reads still look for.
+#[derive(Default)]
+struct Retries {
+    /// For each of [`Reads::SLOW`] that is looked for: the time of its next
+    /// read, and how many reads it has left.
+    slots: [Option<(Instant, u8)>; Reads::SLOW.len()],
+    /// For each of [`Reads::SLOW`]: what is read with it, but not looked
+    /// for, see [`read_with`]. A read of these never counts as seen.
+    also: [ReadBits; Reads::SLOW.len()],
+}
+
+impl Retries {
+    /// The time of the next read. `None` if nothing is looked for.
+    fn next(&self) -> Option<Instant> {
+        self.slots.iter().flatten().map(|(at, _)| *at).min()
+    }
+
+    /// The values whose next read is due at `now`.
+    fn due(&self, now: Instant) -> ReadBits {
+        let mut due = 0;
+        for (slot, kind) in self.slots.iter().zip(Reads::SLOW) {
+            if slot.is_some_and(|(at, _)| at <= now) {
+                due |= kind.bit();
+            }
+        }
+        due
+    }
+
+    /// What is read with the values `due`.
+    fn also(&self, due: ReadBits) -> ReadBits {
+        let mut also = 0;
+        for (with, kind) in self.also.iter().zip(Reads::SLOW) {
+            if due & kind.bit() != 0 {
+                also |= with;
+            }
+        }
+        also
+    }
+
+    /// Stops looking for the values `seen`, which changed during a read,
+    /// also a read that was not made for them.
+    fn forget(&mut self, seen: ReadBits) {
+        let slots = self.slots.iter_mut().zip(&mut self.also);
+        for ((slot, also), kind) in slots.zip(Reads::SLOW) {
+            if seen & kind.bit() != 0 {
+                *slot = None;
+                *also = 0;
+            }
+        }
+    }
+
+    /// Notes a read of the values `read`, where `unseen` did not change.
+    /// `commanded` is the part of `read` that commands asked for since the
+    /// last read. A value that the read showed is not looked for again. A
+    /// commanded value that it did not show gets `config.retries` reads. A
+    /// value that was only read again has one read less. A value that was
+    /// not read keeps its time and its reads.
+    fn after_read(
+        &mut self,
+        read: ReadBits,
+        unseen: ReadBits,
+        commanded: ReadBits,
+        config: &FollowUpRead,
+    ) {
+        let at = time::from_now(config.retry_every);
+        let slots = self.slots.iter_mut().zip(&mut self.also);
+        for ((slot, also), kind) in slots.zip(Reads::SLOW) {
+            let bit = kind.bit();
+            if read & bit == 0 {
+                continue;
+            }
+            let left = if unseen & bit == 0 {
+                0
+            } else if commanded & bit != 0 {
+                config.retries
+            } else {
+                slot.map_or(0, |(_, left)| left.saturating_sub(1))
+            };
+            *slot = (left > 0).then_some((at, left));
+            *also = if slot.is_some() {
+                *also | read_with(kind, commanded)
+            } else {
+                0
+            };
+        }
+    }
 }
 
 async fn run(
@@ -313,21 +402,18 @@ async fn run(
     requests: Vec<Request>,
     mut queue: mpsc::UnboundedReceiver<ReadBits>,
 ) {
-    let mut retry: Option<Retry> = None;
+    let mut retries = Retries::default();
     loop {
-        let first = if let Some(next) = retry.as_ref() {
-            if let Ok(bits) = timeout_at(next.at, queue.recv()).await {
+        let first = if let Some(at) = retries.next() {
+            if let Ok(bits) = timeout_at(at, queue.recv()).await {
                 bits
             } else {
-                let (wanted, also, left) = (next.wanted, next.also, next.left - 1);
+                let wanted = retries.due(Instant::now());
                 tracing::debug!(wanted, "read again over HTTP");
-                let unseen = read_until_seen(&reader, &requests, wanted | also).await & wanted;
-                retry = (unseen != 0 && left > 0).then(|| Retry {
-                    at: time::from_now(config.retry_every),
-                    wanted: unseen,
-                    also,
-                    left,
-                });
+                let also = retries.also(wanted);
+                let (unseen, seen) = read_until_seen(&reader, &requests, wanted | also).await;
+                retries.forget(seen);
+                retries.after_read(wanted, unseen, 0, &config);
                 continue;
             }
         } else {
@@ -339,9 +425,14 @@ async fn run(
         let mut wanted = first;
         let started = Instant::now();
         loop {
-            let wait = config
+            let mut wait = config
                 .quiet
                 .min(config.longest_wait.saturating_sub(started.elapsed()));
+            // Commands that keep coming must not delay a value that is
+            // looked for: the wait ends when its read is due.
+            if let Some(at) = retries.next() {
+                wait = wait.min(at.saturating_duration_since(Instant::now()));
+            }
             if wait.is_zero() {
                 break;
             }
@@ -352,59 +443,72 @@ async fn run(
                 Err(_) => break,
             }
         }
-        tracing::debug!(wanted, "read after commands over HTTP");
-        let unseen = read_until_seen(&reader, &requests, wanted).await;
-        let (old, old_also) = retry
-            .as_ref()
-            .map_or((0, 0), |next| (next.wanted, next.also));
-        let pending = pending_after(old, wanted, unseen);
-        retry = (pending != 0 && config.retries > 0).then(|| Retry {
-            at: time::from_now(config.retry_every),
-            wanted: pending,
-            also: old_also | late_settings(wanted),
-            left: config.retries,
-        });
+        // The values that are due are read with the new ones.
+        let due = retries.due(Instant::now());
+        let also = retries.also(due);
+        tracing::debug!(wanted, due, "read after commands over HTTP");
+        let (unseen, seen) = read_until_seen(&reader, &requests, wanted | due | also).await;
+        retries.forget(seen);
+        retries.after_read(wanted | due, unseen, wanted, &config);
     }
 }
 
-/// The fast settings in `wanted`, if it also has the sound mode or the source.
-/// A settings command alone does not make them read again.
-const fn late_settings(wanted: ReadBits) -> ReadBits {
-    if wanted & (Reads::SoundMode.bit() | Reads::Source.bit()) == 0 {
-        0
-    } else {
-        wanted & Reads::Settings.bit()
+/// The part of `commanded` that is read again with each read of `kind`,
+/// until that read shows a change. 0 if `commanded` does not have `kind`.
+///
+/// The receiver shows the settings of a new sound mode late too, and it
+/// keeps a sound mode for each source. So the fast settings are read with
+/// the sound mode and with the source, and the sound mode of a source
+/// command with the source. A settings command alone does not make them
+/// read again.
+const fn read_with(kind: Reads, commanded: ReadBits) -> ReadBits {
+    if commanded & kind.bit() == 0 {
+        return 0;
+    }
+    match kind {
+        Reads::Source => commanded & (Reads::Settings.bit() | Reads::SourceSoundMode.bit()),
+        Reads::SoundMode => commanded & Reads::Settings.bit(),
+        _ => 0,
     }
 }
 
-/// The values that a later read still looks for. `old` was looked for before.
-/// `wanted` was read now, and `unseen` is the part of it that did not change.
-/// A value that this read showed is not looked for again.
-const fn pending_after(old: ReadBits, wanted: ReadBits, unseen: ReadBits) -> ReadBits {
-    let seen = wanted & !unseen;
-    (old & !seen) | (unseen & Reads::SLOW)
-}
-
-/// Reads, and returns the part of `wanted` that the read did not change. A
-/// read of values that are not late counts as seen.
-async fn read_until_seen(reader: &Reader, requests: &[Request], wanted: ReadBits) -> ReadBits {
+/// Reads, and returns the part of `wanted` that the read did not change,
+/// and the values that changed during the read. Only the late values are
+/// checked: the caller ignores the other bits of the first value.
+async fn read_until_seen(
+    reader: &Reader,
+    requests: &[Request],
+    wanted: ReadBits,
+) -> (ReadBits, ReadBits) {
     let mut changes = reader.channels.subscribe_changes();
     if let Err(error) = read(reader, requests, wanted).await {
         tracing::debug!(%error, "the read after a command failed");
-        return wanted;
+        return (wanted, 0);
     }
     let mut seen = 0;
     loop {
         match changes.try_recv() {
             Ok(change) => seen |= Reads::of_setting(change.setting),
-            Err(broadcast::error::TryRecvError::Lagged(_)) => seen = ReadBits::MAX,
+            // Changes were lost: all that was read counts as seen.
+            Err(broadcast::error::TryRecvError::Lagged(_)) => seen |= with_sound_mode(wanted),
             Err(_) => break,
         }
     }
-    wanted & !seen
+    (wanted & !seen, seen)
+}
+
+/// `wanted` with the sound mode, if it has the sound mode of a source
+/// command, which is read as any sound mode.
+const fn with_sound_mode(wanted: ReadBits) -> ReadBits {
+    if wanted & Reads::SourceSoundMode.bit() == 0 {
+        wanted
+    } else {
+        wanted | Reads::SoundMode.bit()
+    }
 }
 
 async fn read(reader: &Reader, requests: &[Request], wanted: ReadBits) -> Result<(), Error> {
+    let wanted = with_sound_mode(wanted);
     let mut result = Ok(());
     if reader.method == UpdateMethod::StatusPages {
         let not_on_pages = Reads::Tone.bit()
@@ -470,6 +574,8 @@ async fn read_request(reader: &Reader, request: &Request) -> Result<(), Error> {
         request.endpoint,
         request.commands,
         request.body.clone(),
+        // Telnet can open while the request runs.
+        || request.can_undo_telnet() && reader.telnet_open(),
     )
     .await
 }
@@ -507,14 +613,14 @@ async fn read_tuner_page(reader: &Reader) -> Result<(), Error> {
     if reader.channels.read(State::main_playing_kind) != Some(PlayingKind::Tuner) {
         return Ok(());
     }
-    let page = reader
-        .http
-        .get_parsed(TUNER_STATUS_PATH, TunerPage::parse)
-        .await?;
-    reader
-        .channels
-        .modify(|state, notify| notify(state.apply_tuner_page(page)));
-    Ok(())
+    read_page_into(
+        &reader.http,
+        &reader.channels,
+        TUNER_STATUS_PATH,
+        TunerPage::parse,
+        State::apply_tuner_page,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -548,28 +654,154 @@ mod tests {
 
     #[test]
     fn a_value_that_a_read_showed_is_not_looked_for_again() {
+        let config = FollowUpRead::default();
         let (power, source, volume) =
             (Reads::Power.bit(), Reads::Source.bit(), Reads::Volume.bit());
-        // The source was looked for. A new read of the source shows a change.
-        assert_eq!(pending_after(source, source, 0), 0);
-        // The new read shows nothing: it is still looked for.
-        assert_eq!(pending_after(source, source, source), source);
-        // The old retry is for the source, and the new read is for power.
-        assert_eq!(pending_after(source, power, power), source | power);
-        assert_eq!(pending_after(source, power, 0), source);
+        let far = Instant::now() + Duration::from_secs(3600);
+        let mut retries = Retries::default();
+        assert!(retries.next().is_none());
+        // A read after a source command shows nothing: it is looked for.
+        retries.after_read(source, source, source, &config);
+        assert_eq!(retries.due(far), source);
+        // A new read of the source shows a change.
+        retries.after_read(source, 0, 0, &config);
+        assert!(retries.next().is_none());
         // A value that is not late is never looked for again.
-        assert_eq!(pending_after(0, volume, volume), 0);
-        assert_eq!(pending_after(0, volume | source, volume | source), source);
+        retries.after_read(volume | power, volume | power, volume | power, &config);
+        assert_eq!(retries.due(far), power);
+    }
+
+    #[test]
+    fn a_read_for_a_new_command_keeps_the_time_and_the_reads_of_the_others() {
+        let config = FollowUpRead::default();
+        let (power, source, volume) =
+            (Reads::Power.bit(), Reads::Source.bit(), Reads::Volume.bit());
+        let mut retries = Retries::default();
+        retries.after_read(power, power, power, &config);
+        let power_slot = retries.slots[0];
+        assert_eq!(power_slot.map(|(_, left)| left), Some(config.retries));
+        // The power is not due, so the read for a volume command leaves it.
+        assert_eq!(retries.due(Instant::now()), 0);
+        retries.after_read(volume, volume, volume, &config);
+        assert_eq!(retries.slots[0], power_slot);
+        // A source command does not change it either, and the source gets
+        // its own reads.
+        retries.after_read(source, source, source, &config);
+        assert_eq!(retries.slots[0], power_slot);
+        assert_eq!(retries.slots[1].map(|(_, left)| left), Some(config.retries));
+        assert_eq!(retries.next(), power_slot.map(|(at, _)| at));
+    }
+
+    #[test]
+    fn a_value_is_read_again_only_as_often_as_set() {
+        let config = FollowUpRead {
+            retries: 2,
+            ..FollowUpRead::default()
+        };
+        let power = Reads::Power.bit();
+        let mut retries = Retries::default();
+        retries.after_read(power, power, power, &config);
+        retries.after_read(power, power, 0, &config);
+        assert_eq!(retries.slots[0].map(|(_, left)| left), Some(1));
+        retries.after_read(power, power, 0, &config);
+        assert!(retries.next().is_none());
+        // A new command for the same value starts the reads again.
+        retries.after_read(power, power, power, &config);
+        assert_eq!(retries.slots[0].map(|(_, left)| left), Some(2));
+        // No read again with no retries.
+        let none = FollowUpRead {
+            retries: 0,
+            ..FollowUpRead::default()
+        };
+        let mut retries = Retries::default();
+        retries.after_read(power, power, power, &none);
+        assert!(retries.next().is_none());
+    }
+
+    #[test]
+    fn the_settings_are_read_again_while_a_value_is_looked_for() {
+        let config = FollowUpRead::default();
+        let (sound_mode, settings) = (Reads::SoundMode.bit(), Reads::Settings.bit());
+        let far = Instant::now() + Duration::from_secs(3600);
+        let mut retries = Retries::default();
+        retries.after_read(
+            sound_mode | settings,
+            sound_mode | settings,
+            sound_mode | settings,
+            &config,
+        );
+        assert_eq!(retries.also(retries.due(far)), settings);
+        retries.after_read(sound_mode, 0, 0, &config);
+        assert_eq!(retries.also(ReadBits::MAX), 0);
+    }
+
+    #[test]
+    fn the_sound_mode_of_a_source_command_is_read_until_the_source_is_seen() {
+        let config = FollowUpRead::default();
+        let (source, sound_mode) = (Reads::Source.bit(), Reads::SoundMode.bit());
+        let (with_source, settings) = (Reads::SourceSoundMode.bit(), Reads::Settings.bit());
+        let far = Instant::now() + Duration::from_secs(3600);
+        let commanded = source | with_source | settings;
+        let mut retries = Retries::default();
+        // The source did not change: its next read has the sound mode and
+        // the settings too, but the sound mode is not looked for.
+        retries.after_read(commanded, commanded, commanded, &config);
+        assert_eq!(retries.due(far), source);
+        assert_eq!(retries.also(source), with_source | settings);
+        // A sound mode command at that time has its own reads, and the read
+        // of the power has nothing with it.
+        retries.after_read(sound_mode, sound_mode, sound_mode, &config);
+        assert_eq!(retries.due(far), source | sound_mode);
+        assert_eq!(retries.also(sound_mode | Reads::Power.bit()), 0);
+        // The source is seen: nothing is read with it again.
+        retries.after_read(source, 0, 0, &config);
+        assert_eq!(retries.due(far), sound_mode);
+        assert_eq!(retries.also(ReadBits::MAX), 0);
+        // A source that the first read shows leaves nothing to read.
+        let mut retries = Retries::default();
+        retries.after_read(commanded, with_source | settings, commanded, &config);
+        assert!(retries.next().is_none());
+        assert_eq!(retries.also(ReadBits::MAX), 0);
+    }
+
+    #[test]
+    fn a_value_that_another_read_showed_is_not_looked_for_again() {
+        let config = FollowUpRead::default();
+        let (source, sound_mode) = (Reads::Source.bit(), Reads::SoundMode.bit());
+        let (with_source, settings) = (Reads::SourceSoundMode.bit(), Reads::Settings.bit());
+        let far = Instant::now() + Duration::from_secs(3600);
+        let mut retries = Retries::default();
+        // A sound mode command: the sound mode and the settings with it are
+        // looked for.
+        let commanded = sound_mode | settings;
+        retries.after_read(commanded, commanded, commanded, &config);
+        assert_eq!(retries.due(far), sound_mode);
+        // The read for a source command shows the new sound mode.
+        let commanded = source | with_source;
+        retries.forget(sound_mode);
+        retries.after_read(commanded, commanded, commanded, &config);
+        assert_eq!(retries.due(far), source);
+        assert_eq!(retries.also(ReadBits::MAX), with_source);
+        // A value that was not seen stays.
+        retries.forget(Reads::Volume.bit() | sound_mode);
+        assert_eq!(retries.due(far), source);
     }
 
     #[test]
     fn settings_are_read_again_only_with_a_sound_mode_or_source() {
         let settings = Reads::Settings.bit();
-        let sound_mode = Reads::SoundMode.bit();
-        assert_eq!(late_settings(sound_mode | settings), settings);
-        assert_eq!(late_settings(Reads::Source.bit() | settings), settings);
-        assert_eq!(late_settings(Reads::Power.bit() | settings), 0);
-        assert_eq!(late_settings(sound_mode), 0);
+        let (source, sound_mode) = (Reads::Source.bit(), Reads::SoundMode.bit());
+        let with_source = Reads::SourceSoundMode.bit();
+        assert_eq!(read_with(Reads::SoundMode, sound_mode | settings), settings);
+        assert_eq!(
+            read_with(Reads::Source, source | with_source | settings),
+            with_source | settings
+        );
+        assert_eq!(read_with(Reads::Source, source), 0);
+        // The value itself must be commanded.
+        assert_eq!(read_with(Reads::Source, sound_mode | settings), 0);
+        assert_eq!(read_with(Reads::SoundMode, source | settings), 0);
+        assert_eq!(read_with(Reads::Power, Reads::Power.bit() | settings), 0);
     }
 
     #[cfg(feature = "telnet")]
