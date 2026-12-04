@@ -113,31 +113,23 @@ impl<'a> Audyssey<'a> {
         self.set_containment_amount(amount).await
     }
 
-    /// Raises the containment amount by one step. Does nothing at the highest
-    /// amount.
+    /// Raises the containment amount by one step.
     ///
     /// # Errors
     ///
     /// See [`Audyssey`].
     pub async fn containment_amount_up(&self) -> Result<(), Error> {
         self.check_no_dirac()?;
-        if self.containment_amount() == Some(ContainmentAmount::MAX) {
-            return Ok(());
-        }
         self.send(Command::ContainmentAmountUp).await
     }
 
-    /// Lowers the containment amount by one step. Does nothing at the lowest
-    /// amount.
+    /// Lowers the containment amount by one step.
     ///
     /// # Errors
     ///
     /// See [`Audyssey`].
     pub async fn containment_amount_down(&self) -> Result<(), Error> {
         self.check_no_dirac()?;
-        if self.containment_amount() == Some(ContainmentAmount::MIN) {
-            return Ok(());
-        }
         self.send(Command::ContainmentAmountDown).await
     }
 
@@ -146,10 +138,6 @@ impl<'a> Audyssey<'a> {
         let state = self.avr.state();
         let state = state.borrow();
         self.avr.check_no_dirac_in(&state)
-    }
-
-    fn containment_amount(self) -> Option<ContainmentAmount> {
-        self.avr.state().borrow().device().containment_amount
     }
 
     async fn send(&self, command: Command<'_>) -> Result<(), Error> {

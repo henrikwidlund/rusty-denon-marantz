@@ -66,27 +66,21 @@ impl<'a> ToneControl<'a> {
         self.set_bass(level_from_db(db)?).await
     }
 
-    /// Raises the bass by one step. Does nothing at the highest level.
+    /// Raises the bass by one step.
     ///
     /// # Errors
     ///
     /// See [`ToneControl`].
     pub async fn bass_up(&self) -> Result<(), Error> {
-        if self.bass() == Some(ToneLevel::MAIN_MAX) {
-            return Ok(());
-        }
         self.change(Command::BassUp).await
     }
 
-    /// Lowers the bass by one step. Does nothing at the lowest level.
+    /// Lowers the bass by one step.
     ///
     /// # Errors
     ///
     /// See [`ToneControl`].
     pub async fn bass_down(&self) -> Result<(), Error> {
-        if self.bass() == Some(ToneLevel::MAIN_MIN) {
-            return Ok(());
-        }
         self.change(Command::BassDown).await
     }
 
@@ -111,36 +105,22 @@ impl<'a> ToneControl<'a> {
         self.set_treble(level_from_db(db)?).await
     }
 
-    /// Raises the treble by one step. Does nothing at the highest level.
+    /// Raises the treble by one step.
     ///
     /// # Errors
     ///
     /// See [`ToneControl`].
     pub async fn treble_up(&self) -> Result<(), Error> {
-        if self.treble() == Some(ToneLevel::MAIN_MAX) {
-            return Ok(());
-        }
         self.change(Command::TrebleUp).await
     }
 
-    /// Lowers the treble by one step. Does nothing at the lowest level.
+    /// Lowers the treble by one step.
     ///
     /// # Errors
     ///
     /// See [`ToneControl`].
     pub async fn treble_down(&self) -> Result<(), Error> {
-        if self.treble() == Some(ToneLevel::MAIN_MIN) {
-            return Ok(());
-        }
         self.change(Command::TrebleDown).await
-    }
-
-    fn bass(self) -> Option<ToneLevel> {
-        self.avr.state().borrow().zone(Zone::Main).bass
-    }
-
-    fn treble(self) -> Option<ToneLevel> {
-        self.avr.state().borrow().zone(Zone::Main).treble
     }
 
     /// Sends a level command, after tone control is turned on if needed.

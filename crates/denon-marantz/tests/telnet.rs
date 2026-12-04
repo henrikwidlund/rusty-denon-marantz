@@ -26,11 +26,11 @@ use denon_marantz_proto::telnet::{
 };
 use denon_marantz_proto::{
     AUDIO_CHANNELS_PATH, AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, AutoStandby,
-    BluetoothOutputMode, Brand, Channel, ChannelLevel, DabDrc, DabStationOrder, DeviceFeature,
-    DeviceFeatures, DigitalCodec, DimmerMode, DiracFilter, DynamicCompression, DynamicVolume,
-    EcoMode, FrontSpeakers, HdRadioBand, HdTuningMode, HdmiAudioDecode, HdmiOutput, HdmiUpscaler,
-    Illumination, InputMode, Mdax, MultiEq, MuteLevel, NoiseReduction, PanelLock, PictureMode,
-    PliizHeightGain, Power, PowerOnVolume, PresetForm, ProLogicMode, ReceiverType,
+    BluetoothOutputMode, Brand, Channel, ChannelLevel, ContainmentAmount, DabDrc, DabStationOrder,
+    DeviceFeature, DeviceFeatures, DigitalCodec, DimmerMode, DiracFilter, DynamicCompression,
+    DynamicVolume, EcoMode, FrontSpeakers, HdRadioBand, HdTuningMode, HdmiAudioDecode, HdmiOutput,
+    HdmiUpscaler, Illumination, InputMode, Mdax, MultiEq, MuteLevel, NoiseReduction, PanelLock,
+    PictureMode, PliizHeightGain, Power, PowerOnVolume, PresetForm, ProLogicMode, ReceiverType,
     ReferenceLevelOffset, RemoteKey, RoomSize, Setting, Sleep, SoundModeGroup, SoundSettingValue,
     SpeakerPreset, SpecGeneration, SurroundBackMode, ToneLevel, Trigger, TunerBand, TunerBands,
     TunerFrequency, TunerInfo, TunerMode, VIDEO_SIGNAL_PATH, ValueRange, VideoProcessingMode,
@@ -2476,7 +2476,7 @@ async fn tone_methods_turn_tone_control_on_first() {
 }
 
 #[tokio::test]
-async fn tone_steps_stop_at_the_ends() {
+async fn tone_steps_are_sent_at_the_ends() {
     let telnet = FakeTelnet::start().await;
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
     telnet.send(b"PSTONE CTRL ON\rPSBAS 56\rPSTRE 44\r");
@@ -2487,10 +2487,18 @@ async fn tone_steps_stop_at_the_ends() {
     let tone = avr.tone();
     tone.bass_up().await.unwrap();
     tone.treble_down().await.unwrap();
-    // These go out. The last one shows that nothing came before it.
+    telnet.send(b"PSBAS 44\rPSTRE 56\r");
+    wait_until("the other ends", || {
+        avr.snapshot().zone(Zone::Main).treble == Some(ToneLevel::MAIN_MAX)
+    })
+    .await;
     tone.bass_down().await.unwrap();
-    wait_until("the command", || !commands_sent(&telnet).is_empty()).await;
-    assert_eq!(commands_sent(&telnet), ["PSBAS DOWN"]);
+    tone.treble_up().await.unwrap();
+    wait_until("the commands", || commands_sent(&telnet).len() >= 4).await;
+    assert_eq!(
+        commands_sent(&telnet),
+        ["PSBAS UP", "PSTRE DOWN", "PSBAS DOWN", "PSTRE UP"]
+    );
 }
 
 #[tokio::test]
@@ -2890,12 +2898,8 @@ async fn audyssey_methods_refuse_what_cannot_work() {
     let (avr, _http) = connected(telnet_config(telnet.port)).await;
     let audyssey = avr.audyssey();
     // The offset needs Dynamic EQ, and the state says that it is off.
-    telnet.send(b"PSDYNEQ OFF\rPSCNTAMT 07\r");
-    wait_until("the state", || {
-        let state = avr.snapshot();
-        state.device().dynamic_eq.is_some() && state.device().containment_amount.is_some()
-    })
-    .await;
+    telnet.send(b"PSDYNEQ OFF\r");
+    wait_until("the state", || avr.snapshot().device().dynamic_eq.is_some()).await;
     let error = audyssey
         .set_reference_level_offset(ReferenceLevelOffset::Db0)
         .await
@@ -2909,11 +2913,35 @@ async fn audyssey_methods_refuse_what_cannot_work() {
             "{error:?}"
         );
     }
-    // Steps stop at the highest amount. The step down goes out.
-    audyssey.containment_amount_up().await.unwrap();
-    audyssey.containment_amount_down().await.unwrap();
-    wait_until("the command", || !commands_sent(&telnet).is_empty()).await;
-    assert_eq!(commands_sent(&telnet), ["PSCNTAMT DOWN"]);
+}
+
+#[tokio::test]
+async fn containment_steps_are_sent_at_the_ends() {
+    let telnet = FakeTelnet::start().await;
+    let (avr, _http) = connected(telnet_config(telnet.port)).await;
+    let audyssey = avr.audyssey();
+    for (line, end) in [
+        (&b"PSCNTAMT 07\r"[..], ContainmentAmount::MAX),
+        (b"PSCNTAMT 01\r", ContainmentAmount::MIN),
+    ] {
+        telnet.send(line);
+        wait_until("the amount", || {
+            avr.snapshot().device().containment_amount == Some(end)
+        })
+        .await;
+        audyssey.containment_amount_up().await.unwrap();
+        audyssey.containment_amount_down().await.unwrap();
+    }
+    wait_until("the commands", || commands_sent(&telnet).len() >= 4).await;
+    assert_eq!(
+        commands_sent(&telnet),
+        [
+            "PSCNTAMT UP",
+            "PSCNTAMT DOWN",
+            "PSCNTAMT UP",
+            "PSCNTAMT DOWN"
+        ]
+    );
 }
 
 #[tokio::test]
