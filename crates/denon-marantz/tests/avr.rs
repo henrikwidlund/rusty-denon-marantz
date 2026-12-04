@@ -1579,30 +1579,44 @@ async fn verify_does_not_report_a_device_information_that_fails() {
 #[tokio::test]
 async fn info_survives_serde() {
     let fake = avr_x_receiver_with_info(AVR_X_OUTPUT_SETTINGS_INFO).await;
-    let info = connect(&fake, ReceiverType::AvrX)
+    let mut info = connect(&fake, ReceiverType::AvrX)
         .await
         .unwrap()
         .info()
         .as_ref()
         .clone();
     assert!(info.queries.is_some());
+    info.absent = QuerySet::EMPTY.with(Query::Subwoofer);
     let text = serde_json::to_string(&info).unwrap();
     let back: Info = serde_json::from_str(&text).unwrap();
+    // `host` and `absent` are not serialized.
+    info.host.clear();
+    info.absent = QuerySet::EMPTY;
     assert_eq!(back, info);
     // A stored value from a version with the field `hdmi_output_over_http`.
     let old = text.replacen('{', "{\"hdmi_output_over_http\":false,", 1);
     let back: Info = serde_json::from_str(&old).unwrap();
     assert_eq!(back, info);
     assert!(back.hdmi_output_over_http());
-    // A stored value from a version without `firmware` and `absent`.
+    // A stored value from a version without `firmware`.
     let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
     let fields = value.as_object_mut().unwrap();
     assert!(fields.remove("firmware").is_some());
-    assert!(fields.remove("absent").is_some());
-    let back: Info = serde_json::from_value(value).unwrap();
+    assert!(!fields.contains_key("host"));
+    assert!(!fields.contains_key("absent"));
+    let back: Info = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(info.firmware.as_deref(), Some("1.544.240"));
     let mut without = info;
     without.firmware = None;
+    assert_eq!(back, without);
+    // A stored value from a version that serialized `host` and `absent`.
+    let fields = value.as_object_mut().unwrap();
+    fields.insert("host".into(), "10.0.0.1".into());
+    fields.insert(
+        "absent".into(),
+        serde_json::to_value(QuerySet::EMPTY.with(Query::Subwoofer)).unwrap(),
+    );
+    let back: Info = serde_json::from_value(value).unwrap();
     assert_eq!(back, without);
 }
 

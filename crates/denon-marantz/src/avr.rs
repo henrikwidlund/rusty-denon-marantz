@@ -351,13 +351,19 @@ pub enum UpdateMethod {
 /// Store it to connect faster next time with [`AvrBuilder::known`]. The
 /// `serde` feature adds `Serialize` and `Deserialize`. A newer version of the
 /// library can have more fields, so a stored value may not deserialize then:
-/// connect without [`AvrBuilder::known`] in that case.
+/// connect without [`AvrBuilder::known`] in that case. [`Info::host`] and
+/// [`Info::absent`] are not serialized, so a deserialized value is not equal
+/// to [`Avr::info`]. Use [`Started::info_check`] or [`Avr::verify`] to find a
+/// change.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Info {
     /// Host that was given. An IPv6 address is without brackets.
-    /// Link-local IPv6 addresses with a zone are not supported.
+    /// Link-local IPv6 addresses with a zone are not supported. Not
+    /// serialized: empty after deserialization. [`AvrBuilder::connect`] sets
+    /// it to the host of the builder.
+    #[cfg_attr(feature = "serde", serde(skip))]
     pub host: String,
     /// Kind of HTTP interface of the receiver.
     pub receiver_type: ReceiverType,
@@ -442,8 +448,9 @@ pub struct Info {
     /// fill such a value, but [`Info::http_reads`] gives nothing for it.
     /// Empty unless [`AvrBuilder::absent`] or [`AvrBuilder::known`] gave
     /// them. [`Avr::set_absent`] changes it in [`Avr::info`] without a new
-    /// connect.
-    #[cfg_attr(feature = "serde", serde(default))]
+    /// connect. Not serialized: empty after deserialization. Store the set
+    /// on its own and pass it to [`AvrBuilder::absent`].
+    #[cfg_attr(feature = "serde", serde(skip))]
     pub absent: QuerySet,
 }
 

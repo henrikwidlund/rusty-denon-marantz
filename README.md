@@ -821,7 +821,8 @@ the receiver counts as another value too. If `start` fails with stored
 values, for example because the port is wrong, call `Avr::verify` or connect
 without them. If `AppCommand.xml` fails during the check with another answer
 than status 404, the check fails and reports no change. The `serde` feature
-makes `Info` serializable.
+makes `Info` serializable. It leaves out `Info::host`, which `connect` takes
+from the builder, and `Info::absent` (see [Telnet probe](#telnet-probe)).
 
 To find the stored receiver in a search, for example after its address
 changed, compare `stored.ids().same(found.ids())`. It compares the MAC
@@ -868,8 +869,8 @@ its text, so in rare cases a power line of another source counts too.
 
 Store `probe.absent_after(stored)`, where `stored` is the set of the earlier
 probes (empty at first): a value in `unknown` keeps what an earlier probe
-found. Pass it to `AvrBuilder::absent`, or store it in `Info::absent` for
-`AvrBuilder::known`. To use it on the running connection, pass it to
+found. Pass it to `AvrBuilder::absent`. Serde leaves `Info::absent` out, so
+store the set on its own. To use it on the running connection, pass it to
 `avr.set_absent`. Telnet queries and `Info` values made after that call use
 it. Queries that wait to be sent, and waits that run, keep the old set: call
 `telnet_refresh` after it if needed.
