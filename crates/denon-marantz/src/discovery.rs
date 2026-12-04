@@ -132,6 +132,7 @@ impl Default for DiscoveryConfig {
 
 /// A receiver that answered a search.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DiscoveredReceiver {
     /// Address of the receiver, for [`Avr::builder`](crate::Avr::builder).
     /// An IPv6 address is without brackets. A link-local IPv6 address comes
@@ -160,6 +161,24 @@ pub struct DiscoveredReceiver {
 }
 
 impl DiscoveredReceiver {
+    /// Makes a value by hand, for example for tests. Set the other fields
+    /// after the call.
+    ///
+    /// They start like this: [`TypeProof::Failed`] and `None` for the rest.
+    #[must_use]
+    pub fn new(host: impl Into<String>, brand: Brand, manufacturer: impl Into<String>) -> Self {
+        Self {
+            host: host.into(),
+            brand,
+            manufacturer: manufacturer.into(),
+            model_name: None,
+            friendly_name: None,
+            serial_number: None,
+            mac_address: None,
+            type_proof: TypeProof::Failed,
+        }
+    }
+
     /// The MAC address and the serial number, to compare receivers with
     /// [`ReceiverIds::same`].
     #[must_use]
@@ -514,15 +533,22 @@ mod tests {
 
     fn receiver(host: &str) -> DiscoveredReceiver {
         DiscoveredReceiver {
-            host: host.to_owned(),
-            brand: Brand::Denon,
-            manufacturer: "Denon".to_owned(),
-            model_name: None,
-            friendly_name: None,
-            serial_number: None,
-            mac_address: None,
             type_proof: TypeProof::Read,
+            ..DiscoveredReceiver::new(host, Brand::Denon, "Denon")
         }
+    }
+
+    #[test]
+    fn new_sets_the_given_values_and_no_proof() {
+        let r = DiscoveredReceiver::new("host", Brand::Marantz, "Marantz");
+        assert_eq!(r.host, "host");
+        assert_eq!(r.brand, Brand::Marantz);
+        assert_eq!(r.manufacturer, "Marantz");
+        assert_eq!(r.type_proof, TypeProof::Failed);
+        assert_eq!(r.model_name, None);
+        assert_eq!(r.friendly_name, None);
+        assert_eq!(r.serial_number, None);
+        assert_eq!(r.mac_address, None);
     }
 
     #[test]

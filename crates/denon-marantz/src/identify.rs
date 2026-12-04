@@ -33,7 +33,8 @@ pub enum TypeProof {
     /// old receivers. The type is [`ReceiverType::Avr`].
     OldModelPage,
     /// Nothing proves the type: the ports sent other answers or no answer.
-    /// The type is [`ReceiverType::Avr`], which can be wrong.
+    /// [`identify`] gives [`ReceiverType::Avr`] then, which can be wrong. A
+    /// value that is made by hand starts with this too.
     Failed,
 }
 

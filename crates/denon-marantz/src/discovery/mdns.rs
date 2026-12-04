@@ -394,14 +394,9 @@ mod tests {
 
     fn receiver(host: &str, name: &str) -> DiscoveredReceiver {
         DiscoveredReceiver {
-            host: host.to_owned(),
-            brand: Brand::Denon,
-            manufacturer: "Denon".to_owned(),
-            model_name: None,
             friendly_name: Some(name.to_owned()),
-            serial_number: None,
-            mac_address: None,
             type_proof: TypeProof::Read,
+            ..DiscoveredReceiver::new(host, Brand::Denon, "Denon")
         }
     }
 

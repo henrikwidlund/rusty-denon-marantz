@@ -12,7 +12,9 @@ use common::{
     assert_no_requests, avr_x_receiver, avr_x_receiver_with_info, invalid_pacing,
     receiver_with_blank_ids, ssdp_answer,
 };
-use denon_marantz::{DiscoveryConfig, Error, LocationPolicy, TypeProof, discover, discover_until};
+use denon_marantz::{
+    DiscoveredReceiver, DiscoveryConfig, Error, LocationPolicy, TypeProof, discover, discover_until,
+};
 use denon_marantz_proto::{Brand, ReceiverType};
 
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
@@ -280,4 +282,13 @@ async fn a_search_until_a_match_without_a_match_is_a_normal_search_with_its_erro
     only_bad.interfaces = Some(vec![Ipv4Addr::new(203, 0, 113, 1)]);
     let error = discover_until(&only_bad, |_| true).await.unwrap_err();
     assert!(error.is_network(), "{error:?}");
+}
+
+#[test]
+fn a_found_receiver_can_be_made_by_hand() {
+    let mut receiver = DiscoveredReceiver::new("host", Brand::Marantz, "Marantz");
+    receiver.model_name = Some("CINEMA 50".to_owned());
+    assert_eq!(receiver.host, "host");
+    assert_eq!(receiver.type_proof, TypeProof::Failed);
+    assert_eq!(receiver.model_name.as_deref(), Some("CINEMA 50"));
 }

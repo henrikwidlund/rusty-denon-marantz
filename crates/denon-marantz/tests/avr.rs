@@ -16,7 +16,7 @@ use common::{
     receiver_with_signal_answers, src, test_http_config, web_interface_with_pages,
 };
 use denon_marantz::{
-    Avr, Error, ListedQueries, PageStatus, Query, QuerySet, TypeProof, UpdateMethod,
+    Avr, Error, Info, ListedQueries, PageStatus, Query, QuerySet, TypeProof, UpdateMethod,
 };
 use denon_marantz_proto::{
     AutoStandby, Availability, Brand, DimmerMode, EcoMode, HdmiOutput, NetworkControl, Power,
@@ -1435,6 +1435,17 @@ async fn known_values_connect_without_a_request() {
 }
 
 #[tokio::test]
+async fn a_hand_made_info_connects() {
+    let mut info = Info::new("not used", ReceiverType::AvrX, ReceiverType::AvrX.port());
+    info.set_zone_count(Some(2));
+    info.friendly_name = "Made by hand".to_owned();
+    let avr = local_builder().known(info.clone()).connect().await.unwrap();
+    info.host = "127.0.0.1".to_owned();
+    assert_eq!(*avr.info(), info);
+    assert_eq!(avr.info().zones, [Zone::Main, Zone::Zone2]);
+}
+
+#[tokio::test]
 async fn known_values_keep_the_firmware_and_the_absent_values() {
     let fake = avr_x_receiver().await;
     let mut info = connect(&fake, ReceiverType::AvrX)
@@ -1495,8 +1506,7 @@ async fn verify_gives_the_values_that_changed() {
     let mut old = info.clone();
     old.friendly_name = "Old name".to_owned();
     old.quick_select_count = Some(9);
-    old.zones = vec![Zone::Main];
-    old.zone_count = Some(1);
+    old.set_zone_count(Some(1));
     old.host = "not used".to_owned();
     let avr = local_builder().known(old).connect().await.unwrap();
     // The host of the builder wins.
@@ -1504,7 +1514,8 @@ async fn verify_gives_the_values_that_changed() {
     // The result has the set of `set_absent`.
     let absent = QuerySet::EMPTY.with(Query::AudioDelay);
     avr.set_absent(absent);
-    let info = denon_marantz::Info { absent, ..info };
+    let mut info = info;
+    info.absent = absent;
     assert_eq!(avr.verify().await.unwrap(), Some(info));
 }
 
@@ -1576,11 +1587,11 @@ async fn info_survives_serde() {
         .clone();
     assert!(info.queries.is_some());
     let text = serde_json::to_string(&info).unwrap();
-    let back: denon_marantz::Info = serde_json::from_str(&text).unwrap();
+    let back: Info = serde_json::from_str(&text).unwrap();
     assert_eq!(back, info);
     // A stored value from a version with the field `hdmi_output_over_http`.
     let old = text.replacen('{', "{\"hdmi_output_over_http\":false,", 1);
-    let back: denon_marantz::Info = serde_json::from_str(&old).unwrap();
+    let back: Info = serde_json::from_str(&old).unwrap();
     assert_eq!(back, info);
     assert!(back.hdmi_output_over_http());
     // A stored value from a version without `firmware` and `absent`.
@@ -1588,15 +1599,11 @@ async fn info_survives_serde() {
     let fields = value.as_object_mut().unwrap();
     assert!(fields.remove("firmware").is_some());
     assert!(fields.remove("absent").is_some());
-    let back: denon_marantz::Info = serde_json::from_value(value).unwrap();
+    let back: Info = serde_json::from_value(value).unwrap();
     assert_eq!(info.firmware.as_deref(), Some("1.544.240"));
-    assert_eq!(
-        back,
-        denon_marantz::Info {
-            firmware: None,
-            ..info
-        }
-    );
+    let mut without = info;
+    without.firmware = None;
+    assert_eq!(back, without);
 }
 
 #[cfg(feature = "serde")]

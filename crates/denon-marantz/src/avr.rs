@@ -355,6 +355,7 @@ pub enum UpdateMethod {
 /// connect without [`AvrBuilder::known`] in that case.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Info {
     /// Host that was given. An IPv6 address is without brackets.
     /// Link-local IPv6 addresses with a zone are not supported.
@@ -409,7 +410,8 @@ pub struct Info {
     pub zones: Vec<Zone>,
     /// Number of zones that the device information lists. `None` if it does
     /// not say: [`Info::zones`] has the main zone only then, and the telnet
-    /// queries of all zones are sent.
+    /// queries of all zones are sent. [`Info::set_zone_count`] sets both
+    /// fields.
     pub zone_count: Option<u8>,
     /// The features that the device information lists. The state queries of
     /// a feature that it does not list are not sent at the start, with
@@ -447,6 +449,59 @@ pub struct Info {
 }
 
 impl Info {
+    /// Makes a value by hand, for example for [`AvrBuilder::known`] or for
+    /// tests. Set the other fields after the call.
+    ///
+    /// They start like this: [`TypeProof::Failed`],
+    /// [`UpdateMethod::StatusPages`] for [`ReceiverType::Avr`] and
+    /// [`UpdateMethod::AppCommand`] for the other types, [`Brand::Denon`], an
+    /// empty name, the main zone only, [`TunerInfo::Unknown`], default ranges,
+    /// no absent values and `None` or `false` for the rest. Set the zones
+    /// with [`Info::set_zone_count`]. [`ReceiverType::port`] gives the usual
+    /// port. [`Info::stable_id`] gives an error while the type proof is
+    /// [`TypeProof::Failed`].
+    #[must_use]
+    pub fn new(host: impl Into<String>, receiver_type: ReceiverType, port: u16) -> Self {
+        let update_method = if receiver_type == ReceiverType::Avr {
+            UpdateMethod::StatusPages
+        } else {
+            UpdateMethod::AppCommand
+        };
+        Self {
+            host: host.into(),
+            receiver_type,
+            port,
+            type_proof: TypeProof::Failed,
+            update_method,
+            brand: Brand::Denon,
+            manufacturer: None,
+            model_name: None,
+            serial_number: None,
+            friendly_name: String::new(),
+            comm_api_version: None,
+            mac_address: None,
+            dirac_live: false,
+            tuner: TunerInfo::Unknown,
+            quick_select_count: None,
+            queries: None,
+            zones: listed_zones(None),
+            zone_count: None,
+            features: None,
+            ranges: DeviceRanges::default(),
+            firmware: None,
+            absent: QuerySet::EMPTY,
+        }
+    }
+
+    /// Sets [`Info::zone_count`] and the matching [`Info::zones`]: the main
+    /// zone and the next zones up to the count. `None` and `0` give the main
+    /// zone only, a count above three gives all three zones. The count is
+    /// kept as given.
+    pub fn set_zone_count(&mut self, count: Option<u8>) {
+        self.zones = listed_zones(count);
+        self.zone_count = count;
+    }
+
     /// The MAC address and the serial number, to compare receivers with
     /// [`ReceiverIds::same`].
     #[must_use]
@@ -3096,7 +3151,8 @@ impl AvrBuilder {
     /// Uses the [`Info`] of an earlier connection, so that
     /// [`AvrBuilder::connect`] sends no request and commands can go out at
     /// once. The host of the builder replaces [`Info::host`]. The probes,
-    /// the description port and the brand are not used then.
+    /// the description port and the brand are not used then. [`Info::new`]
+    /// makes a value by hand.
     ///
     /// [`Avr::start`] checks the values first and gives the result in
     /// [`Started::info_check`]; [`Avr::verify`] checks them without a
@@ -3611,30 +3667,14 @@ fn listed_zones(count: Option<u8>) -> Vec<Zone> {
 /// information.
 #[cfg(test)]
 pub(crate) fn test_info(version: &str, brand: Brand, zones: Option<u8>) -> Info {
-    Info {
-        host: "receiver".into(),
-        receiver_type: ReceiverType::AvrX2016,
-        port: 8080,
+    let mut info = Info {
         type_proof: TypeProof::Read,
-        update_method: UpdateMethod::AppCommand,
         brand,
-        manufacturer: None,
-        model_name: None,
-        serial_number: None,
-        friendly_name: String::new(),
         comm_api_version: Some(version.into()),
-        mac_address: None,
-        dirac_live: false,
-        tuner: TunerInfo::Unknown,
-        quick_select_count: None,
-        queries: None,
-        zones: listed_zones(zones),
-        zone_count: zones,
-        features: None,
-        ranges: DeviceRanges::default(),
-        firmware: None,
-        absent: QuerySet::EMPTY,
-    }
+        ..Info::new("receiver", ReceiverType::AvrX2016, 8080)
+    };
+    info.set_zone_count(zones);
+    info
 }
 
 #[cfg(test)]
@@ -3645,6 +3685,69 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn new_info_has_the_given_values_and_the_main_zone() {
+        let info = Info::new("host", ReceiverType::AvrX, 80);
+        assert_eq!(info.host, "host");
+        assert_eq!(info.receiver_type, ReceiverType::AvrX);
+        assert_eq!(info.port, 80);
+        assert_eq!(info.type_proof, TypeProof::Failed);
+        assert_eq!(info.update_method, UpdateMethod::AppCommand);
+        assert_eq!(info.brand, Brand::Denon);
+        assert_eq!(info.zones, [Zone::Main]);
+        assert_eq!(info.zone_count, None);
+        assert_eq!(info.absent, QuerySet::EMPTY);
+        assert_eq!(info.serial_number, None);
+        assert_eq!(info.mac_address, None);
+        assert_eq!(info.manufacturer, None);
+        assert_eq!(info.model_name, None);
+        assert_eq!(info.friendly_name, "");
+        assert_eq!(info.comm_api_version, None);
+        assert!(!info.dirac_live);
+        assert_eq!(info.tuner, TunerInfo::Unknown);
+        assert_eq!(info.quick_select_count, None);
+        assert_eq!(info.queries, None);
+        assert_eq!(info.features, None);
+        assert_eq!(info.ranges, DeviceRanges::default());
+        assert_eq!(info.firmware, None);
+    }
+
+    #[test]
+    fn new_info_reads_status_pages_only_for_the_old_type() {
+        for receiver_type in [ReceiverType::AvrX, ReceiverType::AvrX2016] {
+            let info = Info::new("host", receiver_type, 80);
+            assert_eq!(info.update_method, UpdateMethod::AppCommand);
+        }
+        let old = Info::new("host", ReceiverType::Avr, 80);
+        assert_eq!(old.update_method, UpdateMethod::StatusPages);
+    }
+
+    #[test]
+    fn set_zone_count_sets_the_count_and_the_zones() {
+        let mut info = Info::new("host", ReceiverType::AvrX, 80);
+        info.set_zone_count(Some(3));
+        assert_eq!(info.zone_count, Some(3));
+        assert_eq!(info.zones, Zone::ALL);
+        info.set_zone_count(Some(2));
+        assert_eq!(info.zones, [Zone::Main, Zone::Zone2]);
+        // A count outside one to three is kept; the zones stay in range.
+        info.set_zone_count(Some(0));
+        assert_eq!(
+            (info.zone_count, info.zones.as_slice()),
+            (Some(0), &[Zone::Main][..])
+        );
+        info.set_zone_count(Some(9));
+        assert_eq!(
+            (info.zone_count, info.zones.as_slice()),
+            (Some(9), &Zone::ALL[..])
+        );
+        info.set_zone_count(None);
+        assert_eq!(
+            (info.zone_count, info.zones.as_slice()),
+            (None, &[Zone::Main][..])
+        );
+    }
 
     #[test]
     fn tuner_bands_come_from_band_frequency_or_mode() {
@@ -3960,12 +4063,10 @@ mod tests {
         assert!(!delay.readable_over_http(Query::AutoLipSyncAls));
         assert!(delay.readable_over_http(Query::AutoLipSync));
         let mut three = info.clone();
-        three.zones = Zone::ALL.to_vec();
-        three.zone_count = Some(3);
+        three.set_zone_count(Some(3));
         assert!(three.readable_over_http(Query::Zone3Bass));
         let mut no_count = info.clone();
-        no_count.zones = vec![Zone::Main];
-        no_count.zone_count = None;
+        no_count.set_zone_count(None);
         assert!(no_count.offers(Query::Zone2Power));
         assert!(!no_count.readable_over_http(Query::Zone2Power));
         info.update_method = UpdateMethod::StatusPages;
