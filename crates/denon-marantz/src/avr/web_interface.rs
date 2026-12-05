@@ -88,13 +88,13 @@ const PAGE_COUNT: usize = 11
 const _: () = assert!(PAGE_COUNT <= u64::BITS as usize);
 
 /// A set of web interface pages, named by their paths, for example
-/// [`VIDEO_SIGNAL_PATH`]. See [`MissingSources::web_pages`].
+/// [`VIDEO_SIGNAL_PATH`]. See [`MissingSources::all_web_pages`].
 ///
 /// The `serde` feature adds `Serialize` and `Deserialize`: the set is a list
 /// of paths. A path that the library does not read with a second try, for
 /// example the channel level page, is ignored. Combine two sets with `|`.
 ///
-/// [`MissingSources::web_pages`]: crate::MissingSources::web_pages
+/// [`MissingSources::all_web_pages`]: crate::MissingSources::all_web_pages
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct WebPages(u64);
 

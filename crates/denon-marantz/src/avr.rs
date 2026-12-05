@@ -769,7 +769,7 @@ impl Info {
     /// [`Avr::refresh_signal_pages`] ([`HttpReads::SIGNAL_PAGES`]) reads
     /// `AppCommand0300.xml` first, then the video page, and the channels page
     /// when `AppCommand0300.xml` does not give the channels, in this answer or
-    /// at the last start. A page in [`MissingSources::web_pages`] is not
+    /// at the last start. A page in [`MissingSources::all_web_pages`] is not
     /// asked again. The start reads the two pages only if
     /// [`StartOptions::signal_pages`](crate::StartOptions::signal_pages) is
     /// on. A value stays unknown if the receiver has no such page: the start
@@ -831,9 +831,9 @@ impl Info {
         // The pages are read with any update method.
         let page = match part {
             Some(SignalPart::Video | SignalPart::Colorimetry) => {
-                !missing.web_pages.contains(VIDEO_SIGNAL_PATH)
+                !missing.all_web_pages().contains(VIDEO_SIGNAL_PATH)
             }
-            Some(SignalPart::Channels) => !missing.web_pages.contains(AUDIO_CHANNELS_PATH),
+            Some(SignalPart::Channels) => !missing.all_web_pages().contains(AUDIO_CHANNELS_PATH),
             _ => false,
         };
         let settings = appcommand
@@ -939,13 +939,29 @@ pub struct MissingSources {
     /// it, or a request with it failed and a request without it was
     /// answered.
     pub tone_control: bool,
-    /// Pages of the web interface that the receiver does not have. A read
-    /// adds a page that answers 404, or that answers a server error (HTTP
-    /// 500) to both tries of one read while the [`Avr`] has never read it.
-    /// Only pages that are read with a second try can be added: the channel
-    /// level page is never added. These pages are not asked again and give
-    /// [`SkipReason::Missing`](crate::SkipReason::Missing).
+    /// Pages of the web interface that answered 404. A stored value from
+    /// a version without [`MissingSources::web_pages_failed`] loads into
+    /// this field. See [`MissingSources::all_web_pages`].
     pub web_pages: WebPages,
+    /// Pages of the web interface that answered a server error (HTTP 500)
+    /// to both tries of one read while the [`Avr`] had never read them. A
+    /// busy receiver can do this too, so a caller can choose to store these
+    /// pages only after more than one connect. See
+    /// [`MissingSources::all_web_pages`].
+    pub web_pages_failed: WebPages,
+}
+
+impl MissingSources {
+    /// The pages of the web interface that are not asked:
+    /// [`MissingSources::web_pages`] and
+    /// [`MissingSources::web_pages_failed`]. A read adds a page to one of
+    /// them. Only pages that are read with a second try can be added: the
+    /// channel level page is never added. A page in this set gives
+    /// [`SkipReason::Missing`](crate::SkipReason::Missing).
+    #[must_use]
+    pub const fn all_web_pages(&self) -> WebPages {
+        self.web_pages.union(self.web_pages_failed)
+    }
 }
 
 impl std::ops::BitOr for MissingSources {
@@ -956,11 +972,13 @@ impl std::ops::BitOr for MissingSources {
             appcommand0300,
             tone_control,
             web_pages,
+            web_pages_failed,
         } = self;
         Self {
             appcommand0300: appcommand0300 | other.appcommand0300,
             tone_control: tone_control | other.tone_control,
             web_pages: web_pages | other.web_pages,
+            web_pages_failed: web_pages_failed | other.web_pages_failed,
         }
     }
 }
@@ -1150,6 +1168,8 @@ struct Missing {
     tone_control_optional: bool,
     /// The bits of [`MissingSources::web_pages`].
     web_pages: AtomicU64,
+    /// The bits of [`MissingSources::web_pages_failed`].
+    web_pages_failed: AtomicU64,
     /// The bits of the web interface pages that this [`Avr`] read.
     read_pages: AtomicU64,
 }
@@ -1173,6 +1193,7 @@ impl Missing {
             ),
             tone_control_optional: queries.is_none() && receiver_type == ReceiverType::AvrX,
             web_pages: AtomicU64::new(stored.web_pages.bits()),
+            web_pages_failed: AtomicU64::new(stored.web_pages_failed.bits()),
             read_pages: AtomicU64::new(0),
         }
     }
@@ -1182,18 +1203,27 @@ impl Missing {
         MissingSources {
             appcommand0300: self.appcommand0300.load(Ordering::Relaxed),
             tone_control: self.tone_control.load(Ordering::Relaxed),
-            web_pages: self.web_pages(),
+            web_pages: WebPages::from_bits(self.web_pages.load(Ordering::Relaxed)),
+            web_pages_failed: WebPages::from_bits(self.web_pages_failed.load(Ordering::Relaxed)),
         }
     }
 
-    /// The pages of the web interface that are missing now.
-    fn web_pages(&self) -> WebPages {
-        WebPages::from_bits(self.web_pages.load(Ordering::Relaxed))
+    /// The pages of the web interface that are not asked.
+    fn all_web_pages(&self) -> WebPages {
+        WebPages::from_bits(
+            self.web_pages.load(Ordering::Relaxed) | self.web_pages_failed.load(Ordering::Relaxed),
+        )
     }
 
-    /// Adds `pages` to the missing pages.
-    fn add_web_pages(&self, pages: WebPages) {
-        self.web_pages.fetch_or(pages.bits(), Ordering::Relaxed);
+    /// Adds `pages` to the pages that answered 404, or to the pages that
+    /// failed with 500 if `failed` is true.
+    fn add_web_pages(&self, pages: WebPages, failed: bool) {
+        let set = if failed {
+            &self.web_pages_failed
+        } else {
+            &self.web_pages
+        };
+        set.fetch_or(pages.bits(), Ordering::Relaxed);
     }
 
     /// Notes that `pages` were read.
@@ -1299,7 +1329,7 @@ impl Avr {
 
     /// The HTTP sources that the receiver does not have:
     /// `AppCommand0300.xml` after it answered 404, tone control after a read
-    /// dropped it, and the pages of [`MissingSources::web_pages`]. These
+    /// dropped it, and the pages of [`MissingSources::all_web_pages`]. These
     /// sources are not asked again while this [`Avr`] lives.
     ///
     /// Before a read tried a source, it counts as there, unless
@@ -1962,7 +1992,8 @@ impl Avr {
     /// with HTTP. A page that fails with a server error or an unreadable
     /// answer is asked for once more: the receiver does this at random,
     /// about once in 90 requests, and answers the second time. Adds the page
-    /// to the missing pages by the rule of [`MissingSources::web_pages`].
+    /// to the missing pages by the rules of [`MissingSources::web_pages`] and
+    /// [`MissingSources::web_pages_failed`].
     async fn read_web_interface<T>(
         &self,
         path: &str,
@@ -1971,7 +2002,7 @@ impl Avr {
     ) -> Result<PageStatus, Error> {
         let page = WebPages::of(path);
         debug_assert!(!page.is_empty(), "{path} is not in the list of WebPages");
-        if self.missing.web_pages().intersects(page) {
+        if self.missing.all_web_pages().intersects(page) {
             return Ok(PageStatus::Skipped(SkipReason::Missing));
         }
         let client = self.web_interface().await?;
@@ -1985,13 +2016,12 @@ impl Avr {
             self.missing.add_read_pages(page);
         }
         // A page that was read once gives 500 twice only at random.
-        let missing = status == PageStatus::NotFound
-            || (first == PageStatus::Refused(500)
-                && status == PageStatus::Refused(500)
-                && !self.missing.read_pages().intersects(page));
-        if missing && !page.is_empty() {
+        let failed = first == PageStatus::Refused(500)
+            && status == PageStatus::Refused(500)
+            && !self.missing.read_pages().intersects(page);
+        if (failed || status == PageStatus::NotFound) && !page.is_empty() {
             tracing::debug!(host = %self.info().host, path, ?status, "web interface page missing, not asked again");
-            self.missing.add_web_pages(page);
+            self.missing.add_web_pages(page, failed);
         }
         Ok(status)
     }
@@ -3321,7 +3351,7 @@ impl AvrBuilder {
     /// missing source. When [`Started::info_check`] or [`Avr::verify`]
     /// gives changed values, drop the stored value and connect without
     /// this. Drop it also when the web interface port changes, because
-    /// [`MissingSources::web_pages`] is for one port.
+    /// [`MissingSources::all_web_pages`] is for one port.
     #[must_use]
     pub const fn missing(mut self, missing: MissingSources) -> Self {
         self.missing = missing;

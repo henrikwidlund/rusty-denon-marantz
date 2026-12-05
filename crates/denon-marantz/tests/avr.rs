@@ -16,7 +16,7 @@ use common::{
     receiver_with_signal_answers, src, test_http_config, web_interface_with_pages,
 };
 use denon_marantz::{
-    Avr, Error, Info, ListedQueries, PageStatus, Query, QuerySet, TypeProof, UpdateMethod,
+    Avr, Error, Info, ListedQueries, PageStatus, Query, QuerySet, TypeProof, UpdateMethod, WebPages,
 };
 use denon_marantz_proto::{
     AutoStandby, Availability, BASS_PATH, Brand, CHANNEL_LEVELS_PATH, CROSSOVERS_PATH,
@@ -744,7 +744,7 @@ async fn the_probe_asks_all_ports_at_the_same_time() {
 
 #[test]
 fn missing_sources_combine_their_web_pages() {
-    use denon_marantz::{MissingSources, WebPages};
+    use denon_marantz::MissingSources;
 
     let video = WebPages::of(denon_marantz_proto::VIDEO_SIGNAL_PATH);
     let bass = WebPages::of(BASS_PATH);
@@ -755,11 +755,17 @@ fn missing_sources_combine_their_web_pages() {
     let other = MissingSources {
         tone_control: true,
         web_pages: bass,
+        web_pages_failed: WebPages::of(CROSSOVERS_PATH),
         ..MissingSources::default()
     };
     let both = one | other;
     assert!(both.tone_control);
     assert_eq!(both.web_pages, video | bass);
+    assert_eq!(both.web_pages_failed, WebPages::of(CROSSOVERS_PATH));
+    assert_eq!(
+        both.all_web_pages(),
+        video | bass | WebPages::of(CROSSOVERS_PATH)
+    );
     assert!(both.web_pages.intersects(bass));
     assert!(!video.intersects(bass));
 }
@@ -870,10 +876,11 @@ async fn a_page_with_a_server_error_on_both_tries_is_not_asked_again() {
     assert_eq!(result.distances, PageStatus::Read);
     assert_eq!(result.crossovers, PageStatus::Refused(500));
     assert_eq!(result.bass, PageStatus::NotFound);
-    let missing = avr.missing_sources().web_pages;
-    assert!(!missing.contains(DISTANCES_PATH));
-    assert!(missing.contains(CROSSOVERS_PATH));
-    assert!(missing.contains(BASS_PATH));
+    let missing = avr.missing_sources();
+    assert!(!missing.all_web_pages().contains(DISTANCES_PATH));
+    assert_eq!(missing.web_pages_failed, WebPages::of(CROSSOVERS_PATH));
+    assert!(missing.web_pages.contains(BASS_PATH));
+    assert!(!missing.web_pages.contains(CROSSOVERS_PATH));
     let result = avr.update_speaker_details().await.unwrap();
     assert_eq!(result.distances, PageStatus::Read);
     assert_eq!(result.crossovers, PageStatus::Skipped(SkipReason::Missing));
@@ -913,6 +920,7 @@ async fn avr_with_distances_replies(replies: Vec<Reply>) -> (Fake, Fake, Avr) {
 #[tokio::test]
 async fn which_answers_of_two_tries_mark_a_page_missing() {
     let unreadable = || Reply::Body(b"x".to_vec());
+    // The second value is true if the page is in `web_pages` (404).
     for (replies, missing) in [
         (vec![Reply::Status(500), Reply::Status(404)], true),
         (vec![Reply::Status(500), unreadable()], false),
@@ -922,8 +930,9 @@ async fn which_answers_of_two_tries_mark_a_page_missing() {
         let label = format!("{replies:?}");
         let (_receiver, web, avr) = avr_with_distances_replies(replies).await;
         avr.update_speaker_details().await.unwrap();
-        let found = avr.missing_sources().web_pages.contains(DISTANCES_PATH);
-        assert_eq!(found, missing, "{label}");
+        let found = avr.missing_sources();
+        assert_eq!(found.web_pages.contains(DISTANCES_PATH), missing, "{label}");
+        assert_eq!(found.web_pages_failed, WebPages::EMPTY, "{label}");
         // The channel level page gives 500 and is asked again.
         let again = avr.update_speaker_details().await.unwrap();
         assert_eq!(again.channel_levels, PageStatus::Refused(500));
@@ -948,7 +957,11 @@ async fn a_page_that_was_read_is_not_marked_after_a_server_error_on_both_tries()
         avr.update_speaker_details().await.unwrap().distances,
         PageStatus::Refused(500)
     );
-    assert!(!avr.missing_sources().web_pages.contains(DISTANCES_PATH));
+    assert!(
+        !avr.missing_sources()
+            .all_web_pages()
+            .contains(DISTANCES_PATH)
+    );
     assert_eq!(
         avr.update_speaker_details().await.unwrap().distances,
         PageStatus::Read
@@ -958,9 +971,7 @@ async fn a_page_that_was_read_is_not_marked_after_a_server_error_on_both_tries()
 
 /// An `Avr` with stored values and these stored missing pages, for a web
 /// interface that answers 404 and that the probe finds.
-async fn avr_with_stored_missing(path: &str) -> (Fake, Fake, Avr) {
-    use denon_marantz::{MissingSources, WebPages};
-
+async fn avr_with_stored_missing(missing: denon_marantz::MissingSources) -> (Fake, Fake, Avr) {
     let receiver = avr_x_receiver().await;
     let info = common::stored_info(&receiver, ReceiverType::AvrX).await;
     let web_interface = Fake::start(|_| Reply::Status(404)).await;
@@ -968,10 +979,7 @@ async fn avr_with_stored_missing(path: &str) -> (Fake, Fake, Avr) {
         .web_interface_probe_ports(&[web_interface.port])
         .web_interface_config(test_http_config())
         .known(info)
-        .missing(MissingSources {
-            web_pages: WebPages::of(path),
-            ..MissingSources::default()
-        })
+        .missing(missing)
         .connect()
         .await
         .unwrap();
@@ -980,10 +988,13 @@ async fn avr_with_stored_missing(path: &str) -> (Fake, Fake, Avr) {
 
 #[tokio::test]
 async fn stored_missing_pages_are_not_asked() {
-    use denon_marantz::SkipReason;
+    use denon_marantz::{MissingSources, SkipReason};
 
-    let (_receiver, web_interface, avr) =
-        avr_with_stored_missing(SettingsGroup::Audio.path()).await;
+    let (_receiver, web_interface, avr) = avr_with_stored_missing(MissingSources {
+        web_pages: WebPages::of(SettingsGroup::Audio.path()),
+        ..MissingSources::default()
+    })
+    .await;
     let result = avr.update_settings_availability().await.unwrap();
     let audio = result
         .pages
@@ -1001,10 +1012,15 @@ async fn stored_missing_pages_are_not_asked() {
 
 #[tokio::test]
 async fn a_read_of_missing_pages_only_sends_no_request() {
-    use denon_marantz::SkipReason;
+    use denon_marantz::{MissingSources, SkipReason};
     use denon_marantz_proto::SYSTEM_SETTINGS_PATH;
 
-    let (_receiver, web_interface, avr) = avr_with_stored_missing(SYSTEM_SETTINGS_PATH).await;
+    // Pages that failed with 500 are not asked either.
+    let (_receiver, web_interface, avr) = avr_with_stored_missing(MissingSources {
+        web_pages_failed: WebPages::of(SYSTEM_SETTINGS_PATH),
+        ..MissingSources::default()
+    })
+    .await;
     assert_eq!(
         avr.update_system_settings().await.unwrap(),
         PageStatus::Skipped(SkipReason::Missing)
@@ -2099,22 +2115,23 @@ async fn info_survives_serde() {
 #[cfg(feature = "serde")]
 #[test]
 fn missing_sources_survive_serde() {
-    use denon_marantz::{MissingSources, WebPages};
+    use denon_marantz::MissingSources;
     use denon_marantz_proto::{AUDIO_CHANNELS_PATH, VIDEO_SIGNAL_PATH};
     let missing = MissingSources {
         appcommand0300: true,
-        web_pages: WebPages::of(VIDEO_SIGNAL_PATH) | WebPages::of(AUDIO_CHANNELS_PATH),
+        web_pages: WebPages::of(VIDEO_SIGNAL_PATH),
+        web_pages_failed: WebPages::of(AUDIO_CHANNELS_PATH),
         ..MissingSources::default()
     };
     let text = serde_json::to_string(&missing).unwrap();
     assert_eq!(
         text,
-        r#"{"appcommand0300":true,"tone_control":false,"web_pages":["/ajax/info/get_config?type=3","/ajax/info/get_config?type=2"]}"#
+        r#"{"appcommand0300":true,"tone_control":false,"web_pages":["/ajax/info/get_config?type=3"],"web_pages_failed":["/ajax/info/get_config?type=2"]}"#
     );
     let back: MissingSources = serde_json::from_str(&text).unwrap();
     assert_eq!(back, missing);
-    // A stored value without some fields loads, with false for them. A path
-    // that the library does not read is ignored.
+    // A stored value without some fields loads, with false or empty for
+    // them. A path that the library does not read is ignored.
     let back: MissingSources =
         serde_json::from_str(r#"{"web_pages":["/ajax/info/get_config?type=3","/other"]}"#).unwrap();
     assert_eq!(

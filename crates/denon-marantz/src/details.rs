@@ -19,7 +19,7 @@ pub enum SkipReason {
     /// asked.
     AlreadyRead,
     /// The receiver does not have the page: it is in
-    /// [`MissingSources::web_pages`](crate::MissingSources::web_pages).
+    /// [`MissingSources::all_web_pages`](crate::MissingSources::all_web_pages).
     Missing,
 }
 
@@ -36,7 +36,7 @@ pub enum PageStatus {
     /// The receiver refused the page with this HTTP status. A receiver with a
     /// Dirac ART filter answers the channel level page with 500. A page that
     /// gives 500 can be missing, see
-    /// [`MissingSources::web_pages`](crate::MissingSources::web_pages).
+    /// [`MissingSources::all_web_pages`](crate::MissingSources::all_web_pages).
     Refused(u16),
     /// The receiver did not answer in time.
     NoAnswer,

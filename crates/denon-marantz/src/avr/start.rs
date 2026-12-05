@@ -836,8 +836,8 @@ impl Avr {
     /// Call this to see the signal now, or on a timer if the receiver sends
     /// neither changes nor hints. To read the pages also while telnet is
     /// open, call [`Avr::refresh_signal_pages`]. A page in
-    /// [`MissingSources::web_pages`](crate::MissingSources::web_pages) is not
-    /// asked again.
+    /// [`MissingSources::all_web_pages`](crate::MissingSources::all_web_pages)
+    /// is not asked again.
     ///
     /// # Errors
     ///
@@ -871,7 +871,8 @@ impl Avr {
     /// changed the signal and the receiver reports BT.2020 on telnet.
     ///
     /// Use it to read pages that failed before, for example at the start. A
-    /// page in [`MissingSources::web_pages`](crate::MissingSources::web_pages)
+    /// page in
+    /// [`MissingSources::all_web_pages`](crate::MissingSources::all_web_pages)
     /// is not asked again. Auto low latency mode and quick frame transport
     /// come only from the video signal page. For the signal now, call
     /// [`Avr::refresh_signal`].

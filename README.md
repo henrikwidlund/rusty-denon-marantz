@@ -279,7 +279,7 @@ If the port is not known, the first read finds it and sets
 store `avr.info()` again after the first read of the web interface (for
 example the start) if it changed. `AvrBuilder::web_interface_port` sets the
 port. A page that the receiver does not have is not asked again, see
-`MissingSources::web_pages`:
+`MissingSources::all_web_pages`:
 
 ```rust,no_run
 async fn read_pages(avr: &denon_marantz::Avr) -> Result<(), denon_marantz::Error> {
@@ -844,7 +844,7 @@ serial number, so store the kind too, or store it with the `serde` feature.
 Find the stored id again with `stable_id.same(found.ids())`.
 
 `avr.missing_sources()` tells which HTTP sources the receiver does not have,
-for example a web interface page (`MissingSources::web_pages`). Store it
+for example a web interface page (`MissingSources::all_web_pages`). Store it
 with `Info` and pass it to `AvrBuilder::missing`. Then a new `Avr` does not
 ask them again, and `http_reads` gives the same result from the start.
 
@@ -854,6 +854,9 @@ ask them again, and `http_reads` gives the same result from the start.
   values (see `AvrBuilder::missing`).
 - The library never removes a missing source. To find the sources again,
   connect without the stored `MissingSources`.
+- `web_pages` has the pages that answered 404, `web_pages_failed` the pages
+  that answered HTTP 500 to both tries. A busy receiver can do this too, see
+  `MissingSources::web_pages_failed`.
 
 ### Telnet probe
 

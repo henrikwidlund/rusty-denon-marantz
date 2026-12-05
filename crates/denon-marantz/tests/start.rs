@@ -2195,7 +2195,9 @@ async fn a_video_page_that_fails_with_500_twice_is_not_asked_again() {
     let video = web.count_path(VIDEO_SIGNAL_PATH);
     // One more try after the first 500.
     assert_eq!(video, 2);
-    assert!(avr.missing_sources().web_pages.contains(VIDEO_SIGNAL_PATH));
+    let missing = avr.missing_sources();
+    assert_eq!(missing.web_pages_failed, WebPages::of(VIDEO_SIGNAL_PATH));
+    assert_eq!(missing.web_pages, WebPages::EMPTY);
     assert_eq!(avr.http_reads(Query::HdrFormat), HttpReads::EMPTY);
 }
 
