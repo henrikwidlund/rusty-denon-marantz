@@ -24,7 +24,7 @@ use denon_marantz::{
     TelnetConfig, TelnetEvent, TelnetStatus, Toggle, ToneBlocker,
 };
 use denon_marantz_proto::telnet::{
-    Event, EventZone, MAX_LINE_LEN, group_queries, is_query_line, state_queries,
+    Event, EventZone, MAX_LINE_LEN, SignalMisses, group_queries, is_query_line, state_queries,
 };
 use denon_marantz_proto::{
     AUDIO_CHANNELS_PATH, AudioRestorer, AudysseyDsx, Auro3dMode, AuroMatic3dPreset, AutoStandby,
@@ -5015,7 +5015,16 @@ async fn probe_needs_an_open_connection() {
 
 #[tokio::test]
 async fn probe_sorts_the_silent_queries_by_their_conditions() {
-    static SILENT: [&str; 5] = ["PSDELAY ?", "Z2PSBAS ?", "SSINFSIGRES ?", "PSRSZ ?", "CV?"];
+    static SILENT: [&str; 6] = [
+        "PSDELAY ?",
+        "Z2PSBAS ?",
+        "SSINFSIGRES ?",
+        // Not in the video reads of a signal hint, so it is not written again
+        // after the power query.
+        "SSINFSIGECI ?",
+        "PSRSZ ?",
+        "CV?",
+    ];
     let telnet = FakeTelnet::start().await;
     let avr = stereo_probe_avr(&telnet).await;
     let (probe, before) = run_probe(&telnet, &avr, &SILENT).await;
@@ -5030,6 +5039,7 @@ async fn probe_sorts_the_silent_queries_by_their_conditions() {
         Query::AudioDelay,
         Query::Zone2Bass,
         Query::VideoResolution,
+        Query::ExtendedColorimetry,
         Query::RoomSize,
         Query::ChannelVolume,
         Query::Mute,
@@ -5038,7 +5048,13 @@ async fn probe_sorts_the_silent_queries_by_their_conditions() {
     }
     assert_eq!(
         probe.absent,
-        [Query::AudioDelay, Query::Zone2Bass].into_iter().collect()
+        [
+            Query::AudioDelay,
+            Query::Zone2Bass,
+            Query::ExtendedColorimetry,
+        ]
+        .into_iter()
+        .collect()
     );
     assert_eq!(
         probe.unknown,
@@ -5174,4 +5190,159 @@ async fn is_telnet_connected_follows_the_connection() {
     assert!(avr.is_telnet_connected());
     avr.telnet_disconnect().await;
     assert!(!avr.is_telnet_connected());
+}
+
+/// [`TelnetConfig::answer_quiet`] for the tests that use
+/// [`optional_signal_round`]. The answer to `ZM?` must come in this time, else
+/// the other queries count as not answered without the proof.
+const ROUND_QUIET: Duration = Duration::from_secs(1);
+
+/// Asks the values of [`Query::is_optional_signal`] and two values that can
+/// never be marked absent, then `ZM?`, and answers only `ZM?`: the receiver
+/// handled the other queries without an answer.
+async fn optional_signal_round(avr: &Avr, telnet: &FakeTelnet) {
+    let before = telnet.count_sent("ZM?");
+    avr.telnet_ask(&[
+        Query::HdrFormat.into(),
+        Query::MaxFrl.into(),
+        Query::ExtendedColorimetry.into(),
+        Query::PixelDepth.into(),
+        Query::DigitalCodec.into(),
+        Ask::Raw("ZM?"),
+    ])
+    .await
+    .unwrap();
+    wait_until("the round", || telnet.count_sent("ZM?") > before).await;
+    telnet.send(b"ZMON\r");
+    avr.telnet_sync().await.unwrap();
+}
+
+/// The values of [`Query::is_optional_signal`].
+const fn optional_signal() -> QuerySet {
+    QuerySet::EMPTY
+        .with(Query::HdrFormat)
+        .with(Query::MaxFrl)
+        .with(Query::ExtendedColorimetry)
+}
+
+#[tokio::test]
+async fn optional_signal_values_are_absent_after_misses_in_a_row() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, ROUND_QUIET).await;
+    avr.telnet_sync().await.unwrap();
+    let watch = avr.watch_absent();
+    for _ in 1..SignalMisses::LIMIT {
+        optional_signal_round(&avr, &telnet).await;
+    }
+    assert!(avr.info().absent.is_empty());
+    optional_signal_round(&avr, &telnet).await;
+    assert_eq!(avr.info().absent, optional_signal());
+    assert_eq!(*watch.borrow(), optional_signal());
+    assert!(!avr.info().offers(Query::HdrFormat));
+    // A value that is absent is not asked with its group.
+    let hdr = telnet.count_sent("SSINFSIGHDR ?");
+    avr.telnet_refresh_group(QueryGroup::Signal).await.unwrap();
+    avr.telnet_sync().await.unwrap();
+    assert_eq!(telnet.count_sent("SSINFSIGHDR ?"), hdr);
+    assert!(telnet.count_sent("SSINFSIGPIX ?") > SignalMisses::LIMIT.into());
+    // A line of the value shows that the receiver has it.
+    telnet.send(b"SSINFSIGHDR I---\r");
+    wait_until("the HDR line", || {
+        !avr.info().absent.contains(Query::HdrFormat)
+    })
+    .await;
+    assert_eq!(
+        *watch.borrow(),
+        QuerySet::EMPTY
+            .with(Query::MaxFrl)
+            .with(Query::ExtendedColorimetry)
+    );
+}
+
+#[tokio::test]
+async fn a_value_that_set_absent_removes_comes_back_with_the_next_miss() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, ROUND_QUIET).await;
+    avr.telnet_sync().await.unwrap();
+    for _ in 0..SignalMisses::LIMIT {
+        optional_signal_round(&avr, &telnet).await;
+    }
+    assert_eq!(avr.info().absent, optional_signal());
+    avr.set_absent(QuerySet::EMPTY);
+    optional_signal_round(&avr, &telnet).await;
+    assert_eq!(avr.info().absent, optional_signal());
+}
+
+#[tokio::test]
+async fn a_line_starts_the_count_of_misses_again() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, ROUND_QUIET).await;
+    avr.telnet_sync().await.unwrap();
+    for _ in 1..SignalMisses::LIMIT {
+        optional_signal_round(&avr, &telnet).await;
+    }
+    // The answer to `ZM?` comes after the line, so the line is read before
+    // the next round.
+    let power = telnet.count_sent("ZM?");
+    avr.telnet_ask(&[Ask::Raw("ZM?")]).await.unwrap();
+    wait_until("the power query", || telnet.count_sent("ZM?") > power).await;
+    telnet.send(b"SSINFSIGHDR I---\rSSINFSIGHDR O---\rZMON\r");
+    avr.telnet_sync().await.unwrap();
+    optional_signal_round(&avr, &telnet).await;
+    let without_hdr = QuerySet::EMPTY
+        .with(Query::MaxFrl)
+        .with(Query::ExtendedColorimetry);
+    wait_until("the other values", || avr.info().absent == without_hdr).await;
+    for _ in 1..SignalMisses::LIMIT {
+        optional_signal_round(&avr, &telnet).await;
+    }
+    assert_eq!(avr.info().absent, optional_signal());
+}
+
+#[tokio::test]
+async fn misses_count_over_a_reconnect() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, ROUND_QUIET).await;
+    avr.telnet_sync().await.unwrap();
+    for _ in 1..SignalMisses::LIMIT {
+        optional_signal_round(&avr, &telnet).await;
+    }
+    telnet.close();
+    wait_until("the second connection", || telnet.connections() == 2).await;
+    wait_until("the connection", || avr.is_telnet_connected()).await;
+    avr.telnet_sync().await.unwrap();
+    optional_signal_round(&avr, &telnet).await;
+    assert_eq!(avr.info().absent, optional_signal());
+}
+
+#[tokio::test]
+async fn misses_without_a_later_answer_do_not_count() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, ROUND_QUIET).await;
+    avr.telnet_sync().await.unwrap();
+    // The main zone is on, so only the missing proof stops the count.
+    telnet.send(b"ZMON\r");
+    wait_for_main_power(&avr, Power::On).await;
+    for round in 1..=SignalMisses::LIMIT + 1 {
+        avr.telnet_ask(&[Query::HdrFormat.into()]).await.unwrap();
+        wait_until("the query", || {
+            telnet.count_sent("SSINFSIGHDR ?") == usize::from(round)
+        })
+        .await;
+        avr.telnet_sync().await.unwrap();
+    }
+    assert!(avr.info().absent.is_empty());
+}
+
+#[tokio::test]
+async fn set_absent_is_seen_by_watch_absent() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_without_queries(&telnet).await;
+    let mut watch = avr.watch_absent();
+    let absent = QuerySet::EMPTY.with(Query::Subwoofer);
+    avr.set_absent(absent);
+    assert!(watch.has_changed().unwrap());
+    assert_eq!(*watch.borrow_and_update(), absent);
+    avr.set_absent(absent);
+    assert!(!watch.has_changed().unwrap());
 }

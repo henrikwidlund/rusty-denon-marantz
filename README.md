@@ -889,21 +889,29 @@ the answers is not proven (see `Probe::complete`): probe again then, with a
 larger limit after a time limit. The answer to the last query is matched by
 its text, so in rare cases a power line of another source counts too.
 
-Store `probe.absent_after(stored)`, where `stored` is the set of the earlier
-probes (empty at first): a value in `unknown` keeps what an earlier probe
-found. Pass it to `AvrBuilder::absent`. Serde leaves `Info::absent` out, so
-store the set on its own. To use it on the running connection, pass it to
-`avr.set_absent`. Telnet queries and `Info` values made after that call use
-it. Queries that wait to be sent, and waits that run, keep the old set: call
-`telnet_refresh` after it if needed.
+Store `probe.absent_after(stored)`, where `stored` is the stored set (empty
+at first; it also has the values that the telnet connection added, see
+below), for example `avr.info().absent`: a value in `unknown` keeps what an
+earlier probe found. Pass it to `AvrBuilder::absent`. Serde leaves
+`Info::absent` out, so store the set on its own. To use it on the running
+connection, pass it to `avr.set_absent`. Telnet queries and `Info` values
+made after that call use it. Queries that wait to be sent, and waits that
+run, keep the old set: call `telnet_refresh` after it if needed.
 
 After a connect with the set, or after `set_absent` (read `avr.info()` again
 after it), `Info::offers`, `Info::offers_line` and `Info::offers_command` are
 false for these values, so a caller can hide their controls, and telnet does
 not ask them. `Avr::send` does not check this. An absent `Z2?` or `Z3?` does
 this for all values of that zone. HTTP reads still fill them, but
-`Info::http_reads` gives nothing for them. Some signal queries are sent
-anyway, but a probe never puts signal values in `absent`.
+`Info::http_reads` gives nothing for them. Of the signal values, the probe
+adds only HDR, the FRL rate and the extended colorimetry
+(`Query::is_optional_signal`): a receiver that has them answers also without
+a signal.
+
+The telnet connection also adds these three values to `Info::absent` by
+itself, and removes them when a line of the value comes. See
+`Avr::watch_absent` for the rule. Store the set again when the watch
+changes.
 
 `avr.firmware()` gives the firmware from each source: the HEOS player
 version and the firmware in the device description. A connect with
@@ -982,8 +990,9 @@ does not send it, because HTTP gives the power. Some queries are not sent:
   information says that it does not have that zone (`Info::zone_count`).
 - Queries of `Info::absent` are not sent, except by `telnet_probe`, `Ask::Query`
   and `Ask::Raw`, and lines sent with `Avr::send`. An absent `Z2?` or `Z3?`
-  stops all queries of that zone. Some `Signal` queries are sent anyway; a
-  probe never puts signal values in `Info::absent`.
+  stops all queries of that zone. Of the `Signal` values, the probe and the
+  telnet connection add only those of `Query::is_optional_signal` to
+  `Info::absent`.
 
 | Group | Default | Values | Denon | Marantz |
 |---|---|---|---|---|
@@ -1025,9 +1034,9 @@ interface.
 - If a receiver reports it, BT.2020 is off after the resolution, the HDR
   format or the color space changes, until the receiver says it is on.
 - Telnet asks `SSINFSIGECI ?` after the video queries, and once more after
-  such a change. If that query cannot be sent, for example while telnet
-  connects again, BT.2020 stays off until the next change or
-  `refresh_signal()`.
+  such a change, unless `Info::absent` has it. If that query cannot be sent,
+  for example while telnet connects again, BT.2020 stays off until the next
+  change or `refresh_signal()`.
 - If a receiver does not report it, an HDR format means BT.2020.
 
 ### Log spans

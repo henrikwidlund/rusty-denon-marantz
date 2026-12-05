@@ -1436,6 +1436,37 @@ async fn a_web_interface_that_does_not_answer_is_in_the_report() {
 }
 
 #[tokio::test]
+async fn the_start_and_refresh_signal_skip_absent_signal_values() {
+    let telnet = FakeTelnet::start().await;
+    let http = avr_x_receiver().await;
+    let avr = Arc::new(
+        fake_builder(&http, ReceiverType::AvrX)
+            .web_interface_port(common::CLOSED_PORT)
+            .web_interface_config(test_http_config())
+            .telnet_config(telnet_config(telnet.port))
+            .connect()
+            .await
+            .unwrap(),
+    );
+    let absent = QuerySet::EMPTY
+        .with(Query::HdrFormat)
+        .with(Query::MaxFrl)
+        .with(Query::ExtendedColorimetry);
+    avr.set_absent(absent);
+    avr.start().await.unwrap().basic_synced().await;
+    wait_until("the signal queries", || {
+        telnet.was_sent("SSINFSIGRES ?") && telnet.was_sent("SSINFSIGCOS ?")
+    })
+    .await;
+    avr.refresh_signal().await.unwrap();
+    avr.telnet_sync().await.unwrap();
+    assert!(telnet.count_sent("SSINFSIGRES ?") >= 2);
+    for query in ["SSINFSIGHDR ?", "SSINFSIGFRL ?", "SSINFSIGECI ?"] {
+        assert!(!telnet.was_sent(query), "{query}");
+    }
+}
+
+#[tokio::test]
 async fn refresh_signal_with_telnet_asks_only_telnet() {
     let (web, telnet) = (web_interface().await, FakeTelnet::start().await);
     let avr = started_avr(&web, &telnet).await;

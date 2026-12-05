@@ -445,21 +445,25 @@ pub struct Info {
     /// is `None` in values stored without it.
     #[cfg_attr(feature = "serde", serde(default))]
     pub web_interface_port: Option<u16>,
-    /// Values that [`Avr::telnet_probe`] found missing on the receiver, see
-    /// [`Probe::absent_after`]. [`Info::offers`], [`Info::offers_line`] and
+    /// Values that [`Avr::telnet_probe`] or the telnet connection found
+    /// missing on the receiver, see [`Probe::absent_after`] and
+    /// [`Avr::watch_absent`]. [`Info::offers`], [`Info::offers_line`] and
     /// [`Info::offers_command`] are false for them, so a caller can hide
     /// their controls, and they are not asked on telnet at the start or with
     /// a refresh. If it has `Z2?` or `Z3?`, this holds for all values of
     /// that zone. [`Avr::send`] does not check this. For an absent
     /// `PSSWR ?`, `CV?` can be asked in its place, see
-    /// [`TelnetConfig::query_groups`]. Some queries of [`QueryGroup::Signal`]
-    /// are sent anyway, but a probe never puts signal values here.
-    /// [`Ask::Query`] and [`Ask::Raw`] still send them. The HTTP reads still
-    /// fill such a value, but [`Info::http_reads`] gives nothing for it.
-    /// Empty unless [`AvrBuilder::absent`] or [`AvrBuilder::known`] gave
-    /// them. [`Avr::set_absent`] changes it in [`Avr::info`] without a new
-    /// connect. Not serialized: empty after deserialization. Store the set
-    /// on its own and pass it to [`AvrBuilder::absent`].
+    /// [`TelnetConfig::query_groups`]. [`Ask::Query`] and [`Ask::Raw`] still
+    /// send absent values. Of the values of [`QueryGroup::Signal`], the probe
+    /// and the telnet connection add only those of
+    /// [`Query::is_optional_signal`](denon_marantz_proto::telnet::Query::is_optional_signal),
+    /// see [`Avr::watch_absent`]. The HTTP reads still fill an absent value,
+    /// but [`Info::http_reads`] gives nothing for it. Empty unless
+    /// [`AvrBuilder::absent`] or [`AvrBuilder::known`] gave values, or the
+    /// telnet connection added them. [`Avr::set_absent`] changes it in
+    /// [`Avr::info`] without a new connect. Not serialized: empty after
+    /// deserialization. Store the set on its own, also after each change of
+    /// [`Avr::watch_absent`], and pass it to [`AvrBuilder::absent`].
     #[cfg_attr(feature = "serde", serde(skip))]
     pub absent: QuerySet,
 }
@@ -1168,8 +1172,9 @@ pub struct Avr {
     http: HttpClient,
     /// The web interface on its own port.
     web_interface: WebInterface,
-    /// See [`Avr::info`] and [`Avr::set_absent`].
-    info: RwLock<Arc<Info>>,
+    /// See [`Avr::info`] and [`Avr::set_absent`]. The telnet connection
+    /// changes [`Info::absent`] too, see [`Avr::watch_absent`].
+    info: Arc<RwLock<Arc<Info>>>,
     /// The request body of [`UPDATE_COMMANDS`].
     update_body: Bytes,
     /// The request body of [`UPDATE_COMMANDS_WITHOUT_TONE`].
@@ -1344,12 +1349,13 @@ impl Avr {
         }
     }
 
-    /// What is known about the receiver. [`Avr::set_absent`] replaces it
-    /// with a copy that has the new [`Info::absent`], and the first read of
-    /// the web interface with a copy that has the found
-    /// [`Info::web_interface_port`]. An [`Arc`] that was returned before
-    /// keeps the old values. To store it, for example for
-    /// [`AvrBuilder::known`], copy it with `Info::clone(&avr.info())`.
+    /// What is known about the receiver. [`Avr::set_absent`] and the telnet
+    /// connection (see [`Avr::watch_absent`]) replace it with a copy that has
+    /// the new [`Info::absent`], and the first read of the web interface with
+    /// a copy that has the found [`Info::web_interface_port`]. An [`Arc`]
+    /// that was returned before keeps the old values. To store it, for
+    /// example for [`AvrBuilder::known`], copy it with
+    /// `Info::clone(&avr.info())`.
     #[must_use]
     pub fn info(&self) -> Arc<Info> {
         Arc::clone(&self.info.read().unwrap_or_else(PoisonError::into_inner))
@@ -1364,15 +1370,43 @@ impl Avr {
     /// that was returned before keeps the old set. Queries that wait to be
     /// sent and waits that run keep the set they were made with: a newly
     /// absent query can still be sent once and then counts as not answered.
-    /// Call [`Avr::telnet_refresh`] after this to ask with the new set.
+    /// Call [`Avr::telnet_refresh`] after this to ask with the new set. The
+    /// telnet connection can change the values of
+    /// [`Query::is_optional_signal`](denon_marantz_proto::telnet::Query::is_optional_signal)
+    /// later, see [`Avr::watch_absent`].
     pub fn set_absent(&self, absent: QuerySet) {
-        let mut info = self.info.write().unwrap_or_else(PoisonError::into_inner);
-        if info.absent == absent {
-            return;
-        }
-        Arc::make_mut(&mut info).absent = absent;
         #[cfg(feature = "telnet")]
-        self.telnet.set_info(&info);
+        self.telnet.set_absent(absent);
+        #[cfg(not(feature = "telnet"))]
+        {
+            let mut info = self.info.write().unwrap_or_else(PoisonError::into_inner);
+            if info.absent != absent {
+                Arc::make_mut(&mut info).absent = absent;
+            }
+        }
+    }
+
+    /// [`Info::absent`], and each change of it: by [`Avr::set_absent`], and
+    /// by the telnet connection for the values of
+    /// [`Query::is_optional_signal`](denon_marantz_proto::telnet::Query::is_optional_signal).
+    /// The connection adds such a value after
+    /// [`SignalMisses::LIMIT`](denon_marantz_proto::telnet::SignalMisses::LIMIT)
+    /// queries in a row that the receiver handled without an answer, if the
+    /// main zone is on when the miss is counted. A query counts as handled
+    /// when the receiver answered a query that was written after it. Copies
+    /// of one query that count as not answered at the same time count once.
+    /// A line of the value removes it and starts the count again. The
+    /// connection does not ask an absent value by itself;
+    /// [`Avr::telnet_probe`], [`Ask::Query`] and [`Ask::Raw`] still ask it.
+    /// The count is kept over new connections of this [`Avr`]. [`Avr::set_absent`] does not change
+    /// the count: a value that it removes after the limit comes back with the
+    /// next such miss. Store the new set, as [`Info::absent`] says. A
+    /// `borrow()` blocks the changes, so drop it soon: do not keep it over an
+    /// `await`, and do not call methods of this [`Avr`] while it is held.
+    #[cfg(feature = "telnet")]
+    #[must_use]
+    pub fn watch_absent(&self) -> watch::Receiver<QuerySet> {
+        self.telnet.watch_absent()
     }
 
     /// The tuner of the receiver: [`Info::tuner`] if it is known, else
@@ -1478,8 +1512,8 @@ impl Avr {
         info.web_interface_port = stored.web_interface_port;
         info.absent = stored.absent;
         let changed = info != *stored;
-        // Use the current values: `set_absent` and the first read of the web
-        // interface can change them during the reads.
+        // Use the current values: `set_absent`, the telnet connection and the
+        // first read of the web interface can change them during the reads.
         let current = self.info();
         info.web_interface_port = current.web_interface_port;
         info.absent = current.absent;
@@ -3634,11 +3668,13 @@ impl AvrBuilder {
             )
         };
         let appcommand0300_parts = [part(true)?, part(false)?];
+        let shared_info = Arc::new(RwLock::new(Arc::new(info)));
+        let info = Arc::clone(&shared_info.read().unwrap_or_else(PoisonError::into_inner));
         #[cfg(feature = "telnet")]
         let telnet = Telnet::new(
             self.telnet,
             self.background_pause,
-            &info,
+            &shared_info,
             http.span().clone(),
         );
         let settings_requests = SettingsRequests::new(&info);
@@ -3674,7 +3710,7 @@ impl AvrBuilder {
         Ok(Avr {
             http,
             web_interface,
-            info: RwLock::new(Arc::new(info)),
+            info: shared_info,
             update_body: definitions_body(&UPDATE_COMMANDS)?,
             update_body_without_tone: definitions_body(UPDATE_COMMANDS_WITHOUT_TONE)?,
             #[cfg(feature = "telnet")]

@@ -9,9 +9,7 @@ use std::time::Duration;
 
 use denon_marantz_proto::appcommand::SettingsPart;
 #[cfg(feature = "telnet")]
-use denon_marantz_proto::telnet::{
-    QueryGroup, SignalPart, after_appcommand_queries, signal_queries,
-};
+use denon_marantz_proto::telnet::{QueryGroup, SignalPart, after_appcommand_queries};
 use denon_marantz_proto::{
     AUDIO_CHANNELS_PATH, AudioChannelsPage, GroupAvailability, SettingsGroup, State,
     VIDEO_SIGNAL_PATH, VideoSignalPage,
@@ -614,7 +612,7 @@ impl Avr {
             let mut queries: Vec<&'static str> = after_appcommand_queries(brand)
                 .filter_map(|query| lists.group_text(query))
                 .collect();
-            queries.extend(signal_queries(brand, SignalPart::TelnetOnly));
+            queries.extend(lists.signal(SignalPart::TelnetOnly));
             // The groups that were asked for, after the ones that are needed first.
             for query in lists.extra_start_queries() {
                 if !queries.contains(&query) {
@@ -724,7 +722,7 @@ impl Avr {
     /// `AppCommand`: `AppCommand0300.xml` is asked for it.
     #[cfg(feature = "telnet")]
     async fn ask_for_signal(&self, web_interface: &Result<StartPages, Error>) {
-        let brand = self.info().brand;
+        let lists = self.telnet.queries();
         let (video, mut channels) = web_interface.as_ref().map_or((false, false), |pages| {
             (
                 pages.video_signal.has_values(),
@@ -738,17 +736,17 @@ impl Avr {
         // `AppCommand0300.xml` is asked, so the first queries left out the
         // audio values. They are asked here if its answer did not have them.
         if !self.audio_info_from_appcommand() {
-            queries.extend(signal_queries(brand, SignalPart::AudioInfo));
+            queries.extend(lists.signal(SignalPart::AudioInfo));
         }
         if !channels {
-            queries.extend(signal_queries(brand, SignalPart::Channels));
+            queries.extend(lists.signal(SignalPart::Channels));
         }
         if !video {
-            queries.extend(signal_queries(brand, SignalPart::Video));
+            queries.extend(lists.signal(SignalPart::Video));
         }
         // Last, after the pages and the video queries, so that the answer is
         // for the signal that the state has.
-        queries.extend(signal_queries(brand, SignalPart::Colorimetry));
+        queries.extend(lists.signal(SignalPart::Colorimetry));
         if self.telnet.ask(queries).await.is_err() {
             tracing::debug!(host = %self.info().host, "signal queries not sent, telnet closed");
         }
@@ -787,7 +785,7 @@ impl Avr {
             .read(|state| state.device().signal.needs_colorimetry_query())
             && self
                 .telnet
-                .ask(signal_queries(self.info().brand, SignalPart::Colorimetry))
+                .ask(self.telnet.queries().signal(SignalPart::Colorimetry))
                 .await
                 .is_err()
         {

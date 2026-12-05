@@ -54,9 +54,14 @@ fuzz_target!(|data: &[u8]| {
             let until = start + Duration::from_millis(written as u64 / 2);
             let before = tracker.open().count();
             let oldest = tracker.oldest();
+            let passed = tracker.passed();
+            assert!(passed <= before);
+            assert_eq!(oldest.is_some_and(|oldest| oldest.passed), passed > 0);
             if rest.starts_with('<') {
                 let taken = tracker.take_written_until(until).count();
                 assert!(taken <= before);
+                // The passed queries are the first ones that are taken.
+                assert_eq!(tracker.passed(), passed.saturating_sub(taken));
                 if taken > 0 {
                     assert!(oldest.is_some_and(|oldest| oldest.written <= until));
                 }
@@ -65,7 +70,8 @@ fuzz_target!(|data: &[u8]| {
             } else {
                 let taken = tracker.take_passed_until(until).count();
                 // Only passed queries are taken, oldest first.
-                assert!(taken <= before);
+                assert!(taken <= passed);
+                assert_eq!(tracker.passed(), passed - taken);
                 if taken > 0 {
                     assert!(oldest.is_some_and(|oldest| oldest.passed && oldest.written <= until));
                 }

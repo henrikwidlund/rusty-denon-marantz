@@ -115,8 +115,10 @@ impl Probe {
     }
 
     /// The absent values to store after this probe, from the `stored` ones
-    /// of earlier probes: [`Probe::absent`], and each stored value that is
-    /// not in [`Probe::answered`]. A value in [`Probe::unknown`] keeps what
+    /// (the current [`Info::absent`](crate::Info::absent): earlier probes and
+    /// the values of [`Avr::watch_absent`](crate::Avr::watch_absent)):
+    /// [`Probe::absent`], and each stored value that is not in
+    /// [`Probe::answered`]. A value in [`Probe::unknown`] keeps what
     /// an earlier probe found, for example a value of a zone that was off.
     /// Pass the result to [`AvrBuilder::absent`](crate::AvrBuilder::absent),
     /// to [`Avr::set_absent`](crate::Avr::set_absent), or store it in

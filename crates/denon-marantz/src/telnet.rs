@@ -12,13 +12,13 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use denon_marantz_proto::telnet::{
     AnswerLine, AnswerTracker, DEVICE_POWER_QUERY, DuplicateFilter, Event, EventZone, LineDecoder,
-    MAIN_ZONE_POWER_QUERY, Message, Oldest, Query, QueryGroup, SignalPart, answer_prefix,
-    answered_query, group_queries, queries, query_for_text, signal_queries,
+    MAIN_ZONE_POWER_QUERY, Message, Oldest, Query, QueryGroup, QuerySet, SignalMisses, SignalPart,
+    answer_prefix, answered_query, group_queries, queries, query_for_text, signal_queries,
 };
 use denon_marantz_proto::{
     Brand, DAB_QUERIES, HD_RADIO_QUERIES, Power, SoundModeUse, TUNER_QUERIES, Zone,
@@ -501,8 +501,8 @@ pub(crate) struct Telnet {
     config: TelnetConfig,
     /// See [`AvrBuilder::background_pause`](crate::AvrBuilder::background_pause).
     background_pause: Duration,
-    /// Changed by [`Telnet::set_info`]. The task reads the new value.
-    queries: watch::Sender<Queries>,
+    /// See [`Absent`].
+    absent: Arc<Absent>,
     events: broadcast::Sender<TelnetEvent>,
     status: watch::Sender<TelnetStatus>,
     /// Set when the next event with the last value is a real change. The task
@@ -513,6 +513,84 @@ pub(crate) struct Telnet {
     task: Mutex<Option<Task>>,
     /// Span of the task logs.
     span: Span,
+}
+
+/// Changes [`Info::absent`] and the telnet queries together. Changed by
+/// [`Telnet::set_absent`], and by the connection when it finds a value of
+/// [`Query::is_optional_signal`] absent or present, see [`SignalMisses`].
+#[derive(Debug)]
+struct Absent {
+    /// The value of [`Avr::info`](crate::Avr::info).
+    info: Arc<RwLock<Arc<Info>>>,
+    /// The groups of [`TelnetConfig::query_groups`].
+    groups: &'static [QueryGroup],
+    /// The queries for the current [`Info`]. The task reads the new value.
+    queries: watch::Sender<Queries>,
+    /// [`Info::absent`], for [`Telnet::watch_absent`].
+    set: watch::Sender<QuerySet>,
+    /// The misses of all connections of this [`Telnet`].
+    misses: std::sync::Mutex<SignalMisses>,
+    /// Held for each change, so that the channels get the changes in order.
+    order: std::sync::Mutex<()>,
+}
+
+impl Absent {
+    /// Changes [`Info::absent`] with `change`, and the queries if it
+    /// changed.
+    fn change(&self, change: impl FnOnce(&mut QuerySet)) {
+        let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+        // The lock of the info is not held while the channels change: a
+        // caller can hold a borrow of a channel and read the info.
+        let info = {
+            let mut info = self.info.write().unwrap_or_else(PoisonError::into_inner);
+            let mut absent = info.absent;
+            change(&mut absent);
+            if info.absent == absent {
+                return;
+            }
+            Arc::make_mut(&mut info).absent = absent;
+            Arc::clone(&info)
+        };
+        self.queries.send_replace(Queries::new(self.groups, &info));
+        self.set.send_replace(info.absent);
+    }
+
+    /// A line came from the receiver. A line of a value of
+    /// [`Query::is_optional_signal`] starts its count again, and removes the
+    /// value from [`Info::absent`].
+    fn line(&self, line: &str) {
+        let Some(query) = Query::optional_signal_of_line(line) else {
+            return;
+        };
+        self.misses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .line(query);
+        if self.queries.borrow().offered.is_absent(query) {
+            tracing::debug!(?query, "telnet value answered, not absent any more");
+            self.change(|absent| {
+                absent.remove(query);
+            });
+        }
+    }
+
+    /// The receiver handled `query` and sent no answer: a query that was
+    /// written later was answered. Adds a value of
+    /// [`Query::is_optional_signal`] to [`Info::absent`] after
+    /// [`SignalMisses::LIMIT`] such misses in a row.
+    fn missed(&self, query: Query) {
+        let found = self
+            .misses
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .miss(query);
+        if found && !self.queries.borrow().offered.is_absent(query) {
+            tracing::debug!(?query, "telnet value not answered in a row, absent");
+            self.change(|absent| {
+                absent.insert(query);
+            });
+        }
+    }
 }
 
 /// A running task.
@@ -590,6 +668,11 @@ impl Queries {
         group_queries(self.brand(), group).filter_map(move |query| self.group_text(query))
     }
 
+    /// The queries of the signal `part` that the receiver offers.
+    pub(crate) fn signal(self, part: SignalPart) -> impl Iterator<Item = &'static str> + Clone {
+        signal_queries(self.brand(), part).filter(move |query| self.wanted(query))
+    }
+
     /// `CV?` after a miss of `PSSWR ?`: a receiver that does not answer
     /// `PSSWR ?` can switch the subwoofer with `CVSW` and report it in the
     /// `CV?` list. `None` if the receiver does not offer the channel levels,
@@ -649,14 +732,22 @@ impl Telnet {
     pub(crate) fn new(
         config: TelnetConfig,
         background_pause: Duration,
-        info: &Info,
+        info: &Arc<RwLock<Arc<Info>>>,
         span: Span,
     ) -> Self {
+        let current = Arc::clone(&info.read().unwrap_or_else(PoisonError::into_inner));
         Self {
-            host: info.host.as_str().into(),
+            host: current.host.as_str().into(),
             config,
             background_pause,
-            queries: watch::Sender::new(Queries::new(config.query_groups, info)),
+            absent: Arc::new(Absent {
+                info: Arc::clone(info),
+                groups: config.query_groups,
+                queries: watch::Sender::new(Queries::new(config.query_groups, &current)),
+                set: watch::Sender::new(current.absent),
+                misses: std::sync::Mutex::new(SignalMisses::default()),
+                order: std::sync::Mutex::new(()),
+            }),
             events: broadcast::Sender::new(EVENT_CAPACITY),
             status: watch::Sender::new(TelnetStatus::Disconnected),
             forget: Arc::new(AtomicBool::new(false)),
@@ -668,14 +759,19 @@ impl Telnet {
     /// The queries for the current [`Info`]. One value gives lists that
     /// all use the same [`Info::absent`].
     pub(crate) fn queries(&self) -> Queries {
-        *self.queries.borrow()
+        *self.absent.queries.borrow()
     }
 
-    /// Makes the lists that are built from now on use `info`, also in a
-    /// running task. Lists that were built before stay as they are.
-    pub(crate) fn set_info(&self, info: &Info) {
-        self.queries
-            .send_replace(Queries::new(self.config.query_groups, info));
+    /// Replaces [`Info::absent`]. The lists that are built from now on use
+    /// it, also in a running task. Lists that were built before stay as they
+    /// are.
+    pub(crate) fn set_absent(&self, absent: QuerySet) {
+        self.absent.change(|set| *set = absent);
+    }
+
+    /// See [`Avr::watch_absent`](crate::Avr::watch_absent).
+    pub(crate) fn watch_absent(&self) -> watch::Receiver<QuerySet> {
+        self.absent.set.subscribe()
     }
 
     /// The connection asks for this group after a connect.
@@ -739,7 +835,8 @@ impl Telnet {
             host: self.host.to_string(),
             config: self.config,
             background_pause: self.background_pause,
-            queries: self.queries.subscribe(),
+            queries: self.absent.queries.subscribe(),
+            absent: Arc::clone(&self.absent),
             first: first.map(|queries| queries.into_iter().map(Cow::Borrowed).collect()),
             channels: channels.clone(),
             events: self.events.clone(),
@@ -992,6 +1089,8 @@ struct Worker {
     config: TelnetConfig,
     background_pause: Duration,
     queries: watch::Receiver<Queries>,
+    /// See [`Absent`].
+    absent: Arc<Absent>,
     /// The queries of the first session, if they are not the ones of `queries`.
     first: Option<VecDeque<Cow<'static, str>>>,
     channels: Channels,
@@ -1072,6 +1171,17 @@ struct Queue {
     /// caller: hint reads, checks and other follow-up reads. A miss of such a
     /// query is not reported to the waits.
     own: Vec<&'static str>,
+    /// See [`MissCounter`].
+    miss_counter: Option<MissCounter>,
+}
+
+/// Gives the values of [`Query::is_optional_signal`] whose query the
+/// receiver handled without an answer to [`Absent::missed`], before the
+/// callers that wait are told. Only while the main zone is on, as for
+/// [`Query::silence_proves_absent`] and the signal checks.
+struct MissCounter {
+    absent: Arc<Absent>,
+    channels: Channels,
 }
 
 /// A caller that waits until the queries are answered.
@@ -1410,6 +1520,7 @@ impl Queue {
             start_missed: Vec::new(),
             check_misses: [0; SIGNAL_CHECK.len()],
             own: Vec::new(),
+            miss_counter: None,
         }
     }
 
@@ -1714,12 +1825,31 @@ impl Queue {
         };
         self.waiters.retain(|waiter| !waiter.done.is_closed());
         let until = until.into_std();
+        // The passed queries come first.
+        let passed = self.answers.passed();
         let mut missed: Vec<_> = if now >= time::after(self.last_answer, quiet) {
             self.answers.take_written_until(until).collect()
         } else {
             self.answers.take_passed_until(until).collect()
         };
         tracing::debug!(queries = ?missed, "telnet queries not answered");
+        if let Some(counter) = &self.miss_counter {
+            // Copies of one query count once.
+            let counted: QuerySet = missed[..passed.min(missed.len())]
+                .iter()
+                .filter_map(|query| query_for_text(query))
+                .filter(|query| query.is_optional_signal())
+                .collect();
+            if !counted.is_empty()
+                && counter
+                    .channels
+                    .read(|state| state.zone(Zone::Main).power == Some(Power::On))
+            {
+                counted
+                    .iter()
+                    .for_each(|query| counter.absent.missed(query));
+            }
+        }
         if let Some(follow_up) = follow_up
             && missed.iter().any(|query| query == follow_up.missed)
             && !missed.iter().any(|query| query == follow_up.ask)
@@ -2016,7 +2146,7 @@ impl Queue {
 }
 
 impl Worker {
-    /// The queries for the current [`Info`], see [`Telnet::set_info`].
+    /// The queries for the current [`Info`], see [`Absent`].
     fn queries(&self) -> Queries {
         *self.queries.borrow()
     }
@@ -2104,6 +2234,10 @@ impl Worker {
         // A list that the last connection did not finish is not continued.
         self.channels.modify(|state, _| state.connection_started());
         let mut queue = Queue::new(background, self.queries().brand());
+        queue.miss_counter = Some(MissCounter {
+            absent: Arc::clone(&self.absent),
+            channels: self.channels.clone(),
+        });
         let mut buffer = [0_u8; READ_BUFFER];
         let mut line = String::new();
         let keep_alive = format!("{DEVICE_POWER_QUERY}\r");
@@ -2138,6 +2272,7 @@ impl Worker {
                             // and is still a hint.
                             let answer = queue.answer_line(text, idle_since);
                             signal.line(text, answer, idle_since, || random_wait(wait_min, wait_max));
+                            self.absent.line(text);
                             let new = self.handle_line(text, &mut filter);
                             signal.check_line(text, answer, new, idle_since);
                         });
@@ -2149,7 +2284,7 @@ impl Worker {
                         // off until the next change or `refresh_signal`.
                         if !unknown_before && self.colorimetry_unknown() {
                             filter.forget_colorimetry();
-                            queue.add_own(signal_queries(self.queries().brand(), SignalPart::Colorimetry));
+                            queue.add_own(self.queries().signal(SignalPart::Colorimetry));
                         }
                     }
                     Err(error) => break End::Failed(error),
@@ -2269,9 +2404,7 @@ impl Worker {
             (read.channels, SignalPart::Channels),
         ];
         for (_, part) in parts.into_iter().filter(|(asked, _)| *asked) {
-            queue.add_own(
-                signal_queries(queries.brand(), part).filter(|query| queries.wanted(query)),
-            );
+            queue.add_own(queries.signal(part));
         }
     }
 
@@ -2403,7 +2536,7 @@ mod tests {
     use super::*;
     use crate::avr::test_info;
     use denon_marantz_proto::telnet::{QuerySet, query_for_text};
-    use denon_marantz_proto::{DeviceFeature, DeviceFeatures, Zone};
+    use denon_marantz_proto::{DeviceFeature, DeviceFeatures, State, Zone};
 
     #[test]
     fn default_settings_are_valid() {
@@ -3011,6 +3144,58 @@ mod tests {
     fn write_next(queue: &mut Queue) {
         let query = queue.background.pop_front().unwrap();
         queue.written(query, Instant::now());
+    }
+
+    #[test]
+    fn only_passed_misses_count_for_absent_values() {
+        let info = Arc::new(RwLock::new(Arc::new(test_info(
+            "0301",
+            Brand::Denon,
+            Some(3),
+        ))));
+        let telnet = Telnet::new(TelnetConfig::default(), Duration::ZERO, &info, Span::none());
+        let channels = Channels::new(State::new(false));
+        let mut queue = denon_queue(&[]);
+        queue.miss_counter = Some(MissCounter {
+            absent: Arc::clone(&telnet.absent),
+            channels: channels.clone(),
+        });
+        let quiet = Duration::from_millis(100);
+        let mut now = Instant::now();
+        let mut round = |queue: &mut Queue, queries: &[&'static str]| {
+            for &query in queries {
+                queue.written(Cow::Borrowed(query), now);
+            }
+            queue.answer_line("ZMON", now);
+            now += quiet * 2;
+            queue.check_answers(now, quiet, None);
+            assert!(queue.answers.is_idle());
+        };
+        // The main zone is not known to be on, or is off: nothing counts.
+        for _ in 0..SignalMisses::LIMIT {
+            round(&mut queue, &["SSINFSIGHDR ?", "ZM?"]);
+        }
+        channels.apply_line("ZMOFF");
+        for _ in 0..SignalMisses::LIMIT {
+            round(&mut queue, &["SSINFSIGHDR ?", "ZM?"]);
+        }
+        channels.apply_line("ZMON");
+        // Two copies in one batch count once.
+        round(
+            &mut queue,
+            &["SSINFSIGHDR ?", "SSINFSIGHDR ?", "ZM?", "SSINFSIGFRL ?"],
+        );
+        // The answer passes only `SSINFSIGHDR ?`. `SSINFSIGFRL ?` counts as
+        // not answered too, but it is not passed, so it does not count.
+        for _ in 2..SignalMisses::LIMIT {
+            assert!(info.read().unwrap().absent.is_empty());
+            round(&mut queue, &["SSINFSIGHDR ?", "ZM?", "SSINFSIGFRL ?"]);
+        }
+        assert!(info.read().unwrap().absent.is_empty());
+        round(&mut queue, &["SSINFSIGHDR ?", "ZM?", "SSINFSIGFRL ?"]);
+        let absent = info.read().unwrap().absent;
+        assert_eq!(absent, QuerySet::EMPTY.with(Query::HdrFormat));
+        assert_eq!(*telnet.watch_absent().borrow(), absent);
     }
 
     #[tokio::test(start_paused = true)]

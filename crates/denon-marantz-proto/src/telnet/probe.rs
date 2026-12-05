@@ -1,6 +1,7 @@
 //! When a query without an answer shows that a receiver does not have the
 //! value.
 
+use super::answers::answer_prefix;
 use super::query::{Query, QueryGroup};
 use crate::brand::Brand;
 use crate::sound_mode::SoundModeUse;
@@ -42,6 +43,7 @@ impl Query {
     /// a signal or in some sound modes:
     ///
     /// - the values of [`QueryGroup::Signal`] and [`QueryGroup::Older`],
+    ///   except the values of [`Query::is_optional_signal`],
     /// - `CV?` (the channel volumes), `SSQS ?` (the quick select names,
     ///   Marantz `SSQSNZMA ?`), `PSIMAXSWM ?` (IMAX subwoofer mode) and `PV?`
     ///   (picture mode),
@@ -68,7 +70,8 @@ impl Query {
         let group = self
             .group(Brand::Denon)
             .or_else(|| self.group(Brand::Marantz));
-        matches!(group, Some(QueryGroup::Signal | QueryGroup::Older))
+        (matches!(group, Some(QueryGroup::Signal | QueryGroup::Older))
+            && !self.is_optional_signal())
             || matches!(
                 self,
                 Self::ChannelVolume
@@ -78,6 +81,70 @@ impl Query {
                     | Self::AutoLipSync
                     | Self::AutoLipSyncAls
             )
+    }
+}
+
+/// The values of [`Query::is_optional_signal`].
+const OPTIONAL_SIGNAL: [Query; 3] = [Query::HdrFormat, Query::MaxFrl, Query::ExtendedColorimetry];
+
+impl Query {
+    /// Returns true for the signal values that some receivers do not have:
+    /// HDR (`SSINFSIGHDR ?`), the FRL rate (`SSINFSIGFRL ?`) and the extended
+    /// colorimetry (`SSINFSIGECI ?`). A receiver that has them answers also
+    /// without a signal, so a receiver that does not answer them does not
+    /// have them. See [`SignalMisses`].
+    #[must_use]
+    pub fn is_optional_signal(self) -> bool {
+        OPTIONAL_SIGNAL.contains(&self)
+    }
+
+    /// The value of [`Query::is_optional_signal`] that `line` belongs to.
+    /// `None` for other lines.
+    #[must_use]
+    pub fn optional_signal_of_line(line: &str) -> Option<Self> {
+        OPTIONAL_SIGNAL.into_iter().find(|query| {
+            query
+                .text(Brand::Denon)
+                .is_some_and(|text| line.starts_with(answer_prefix(text)))
+        })
+    }
+}
+
+/// Counts the misses in a row of the values of [`Query::is_optional_signal`].
+///
+/// A miss is a query that the receiver handled and did not answer. A query
+/// counts as handled when the receiver answered a query that was written
+/// after it. At [`SignalMisses::LIMIT`] misses in a row the receiver does
+/// not have the value. Any line of the value starts the count again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SignalMisses {
+    counts: [u8; OPTIONAL_SIGNAL.len()],
+}
+
+impl SignalMisses {
+    /// The number of misses in a row that shows that the receiver does not
+    /// have the value.
+    pub const LIMIT: u8 = 3;
+
+    /// Counts a miss of `query`. Returns true if the count is at
+    /// [`SignalMisses::LIMIT`] after this miss. Other queries are ignored.
+    pub fn miss(&mut self, query: Query) -> bool {
+        self.count(query).is_some_and(|count| {
+            *count = count.saturating_add(1).min(Self::LIMIT);
+            *count == Self::LIMIT
+        })
+    }
+
+    /// A line of `query` came: its count starts again.
+    pub fn line(&mut self, query: Query) {
+        if let Some(count) = self.count(query) {
+            *count = 0;
+        }
+    }
+
+    fn count(&mut self, query: Query) -> Option<&mut u8> {
+        let index = OPTIONAL_SIGNAL.iter().position(|&value| value == query)?;
+        self.counts.get_mut(index)
     }
 }
 
@@ -99,7 +166,11 @@ mod tests {
                 .group(Brand::Denon)
                 .or_else(|| query.group(Brand::Marantz));
             if matches!(group, Some(QueryGroup::Signal | QueryGroup::Older)) {
-                assert!(!query.silence_proves_absent(all_on()), "{query:?}");
+                assert_eq!(
+                    query.silence_proves_absent(all_on()),
+                    query.is_optional_signal(),
+                    "{query:?}"
+                );
             }
         }
         assert!(!Query::VideoResolution.silence_proves_absent(all_on()));
@@ -156,5 +227,55 @@ mod tests {
         };
         assert!(!Query::RoomSize.silence_proves_absent(unknown));
         assert!(Query::DelayTime.silence_proves_absent(unknown));
+    }
+
+    #[test]
+    fn only_hdr_frl_and_colorimetry_are_optional() {
+        let optional: Vec<_> = Query::ALL
+            .iter()
+            .copied()
+            .filter(|query| query.is_optional_signal())
+            .collect();
+        assert_eq!(
+            optional,
+            [Query::HdrFormat, Query::MaxFrl, Query::ExtendedColorimetry]
+        );
+        for query in &optional {
+            assert_eq!(query.group(Brand::Denon), Some(QueryGroup::Signal));
+            assert_eq!(query.text(Brand::Denon), query.text(Brand::Marantz));
+        }
+    }
+
+    #[test]
+    fn lines_of_the_optional_values() {
+        let of = Query::optional_signal_of_line;
+        assert_eq!(of("SSINFSIGHDR I---"), Some(Query::HdrFormat));
+        assert_eq!(of("SSINFSIGHDR O---"), Some(Query::HdrFormat));
+        assert_eq!(of("SSINFSIGFRL I---"), Some(Query::MaxFrl));
+        assert_eq!(of("SSINFSIGECI 00"), Some(Query::ExtendedColorimetry));
+        assert_eq!(of("SSINFSIGRES I---"), None);
+        assert_eq!(of("SSINFSIGPIX 00"), None);
+        assert_eq!(of("SSINFSIGCOS 00"), None);
+    }
+
+    #[test]
+    fn misses_in_a_row_reach_the_limit() {
+        let mut misses = SignalMisses::default();
+        assert!(!misses.miss(Query::HdrFormat));
+        assert!(!misses.miss(Query::HdrFormat));
+        // A line starts the count again.
+        misses.line(Query::HdrFormat);
+        assert!(!misses.miss(Query::HdrFormat));
+        assert!(!misses.miss(Query::HdrFormat));
+        assert!(misses.miss(Query::HdrFormat));
+        // More misses stay at the limit.
+        assert!(misses.miss(Query::HdrFormat));
+        // Each value counts by itself.
+        assert!(!misses.miss(Query::MaxFrl));
+        // Other values are never counted.
+        for _ in 0..5 {
+            assert!(!misses.miss(Query::VideoResolution));
+            assert!(!misses.miss(Query::DigitalCodec));
+        }
     }
 }

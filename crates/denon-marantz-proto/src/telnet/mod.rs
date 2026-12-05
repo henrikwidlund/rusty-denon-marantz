@@ -16,7 +16,7 @@ pub use answers::{AnswerLine, AnswerTracker, Oldest, answer_prefix, answered_que
 pub use command::{Command, MAX_LINE_LEN};
 pub use decoder::LineDecoder;
 pub use event::{DuplicateFilter, Event, EventZone, Message};
-pub use probe::ProbeConditions;
+pub use probe::{ProbeConditions, SignalMisses};
 pub(crate) use query::is_end;
 pub use query::{
     AnswerShape, DEVICE_POWER_QUERY, MAIN_ZONE_POWER_QUERY, PresetStore, Query, QueryGroup,

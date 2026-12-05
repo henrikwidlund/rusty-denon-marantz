@@ -148,7 +148,12 @@ channels every `TelnetConfig::signal_check` (5 s, `None` turns it off).
   for it comes.
 - The video queries are left out while a video read is due or waits for its
   write or its answers.
+- Values of `Info::absent` are left out.
 - A random wait of up to 0.5 s is added to each wait before a check.
+
+**Absent values.** Misses and lines of HDR, FRL and ECI change
+`Info::absent` (`telnet::Absent`, which shares the `Info` of the `Avr`), see
+`Avr::watch_absent`.
 
 ### Close and connect again
 

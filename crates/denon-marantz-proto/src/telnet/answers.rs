@@ -203,6 +203,13 @@ impl AnswerTracker {
         })
     }
 
+    /// The number of open queries, oldest first, that are passed: a line
+    /// came for an open query that was written after them.
+    #[must_use]
+    pub const fn passed(&self) -> usize {
+        self.passed
+    }
+
     /// Removes the open queries and gives them, oldest first. Use it when the
     /// receiver was quiet for so long that they are not answered.
     pub fn take_open(&mut self) -> impl Iterator<Item = Cow<'static, str>> + '_ {
