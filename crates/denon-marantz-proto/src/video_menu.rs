@@ -2,9 +2,8 @@
 //! format, the screen saver, the HDMI upscaler, HDCP and the 4K/8K signal
 //! format of each input.
 //!
-//! The pages are `/ajax/video/get_config?type=N` on port 11080 and do not
-//! send changes. The meaning of the numbers is the one that the web
-//! interface shows.
+//! The pages are `/ajax/video/get_config?type=N` and do not send changes.
+//! The meaning of the numbers is the one that the web interface shows.
 
 use crate::MAX_SOURCES;
 use crate::error::Error;

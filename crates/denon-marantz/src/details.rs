@@ -18,6 +18,9 @@ pub enum SkipReason {
     /// Another request already gave the values of the page, so it is not
     /// asked.
     AlreadyRead,
+    /// The receiver does not have the page: it is in
+    /// [`MissingSources::web_pages`](crate::MissingSources::web_pages).
+    Missing,
 }
 
 /// The result for one page of the web interface.
@@ -31,7 +34,9 @@ pub enum PageStatus {
     /// The receiver does not have the page (HTTP status 404).
     NotFound,
     /// The receiver refused the page with this HTTP status. A receiver with a
-    /// Dirac ART filter answers the channel level page with 500.
+    /// Dirac ART filter answers the channel level page with 500. A page that
+    /// gives 500 can be missing, see
+    /// [`MissingSources::web_pages`](crate::MissingSources::web_pages).
     Refused(u16),
     /// The receiver did not answer in time.
     NoAnswer,
@@ -170,6 +175,7 @@ mod tests {
             (PageStatus::Skipped(SkipReason::NoPlayingSource), false),
             (PageStatus::Skipped(SkipReason::NotAsked), false),
             (PageStatus::Skipped(SkipReason::AlreadyRead), false),
+            (PageStatus::Skipped(SkipReason::Missing), false),
             (PageStatus::NotFound, false),
             (PageStatus::Refused(500), true),
             (PageStatus::NoAnswer, true),

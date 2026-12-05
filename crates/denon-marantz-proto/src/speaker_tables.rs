@@ -1,9 +1,8 @@
 //! Speaker distances and crossovers from the web interface of a receiver.
 //!
-//! The pages are `/ajax/speakers/get_config?type=N` on port 11080. They list
-//! speakers by an index. Each page has its own order of speakers. The orders
-//! were read from an AVC-A10H. Entries with an
-//! index that is not known are skipped.
+//! The pages are `/ajax/speakers/get_config?type=N`. They list speakers by an
+//! index. Each page has its own order of speakers. The orders were read from
+//! an AVC-A10H. Entries with an index that is not known are skipped.
 
 use crate::channel::Channel;
 use crate::error::Error;

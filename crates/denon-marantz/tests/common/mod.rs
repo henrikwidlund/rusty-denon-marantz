@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_marantz::{
-    Adaptive, Avr, AvrBuilder, ConfigRule, Error, FollowUpRead, HttpConfig, Pacing, Source,
+    Adaptive, Avr, AvrBuilder, ConfigRule, Error, FollowUpRead, HttpConfig, Info, Pacing, Source,
 };
 use denon_marantz_proto::ReceiverType;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -128,6 +128,7 @@ pub(crate) struct Seen {
 }
 
 /// What the fake receiver does with a request.
+#[derive(Debug, Clone)]
 pub(crate) enum Reply {
     /// HTTP 200 with this body.
     Body(Vec<u8>),
@@ -973,11 +974,25 @@ pub(crate) fn fake_builder(fake: &Fake, receiver_type: ReceiverType) -> AvrBuild
         .description_port(fake.port)
 }
 
+/// The `Info` of a connect to `fake`, as a caller stores it.
+pub(crate) async fn stored_info(fake: &Fake, receiver_type: ReceiverType) -> Info {
+    fake_builder(fake, receiver_type)
+        .connect()
+        .await
+        .unwrap()
+        .info()
+        .as_ref()
+        .clone()
+}
+
 /// The settings for an `Avr` at the local address, with
 /// [`test_http_config`]. HEOS fails fast, see [`no_heos`], so that a start
-/// does not connect to the default HEOS port.
+/// does not connect to the default HEOS port. The web interface probe tries
+/// [`CLOSED_PORT`] only.
 pub(crate) fn local_builder() -> AvrBuilder {
-    let builder = Avr::builder("127.0.0.1").http_config(test_http_config());
+    let builder = Avr::builder("127.0.0.1")
+        .http_config(test_http_config())
+        .web_interface_probe_ports(&[CLOSED_PORT]);
     #[cfg(feature = "heos")]
     let builder = builder.heos_config(no_heos());
     builder

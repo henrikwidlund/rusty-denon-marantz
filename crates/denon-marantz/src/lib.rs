@@ -11,7 +11,7 @@
 //! The names of the calls say which way they use:
 //! - `update_*` reads over HTTP: `update` reads the zones,
 //!   `update_signal_and_settings` reads `AppCommand0300.xml`, and the others
-//!   read pages of the web interface on port 11080 or the status pages.
+//!   read pages of the web interface or the status pages.
 //!   `refresh_signal_pages` reads the signal pages over HTTP too, and asks
 //!   telnet only for BT.2020 after a change.
 //! - `telnet_*` uses the telnet connection, for example `telnet_connect`,
@@ -159,7 +159,7 @@ pub use audyssey::Audyssey;
 pub use avr::{
     Avr, AvrBuilder, FirmwareIds, FollowUpRead, HeosStart, HttpReads, Info, InfoCheck, MissingId,
     MissingSources, Probe, StartOptions, StartPages, StartReport, StartStopper, Started,
-    TelnetStart, TelnetSync, UpdateMethod,
+    TelnetStart, TelnetSync, UpdateMethod, WebPages,
 };
 #[cfg(feature = "http")]
 pub use denon_marantz_proto::RemoteKey;

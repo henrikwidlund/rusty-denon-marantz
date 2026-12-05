@@ -105,10 +105,10 @@ pub(crate) const fn web_interface_scheme(port: u16) -> Result<Scheme, Error> {
 }
 
 impl HttpConfig {
-    /// The default settings of the requests to the web interface pages on
-    /// port 11080, see [`AvrBuilder::web_interface_config`]. These settings
-    /// wait 1 second to connect and 5 seconds for an answer, so a receiver
-    /// without these pages costs little time.
+    /// The default settings of the requests to the web interface pages, see
+    /// [`AvrBuilder::web_interface_config`]. These settings wait 1 second to
+    /// connect and 5 seconds for an answer, so a receiver without these
+    /// pages costs little time.
     ///
     /// [`AvrBuilder::web_interface_config`]: crate::AvrBuilder::web_interface_config
     #[must_use]

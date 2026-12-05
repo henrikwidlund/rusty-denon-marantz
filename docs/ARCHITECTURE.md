@@ -49,7 +49,7 @@ flowchart TD
 flowchart LR
     subgraph receiver[Receiver]
         ssdp["SSDP 1900 / mDNS"]
-        http["HTTP: AppCommand, status pages,<br/>web interface 11080 or HTTPS 10443"]
+        http["HTTP: AppCommand, status pages,<br/>web interface 11080 or HTTPS 10443 (probed)"]
         telnet["Telnet 23"]
         heosport["HEOS 1255"]
     end

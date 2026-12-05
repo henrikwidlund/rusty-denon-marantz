@@ -2,9 +2,8 @@
 //! settings, the sending of usage data and what switches each trigger
 //! output.
 //!
-//! The pages are `/ajax/general/get_config?type=N` on port 11080 and do not
-//! send changes. The meaning of the numbers is the one that the web
-//! interface shows.
+//! The pages are `/ajax/general/get_config?type=N` and do not send changes.
+//! The meaning of the numbers is the one that the web interface shows.
 
 use crate::error::Error;
 use crate::input_pages::source_for_index;

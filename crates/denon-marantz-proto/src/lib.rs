@@ -52,8 +52,11 @@ mod zone_settings;
 /// a source that comes after this is ignored.
 pub(crate) const MAX_SOURCES: usize = 64;
 
-/// Port of the web interface.
+/// Port of the web interface, with plain HTTP.
 pub const WEB_INTERFACE_PORT: u16 = 11080;
+
+/// Port of the web interface on receivers that use HTTPS for it.
+pub const WEB_INTERFACE_HTTPS_PORT: u16 = 10443;
 
 pub mod appcommand;
 pub mod setting_names;

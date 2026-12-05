@@ -19,8 +19,9 @@ use denon_marantz::{
     Avr, Error, Info, ListedQueries, PageStatus, Query, QuerySet, TypeProof, UpdateMethod,
 };
 use denon_marantz_proto::{
-    AutoStandby, Availability, Brand, DimmerMode, EcoMode, HdmiOutput, NetworkControl, Power,
-    ReceiverType, SettingsGroup, Source, ToneLevel, Volume, Zone, setting_names,
+    AutoStandby, Availability, BASS_PATH, Brand, CHANNEL_LEVELS_PATH, CROSSOVERS_PATH,
+    DISTANCES_PATH, DimmerMode, EcoMode, HdmiOutput, NetworkControl, Power, ReceiverType,
+    SettingsGroup, Source, ToneLevel, Volume, Zone, setting_names,
 };
 
 const OLD_ZONE2_STATUS: &[u8] = include_bytes!(
@@ -651,6 +652,415 @@ async fn a_receiver_without_the_port_is_an_error_that_the_client_can_see() {
         assert!(error.is_unreachable(), "{error}");
     }
     assert!(avr.snapshot().device().speaker_setup.distances.is_none());
+}
+
+/// The page that the probe of the web interface port asks.
+const PROBE_PATH: &str = SettingsGroup::General.path();
+
+/// The reply of a web interface that has the distances page only.
+fn distances_only(seen: &common::Seen) -> Reply {
+    match seen.path.as_str() {
+        DISTANCES_PATH => Reply::Body(DISTANCES_PAGE.to_vec()),
+        _ => Reply::Status(404),
+    }
+}
+
+/// A web interface that has the distances page only.
+async fn web_interface_with_distances() -> Fake {
+    Fake::start(distances_only).await
+}
+
+#[tokio::test]
+async fn the_first_read_finds_the_web_interface_port_and_keeps_it() {
+    let receiver = avr_x_receiver().await;
+    let web_interface = web_interface_with_distances().await;
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[common::CLOSED_PORT, web_interface.port])
+        .web_interface_config(test_http_config())
+        .connect()
+        .await
+        .unwrap();
+    assert_eq!(avr.info().web_interface_port, None);
+    let result = avr.update_speaker_details().await.unwrap();
+    assert_eq!(result.distances, PageStatus::Read);
+    assert_eq!(avr.info().web_interface_port, Some(web_interface.port));
+    assert_eq!(web_interface.count_path(PROBE_PATH), 1);
+    avr.update_speaker_details().await.unwrap();
+    assert_eq!(web_interface.count_path(PROBE_PATH), 1);
+    // A known port is used without a probe.
+    let info = avr.info().as_ref().clone();
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[common::CLOSED_PORT])
+        .web_interface_config(test_http_config())
+        .known(info.clone())
+        .connect()
+        .await
+        .unwrap();
+    let result = avr.update_speaker_details().await.unwrap();
+    assert_eq!(result.distances, PageStatus::Read);
+    assert_eq!(web_interface.count_path(PROBE_PATH), 1);
+    // The port of the builder wins over the known port.
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_port(common::CLOSED_PORT)
+        .web_interface_config(test_http_config())
+        .known(info)
+        .connect()
+        .await
+        .unwrap();
+    assert_eq!(avr.info().web_interface_port, Some(common::CLOSED_PORT));
+    assert!(
+        avr.update_speaker_details()
+            .await
+            .unwrap_err()
+            .is_unreachable()
+    );
+}
+
+#[tokio::test]
+async fn the_probe_asks_all_ports_at_the_same_time() {
+    let receiver = avr_x_receiver().await;
+    let hanging = Fake::start(|_| Reply::Hang).await;
+    let web_interface = web_interface_with_distances().await;
+    // A serial probe would wait for this time on the hanging port.
+    let mut config = test_http_config();
+    config.request_timeout = std::time::Duration::from_secs(30);
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[hanging.port, web_interface.port])
+        .web_interface_config(config)
+        .connect()
+        .await
+        .unwrap();
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        avr.update_speaker_details(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(result.distances, PageStatus::Read);
+    assert_eq!(avr.info().web_interface_port, Some(web_interface.port));
+    assert_eq!(hanging.count_path(PROBE_PATH), 1);
+}
+
+#[test]
+fn missing_sources_combine_their_web_pages() {
+    use denon_marantz::{MissingSources, WebPages};
+
+    let video = WebPages::of(denon_marantz_proto::VIDEO_SIGNAL_PATH);
+    let bass = WebPages::of(BASS_PATH);
+    let one = MissingSources {
+        web_pages: video,
+        ..MissingSources::default()
+    };
+    let other = MissingSources {
+        tone_control: true,
+        web_pages: bass,
+        ..MissingSources::default()
+    };
+    let both = one | other;
+    assert!(both.tone_control);
+    assert_eq!(both.web_pages, video | bass);
+    assert!(both.web_pages.intersects(bass));
+    assert!(!video.intersects(bass));
+}
+
+#[tokio::test]
+async fn a_probe_without_an_answer_gives_the_error_and_no_port() {
+    let receiver = avr_x_receiver().await;
+    let closing = Fake::start(|_| Reply::Close).await;
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[common::CLOSED_PORT, closing.port])
+        .web_interface_config(test_http_config())
+        .connect()
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let error = avr.update_speaker_details().await.unwrap_err();
+        assert!(error.is_unreachable(), "{error}");
+        assert_eq!(avr.info().web_interface_port, None);
+    }
+    // Each read probes again.
+    assert_eq!(closing.count_path(PROBE_PATH), 2);
+}
+
+#[tokio::test]
+async fn an_empty_list_of_web_interface_ports_is_refused() {
+    let receiver = avr_x_receiver().await;
+    let error = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[])
+        .connect()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::InvalidConfig(denon_marantz::ConfigRule::NoWebInterfacePorts)
+    ));
+    common::assert_no_requests(&receiver);
+}
+
+#[cfg(feature = "https")]
+#[tokio::test]
+async fn the_probe_finds_an_https_web_interface() {
+    use tokio_rustls::rustls::version::TLS13;
+
+    let receiver = avr_x_receiver().await;
+    let web_interface = Fake::start_https(&TLS13, distances_only).await;
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[common::CLOSED_PORT, web_interface.port])
+        .web_interface_config(test_http_config())
+        .connect()
+        .await
+        .unwrap();
+    let result = avr.update_speaker_details().await.unwrap();
+    assert_eq!(result.distances, PageStatus::Read);
+    assert_eq!(avr.info().web_interface_port, Some(web_interface.port));
+}
+
+#[cfg(not(feature = "https"))]
+#[tokio::test]
+async fn a_known_https_port_is_not_used_without_the_https_feature() {
+    let receiver = avr_x_receiver().await;
+    let web_interface = web_interface_with_distances().await;
+    let mut info = common::stored_info(&receiver, ReceiverType::AvrX).await;
+    info.web_interface_port = Some(denon_marantz_proto::WEB_INTERFACE_HTTPS_PORT);
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[
+            denon_marantz_proto::WEB_INTERFACE_HTTPS_PORT,
+            web_interface.port,
+        ])
+        .web_interface_config(test_http_config())
+        .known(info)
+        .connect()
+        .await
+        .unwrap();
+    assert_eq!(avr.info().web_interface_port, None);
+    let result = avr.update_speaker_details().await.unwrap();
+    assert_eq!(result.distances, PageStatus::Read);
+    assert_eq!(avr.info().web_interface_port, Some(web_interface.port));
+}
+
+#[tokio::test]
+async fn a_page_with_a_server_error_on_both_tries_is_not_asked_again() {
+    use denon_marantz::SkipReason;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let receiver = avr_x_receiver().await;
+    let distances = std::sync::Arc::new(AtomicUsize::new(0));
+    let asked = distances.clone();
+    let web_interface = Fake::start(move |seen| match seen.path.as_str() {
+        // A server error once: the second try reads the page.
+        DISTANCES_PATH => {
+            if asked.fetch_add(1, Ordering::Relaxed) == 0 {
+                Reply::Status(500)
+            } else {
+                Reply::Body(DISTANCES_PAGE.to_vec())
+            }
+        }
+        CROSSOVERS_PATH => Reply::Status(500),
+        _ => Reply::Status(404),
+    })
+    .await;
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_port(web_interface.port)
+        .web_interface_config(test_http_config())
+        .connect()
+        .await
+        .unwrap();
+    let result = avr.update_speaker_details().await.unwrap();
+    assert_eq!(result.distances, PageStatus::Read);
+    assert_eq!(result.crossovers, PageStatus::Refused(500));
+    assert_eq!(result.bass, PageStatus::NotFound);
+    let missing = avr.missing_sources().web_pages;
+    assert!(!missing.contains(DISTANCES_PATH));
+    assert!(missing.contains(CROSSOVERS_PATH));
+    assert!(missing.contains(BASS_PATH));
+    let result = avr.update_speaker_details().await.unwrap();
+    assert_eq!(result.distances, PageStatus::Read);
+    assert_eq!(result.crossovers, PageStatus::Skipped(SkipReason::Missing));
+    assert_eq!(result.bass, PageStatus::Skipped(SkipReason::Missing));
+    assert_eq!(web_interface.count_path(CROSSOVERS_PATH), 2);
+    // The channel level page is never marked: a Dirac ART filter makes it
+    // fail while the filter is active.
+    assert_eq!(result.channel_levels, PageStatus::NotFound);
+}
+
+/// An `Avr` for a web interface whose distances page gives the replies of
+/// `replies` in turn, and the last one after that. The other pages answer
+/// 404, the channel level page 500.
+async fn avr_with_distances_replies(replies: Vec<Reply>) -> (Fake, Fake, Avr) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let receiver = avr_x_receiver().await;
+    let asked = AtomicUsize::new(0);
+    let web_interface = Fake::start(move |seen| match seen.path.as_str() {
+        DISTANCES_PATH => {
+            let index = asked.fetch_add(1, Ordering::Relaxed).min(replies.len() - 1);
+            replies[index].clone()
+        }
+        CHANNEL_LEVELS_PATH => Reply::Status(500),
+        _ => Reply::Status(404),
+    })
+    .await;
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_port(web_interface.port)
+        .web_interface_config(test_http_config())
+        .connect()
+        .await
+        .unwrap();
+    (receiver, web_interface, avr)
+}
+
+#[tokio::test]
+async fn which_answers_of_two_tries_mark_a_page_missing() {
+    let unreadable = || Reply::Body(b"x".to_vec());
+    for (replies, missing) in [
+        (vec![Reply::Status(500), Reply::Status(404)], true),
+        (vec![Reply::Status(500), unreadable()], false),
+        (vec![unreadable(), Reply::Status(500)], false),
+        (vec![Reply::Status(503), Reply::Status(503)], false),
+    ] {
+        let label = format!("{replies:?}");
+        let (_receiver, web, avr) = avr_with_distances_replies(replies).await;
+        avr.update_speaker_details().await.unwrap();
+        let found = avr.missing_sources().web_pages.contains(DISTANCES_PATH);
+        assert_eq!(found, missing, "{label}");
+        // The channel level page gives 500 and is asked again.
+        let again = avr.update_speaker_details().await.unwrap();
+        assert_eq!(again.channel_levels, PageStatus::Refused(500));
+        assert_eq!(web.count_path(CHANNEL_LEVELS_PATH), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_was_read_is_not_marked_after_a_server_error_on_both_tries() {
+    let replies = vec![
+        Reply::Body(DISTANCES_PAGE.to_vec()),
+        Reply::Status(500),
+        Reply::Status(500),
+        Reply::Body(DISTANCES_PAGE.to_vec()),
+    ];
+    let (_receiver, web, avr) = avr_with_distances_replies(replies).await;
+    assert_eq!(
+        avr.update_speaker_details().await.unwrap().distances,
+        PageStatus::Read
+    );
+    assert_eq!(
+        avr.update_speaker_details().await.unwrap().distances,
+        PageStatus::Refused(500)
+    );
+    assert!(!avr.missing_sources().web_pages.contains(DISTANCES_PATH));
+    assert_eq!(
+        avr.update_speaker_details().await.unwrap().distances,
+        PageStatus::Read
+    );
+    assert_eq!(web.count_path(DISTANCES_PATH), 4);
+}
+
+/// An `Avr` with stored values and these stored missing pages, for a web
+/// interface that answers 404 and that the probe finds.
+async fn avr_with_stored_missing(path: &str) -> (Fake, Fake, Avr) {
+    use denon_marantz::{MissingSources, WebPages};
+
+    let receiver = avr_x_receiver().await;
+    let info = common::stored_info(&receiver, ReceiverType::AvrX).await;
+    let web_interface = Fake::start(|_| Reply::Status(404)).await;
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[web_interface.port])
+        .web_interface_config(test_http_config())
+        .known(info)
+        .missing(MissingSources {
+            web_pages: WebPages::of(path),
+            ..MissingSources::default()
+        })
+        .connect()
+        .await
+        .unwrap();
+    (receiver, web_interface, avr)
+}
+
+#[tokio::test]
+async fn stored_missing_pages_are_not_asked() {
+    use denon_marantz::SkipReason;
+
+    let (_receiver, web_interface, avr) =
+        avr_with_stored_missing(SettingsGroup::Audio.path()).await;
+    let result = avr.update_settings_availability().await.unwrap();
+    let audio = result
+        .pages
+        .iter()
+        .find(|(group, _)| *group == SettingsGroup::Audio);
+    assert_eq!(
+        audio.map(|(_, status)| *status),
+        Some(PageStatus::Skipped(SkipReason::Missing))
+    );
+    // The probe asks the page of the general group, and the read asks it
+    // again.
+    assert_eq!(web_interface.count_path(PROBE_PATH), 2);
+    assert_eq!(web_interface.count_path(SettingsGroup::Audio.path()), 0);
+}
+
+#[tokio::test]
+async fn a_read_of_missing_pages_only_sends_no_request() {
+    use denon_marantz::SkipReason;
+    use denon_marantz_proto::SYSTEM_SETTINGS_PATH;
+
+    let (_receiver, web_interface, avr) = avr_with_stored_missing(SYSTEM_SETTINGS_PATH).await;
+    assert_eq!(
+        avr.update_system_settings().await.unwrap(),
+        PageStatus::Skipped(SkipReason::Missing)
+    );
+    assert_eq!(web_interface.requests().len(), 0);
+    assert_eq!(avr.info().web_interface_port, None);
+}
+
+#[tokio::test]
+async fn reads_at_the_same_time_share_one_probe() {
+    let receiver = avr_x_receiver().await;
+    let web_interface = web_interface_with_distances().await;
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[common::CLOSED_PORT, web_interface.port])
+        .web_interface_config(test_http_config())
+        .connect()
+        .await
+        .unwrap();
+    let (speakers, sources) =
+        tokio::join!(avr.update_speaker_details(), avr.update_source_details());
+    assert_eq!(speakers.unwrap().distances, PageStatus::Read);
+    assert!(sources.is_ok());
+    assert_eq!(web_interface.count_path(PROBE_PATH), 1);
+}
+
+#[tokio::test]
+async fn verify_keeps_the_found_web_interface_port() {
+    let receiver = avr_x_receiver().await;
+    let web_interface = web_interface_with_distances().await;
+    let info = common::stored_info(&receiver, ReceiverType::AvrX).await;
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[web_interface.port])
+        .web_interface_config(test_http_config())
+        .known(info)
+        .connect()
+        .await
+        .unwrap();
+    avr.update_speaker_details().await.unwrap();
+    assert_eq!(avr.verify().await.unwrap(), None);
+    assert_eq!(avr.info().web_interface_port, Some(web_interface.port));
+}
+
+#[cfg(not(feature = "https"))]
+#[tokio::test]
+async fn https_probe_ports_need_the_https_feature() {
+    let receiver = avr_x_receiver().await;
+    let error = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[denon_marantz_proto::WEB_INTERFACE_HTTPS_PORT])
+        .connect()
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::InvalidConfig(denon_marantz::ConfigRule::HttpsFeatureOff)
+    ));
+    common::assert_no_requests(&receiver);
 }
 
 const INPUT_ASSIGN_PAGE: &[u8] =
@@ -1649,6 +2059,7 @@ async fn info_survives_serde() {
         .clone();
     assert!(info.queries.is_some());
     info.absent = QuerySet::EMPTY.with(Query::Subwoofer);
+    info.web_interface_port = Some(denon_marantz_proto::WEB_INTERFACE_HTTPS_PORT);
     let text = serde_json::to_string(&info).unwrap();
     let back: Info = serde_json::from_str(&text).unwrap();
     // `host` and `absent` are not serialized.
@@ -1660,16 +2071,19 @@ async fn info_survives_serde() {
     let back: Info = serde_json::from_str(&old).unwrap();
     assert_eq!(back, info);
     assert!(back.hdmi_output_over_http());
-    // A stored value from a version without `firmware`.
+    // A stored value from a version without `firmware` and
+    // `web_interface_port`.
     let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
     let fields = value.as_object_mut().unwrap();
     assert!(fields.remove("firmware").is_some());
+    assert!(fields.remove("web_interface_port").is_some());
     assert!(!fields.contains_key("host"));
     assert!(!fields.contains_key("absent"));
     let back: Info = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(info.firmware.as_deref(), Some("1.544.240"));
     let mut without = info;
     without.firmware = None;
+    without.web_interface_port = None;
     assert_eq!(back, without);
     // A stored value from a version that serialized `host` and `absent`.
     let fields = value.as_object_mut().unwrap();
@@ -1685,31 +2099,34 @@ async fn info_survives_serde() {
 #[cfg(feature = "serde")]
 #[test]
 fn missing_sources_survive_serde() {
-    use denon_marantz::MissingSources;
+    use denon_marantz::{MissingSources, WebPages};
+    use denon_marantz_proto::{AUDIO_CHANNELS_PATH, VIDEO_SIGNAL_PATH};
     let missing = MissingSources {
         appcommand0300: true,
-        video_page: true,
+        web_pages: WebPages::of(VIDEO_SIGNAL_PATH) | WebPages::of(AUDIO_CHANNELS_PATH),
         ..MissingSources::default()
     };
     let text = serde_json::to_string(&missing).unwrap();
     assert_eq!(
         text,
-        r#"{"appcommand0300":true,"tone_control":false,"video_page":true,"channels_page":false}"#
+        r#"{"appcommand0300":true,"tone_control":false,"web_pages":["/ajax/info/get_config?type=3","/ajax/info/get_config?type=2"]}"#
     );
     let back: MissingSources = serde_json::from_str(&text).unwrap();
     assert_eq!(back, missing);
-    // A stored value without some fields loads, with false for them.
-    let back: MissingSources = serde_json::from_str(r#"{"video_page":true}"#).unwrap();
+    // A stored value without some fields loads, with false for them. A path
+    // that the library does not read is ignored.
+    let back: MissingSources =
+        serde_json::from_str(r#"{"web_pages":["/ajax/info/get_config?type=3","/other"]}"#).unwrap();
     assert_eq!(
         back,
         MissingSources {
-            video_page: true,
+            web_pages: WebPages::of(VIDEO_SIGNAL_PATH),
             ..MissingSources::default()
         }
     );
     let back: MissingSources = serde_json::from_str("{}").unwrap();
     assert_eq!(back, MissingSources::default());
-    // A field from a newer version is ignored.
-    let back: MissingSources = serde_json::from_str(r#"{"x":1}"#).unwrap();
+    // A field from a newer or an older version is ignored.
+    let back: MissingSources = serde_json::from_str(r#"{"x":1,"video_page":true}"#).unwrap();
     assert_eq!(back, MissingSources::default());
 }

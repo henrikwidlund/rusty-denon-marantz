@@ -1,9 +1,8 @@
 //! Two speaker pages of the web interface: the playback of two-channel
 //! sources and the assignment of the subwoofer XLR outputs.
 //!
-//! The pages are `/ajax/speakers/get_config?type=N` on port 11080 and do not
-//! send changes. The meaning of the numbers is the one that the web interface
-//! shows.
+//! The pages are `/ajax/speakers/get_config?type=N` and do not send changes.
+//! The meaning of the numbers is the one that the web interface shows.
 
 use crate::channel::Channel;
 use crate::error::Error;

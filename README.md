@@ -128,7 +128,7 @@ the parts that did not run on a receiver.
   is on.
 - The library uses these ports of the receiver: telnet on 23, HTTP on 80 or
   8080 (by model), the device description on 8080 or 60006 (by model), the
-  web interface on 11080 (some models use HTTPS on 10443, see the `https`
+  web interface on 11080 or with HTTPS on 10443 (by model, see the `https`
   feature) and HEOS on 1255. Discovery uses SSDP, and mDNS with the `mdns`
   feature.
 
@@ -262,7 +262,7 @@ To decide what to show, ask `Info`:
   `HttpReads` (`UPDATE`, `REFRESH`, `SIGNAL_AND_SETTINGS`, `SIGNAL_PAGES`).
   A caller that polls checks `intersects` with the methods it calls.
   `Avr::http_reads(query)` also leaves out what the receiver does not have,
-  for example a page that answered 404. Ask it after the start.
+  for example a missing web interface page. Ask it after the start.
   `http_reads_without(query, missing)` does the same with stored
   `MissingSources`.
 - `has_quick_select(slot)`: the quick select may exist, so its number may
@@ -273,8 +273,13 @@ To decide what to show, ask `Info`:
 
 ### Web interface
 
-The web interface (port 11080) is read on request, because it does not
-send changes:
+The web interface is read on request, because it does not send changes.
+If the port is not known, the first read finds it and sets
+`Info::web_interface_port`, see `AvrBuilder::web_interface_probe_ports`:
+store `avr.info()` again after the first read of the web interface (for
+example the start) if it changed. `AvrBuilder::web_interface_port` sets the
+port. A page that the receiver does not have is not asked again, see
+`MissingSources::web_pages`:
 
 ```rust,no_run
 async fn read_pages(avr: &denon_marantz::Avr) -> Result<(), denon_marantz::Error> {
@@ -522,7 +527,7 @@ Notes about HEOS:
 |---|---|---|
 | `telnet` | yes | Live events and commands on port 23, and `probe_tuner`. Needs `http`. |
 | `http` | yes | AppCommand XML, the web interface and commands over HTTP. |
-| `https` | no | HTTPS for the web interface on port 443 and on ports that end in 443, for example 10443 (`AvrBuilder::web_interface_port`). Accepts any certificate, because receivers use self-signed ones. Builds C code (`ring`): a cross build needs a C compiler for the target. Needs `http`. |
+| `https` | no | HTTPS for the web interface, see `AvrBuilder::web_interface_port`, and port 10443 in the probe of `AvrBuilder::web_interface_probe_ports`. Accepts any certificate, because receivers use self-signed ones. Builds C code (`ring`): a cross build needs a C compiler for the target. Needs `http`. |
 | `discovery` | yes | Receiver search with SSDP (`discover`, `discover_until`). Needs `http`. |
 | `mdns` | no | Receiver search with mDNS too (`discover_mdns`, `discover_all`, `discover_all_until`). Starts a thread for each search. Needs `discovery`. |
 | `heos` | no | The HEOS player of the receiver for playback (`Avr::heos`). Needs `http`. |
@@ -710,9 +715,10 @@ have not run on a receiver:
   AVC-A10H has none and answers the page with zeros.
 - HTTPS for the web interface (`https` feature) with a receiver. Tests use a
   fake receiver with a self-signed certificate.
-- Receivers without the web interface on port 11080. The library waits up to
-  one second to connect for each page call, see
-  `AvrBuilder::web_interface_config`.
+- Receivers without the web interface. The library waits up to one second
+  to connect for each page call, see `AvrBuilder::web_interface_config`.
+- The port probe of the web interface with a receiver that uses HTTPS.
+  Tests use fake receivers.
 - HEOS: other HEOS devices, for example speakers, groups of players, and
   playing an input of another player. The AVC-A10H has one player and no
   groups.
@@ -838,13 +844,14 @@ serial number, so store the kind too, or store it with the `serde` feature.
 Find the stored id again with `stable_id.same(found.ids())`.
 
 `avr.missing_sources()` tells which HTTP sources the receiver does not have,
-for example a page that answered 404. Store it with `Info` and pass it to
-`AvrBuilder::missing`. Then a new `Avr` does not ask them again, and
-`http_reads` gives the same result from the start.
+for example a web interface page (`MissingSources::web_pages`). Store it
+with `Info` and pass it to `AvrBuilder::missing`. Then a new `Avr` does not
+ask them again, and `http_reads` gives the same result from the start.
 
 - The stored `MissingSources` is used only with `AvrBuilder::known`.
 - Read it again after HTTP reads, because they can find more missing sources.
-- Drop it when the stored `Info` changes.
+- Drop it when `started.info_check()` or `avr.verify()` gives changed
+  values (see `AvrBuilder::missing`).
 - The library never removes a missing source. To find the sources again,
   connect without the stored `MissingSources`.
 

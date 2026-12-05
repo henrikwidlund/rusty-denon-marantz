@@ -1,6 +1,6 @@
 //! A receiver: identification, state and updates over HTTP.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -13,13 +13,13 @@ use denon_marantz_proto::telnet::{
     Command, Message, Query, QueryGroup, QuerySet, SignalPart, is_query_line, query_for_command,
 };
 use denon_marantz_proto::{
-    BASS_PATH, BassSettings, Brand, CHANNEL_LEVELS_PATH, CROSSOVERS_PATH, Change, DISTANCES_PATH,
-    DeviceDescription, DeviceFeatures, DeviceRanges, GeneralPage, GroupAvailability,
-    HD_RADIO_STATUS_PATH, INPUT_ASSIGN_PATH, InputAssignment, ListedQueries, ListedQuery,
-    NET_AUDIO_STATUS_PATH, NowPlaying, PLAYBACK_2CH_PATH, Playback2Ch, PlayingKind, ReceiverType,
-    SOURCE_LEVELS_PATH, SOURCE_NAMES_PATH, SYSTEM_SETTINGS_PATH, SettingsGroup, SourceLevels,
-    SourceNames, SpeakerTable, State, SystemSettings, TUNER_STATUS_PATH, TunerBand, TunerBands,
-    TunerFrequency, TunerInfo, TunerPage, TunerState, VideoMenuPage, WEB_INTERFACE_PORT,
+    AUDIO_CHANNELS_PATH, BASS_PATH, BassSettings, Brand, CHANNEL_LEVELS_PATH, CROSSOVERS_PATH,
+    Change, DISTANCES_PATH, DeviceDescription, DeviceFeatures, DeviceRanges, GeneralPage,
+    GroupAvailability, HD_RADIO_STATUS_PATH, INPUT_ASSIGN_PATH, InputAssignment, ListedQueries,
+    ListedQuery, NET_AUDIO_STATUS_PATH, NowPlaying, PLAYBACK_2CH_PATH, Playback2Ch, PlayingKind,
+    ReceiverType, SOURCE_LEVELS_PATH, SOURCE_NAMES_PATH, SYSTEM_SETTINGS_PATH, SettingsGroup,
+    SourceLevels, SourceNames, SpeakerTable, State, SystemSettings, TUNER_STATUS_PATH, TunerBand,
+    TunerBands, TunerFrequency, TunerInfo, TunerPage, TunerState, VIDEO_SIGNAL_PATH, VideoMenuPage,
     XLR_ASSIGN_PATH, XlrAssign, Zone,
 };
 use denon_marantz_proto::{
@@ -56,8 +56,11 @@ use crate::zone_control::ZoneControl;
 mod follow_up;
 mod probe;
 mod start;
+mod web_interface;
 
 pub use probe::{FirmwareIds, Probe};
+use web_interface::WebInterface;
+pub use web_interface::WebPages;
 
 use follow_up::FollowUp;
 
@@ -354,7 +357,8 @@ pub enum UpdateMethod {
 /// connect without [`AvrBuilder::known`] in that case. [`Info::host`] and
 /// [`Info::absent`] are not serialized, so a deserialized value is not equal
 /// to [`Avr::info`]. Use [`Started::info_check`] or [`Avr::verify`] to find a
-/// change.
+/// change. For [`Info::web_interface_port`], see
+/// [`AvrBuilder::web_interface_probe_ports`].
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -435,6 +439,12 @@ pub struct Info {
     /// [`AvrBuilder::known`] to read it. See [`Avr::firmware`].
     #[cfg_attr(feature = "serde", serde(default))]
     pub firmware: Option<String>,
+    /// Port of the web interface, see [`AvrBuilder::web_interface_port`].
+    /// `None` while it is not known: then the first read of the web
+    /// interface finds it, see [`AvrBuilder::web_interface_probe_ports`]. It
+    /// is `None` in values stored without it.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub web_interface_port: Option<u16>,
     /// Values that [`Avr::telnet_probe`] found missing on the receiver, see
     /// [`Probe::absent_after`]. [`Info::offers`], [`Info::offers_line`] and
     /// [`Info::offers_command`] are false for them, so a caller can hide
@@ -495,6 +505,7 @@ impl Info {
             features: None,
             ranges: DeviceRanges::default(),
             firmware: None,
+            web_interface_port: None,
             absent: QuerySet::EMPTY,
         }
     }
@@ -758,13 +769,14 @@ impl Info {
     /// [`Avr::refresh_signal_pages`] ([`HttpReads::SIGNAL_PAGES`]) reads
     /// `AppCommand0300.xml` first, then the video page, and the channels page
     /// when `AppCommand0300.xml` does not give the channels, in this answer or
-    /// at the last start. A page that
-    /// answered 404 is not asked again.
-    /// The start reads the two pages only if
+    /// at the last start. A page in [`MissingSources::web_pages`] is not
+    /// asked again. The start reads the two pages only if
     /// [`StartOptions::signal_pages`](crate::StartOptions::signal_pages) is
     /// on. A value stays unknown if the receiver has no such page: the start
-    /// then gives [`PageStatus::NotFound`] for it. The video page has BT.2020
-    /// only for some signals.
+    /// then gives [`PageStatus::NotFound`] for it, [`PageStatus::Refused`] for
+    /// a server error on both tries, or
+    /// [`SkipReason::Missing`](crate::SkipReason::Missing) when it was found
+    /// missing before. The video page has BT.2020 only for some signals.
     ///
     /// Status pages of some receivers do not tell which sources are in use.
     /// On receivers without `AppCommand`, the friendly name is only in
@@ -818,8 +830,10 @@ impl Info {
             !missing.appcommand0300 && appcommand0300_definition(query).is_some_and(asks);
         // The pages are read with any update method.
         let page = match part {
-            Some(SignalPart::Video | SignalPart::Colorimetry) => !missing.video_page,
-            Some(SignalPart::Channels) => !missing.channels_page,
+            Some(SignalPart::Video | SignalPart::Colorimetry) => {
+                !missing.web_pages.contains(VIDEO_SIGNAL_PATH)
+            }
+            Some(SignalPart::Channels) => !missing.web_pages.contains(AUDIO_CHANNELS_PATH),
             _ => false,
         };
         let settings = appcommand
@@ -907,16 +921,15 @@ pub enum MissingId {
 /// Store it with [`Info`] and give it to [`AvrBuilder::missing`], so that a
 /// new [`Avr`] does not ask these sources again. The `serde` feature adds
 /// `Serialize` and `Deserialize`. The field names are the stored names. A
-/// field that is not in the stored value is false, and an unknown field is
-/// ignored. Combine two with `|`: a source is missing if one of them says
-/// so.
+/// field that is not in the stored value is false or empty, and an unknown
+/// field is ignored. Combine two with `|`: a source is missing if one of
+/// them says so.
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(default)
 )]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-#[expect(clippy::struct_excessive_bools, reason = "one flag for each source")]
 pub struct MissingSources {
     /// `AppCommand0300.xml` answered 404, or `Deviceinfo.xml` lists none of
     /// its queries. The values that only this file gives are left out. The
@@ -926,10 +939,13 @@ pub struct MissingSources {
     /// it, or a request with it failed and a request without it was
     /// answered.
     pub tone_control: bool,
-    /// The video signal page of the web interface answered 404.
-    pub video_page: bool,
-    /// The channels page of the web interface answered 404.
-    pub channels_page: bool,
+    /// Pages of the web interface that the receiver does not have. A read
+    /// adds a page that answers 404, or that answers a server error (HTTP
+    /// 500) to both tries of one read while the [`Avr`] has never read it.
+    /// Only pages that are read with a second try can be added: the channel
+    /// level page is never added. These pages are not asked again and give
+    /// [`SkipReason::Missing`](crate::SkipReason::Missing).
+    pub web_pages: WebPages,
 }
 
 impl std::ops::BitOr for MissingSources {
@@ -939,14 +955,12 @@ impl std::ops::BitOr for MissingSources {
         let Self {
             appcommand0300,
             tone_control,
-            video_page,
-            channels_page,
+            web_pages,
         } = self;
         Self {
             appcommand0300: appcommand0300 | other.appcommand0300,
             tone_control: tone_control | other.tone_control,
-            video_page: video_page | other.video_page,
-            channels_page: channels_page | other.channels_page,
+            web_pages: web_pages | other.web_pages,
         }
     }
 }
@@ -1050,7 +1064,8 @@ pub struct AvrBuilder {
     host: String,
     http: HttpConfig,
     web_interface: HttpConfig,
-    web_interface_port: u16,
+    web_interface_port: Option<u16>,
+    web_interface_probe_ports: Option<Vec<u16>>,
     probes: Option<Vec<(ReceiverType, u16)>>,
     description_port: Option<u16>,
     brand: Option<Brand>,
@@ -1075,7 +1090,7 @@ pub struct AvrBuilder {
 pub struct Avr {
     http: HttpClient,
     /// The web interface on its own port.
-    web_interface: HttpClient,
+    web_interface: WebInterface,
     /// See [`Avr::info`] and [`Avr::set_absent`].
     info: RwLock<Arc<Info>>,
     /// The request body of [`UPDATE_COMMANDS`].
@@ -1133,10 +1148,10 @@ struct Missing {
     /// The receiver is older than the 2016 models, which all have tone
     /// control, and `Deviceinfo.xml` does not say if it has it.
     tone_control_optional: bool,
-    /// The video signal page of the web interface answered 404.
-    video_page: AtomicBool,
-    /// The channels page of the web interface answered 404.
-    channels_page: AtomicBool,
+    /// The bits of [`MissingSources::web_pages`].
+    web_pages: AtomicU64,
+    /// The bits of the web interface pages that this [`Avr`] read.
+    read_pages: AtomicU64,
 }
 
 impl Missing {
@@ -1157,8 +1172,8 @@ impl Missing {
                 queries.is_some_and(|queries| !queries.tone_control) || stored.tone_control,
             ),
             tone_control_optional: queries.is_none() && receiver_type == ReceiverType::AvrX,
-            video_page: AtomicBool::new(stored.video_page),
-            channels_page: AtomicBool::new(stored.channels_page),
+            web_pages: AtomicU64::new(stored.web_pages.bits()),
+            read_pages: AtomicU64::new(0),
         }
     }
 
@@ -1167,9 +1182,28 @@ impl Missing {
         MissingSources {
             appcommand0300: self.appcommand0300.load(Ordering::Relaxed),
             tone_control: self.tone_control.load(Ordering::Relaxed),
-            video_page: self.video_page.load(Ordering::Relaxed),
-            channels_page: self.channels_page.load(Ordering::Relaxed),
+            web_pages: self.web_pages(),
         }
+    }
+
+    /// The pages of the web interface that are missing now.
+    fn web_pages(&self) -> WebPages {
+        WebPages::from_bits(self.web_pages.load(Ordering::Relaxed))
+    }
+
+    /// Adds `pages` to the missing pages.
+    fn add_web_pages(&self, pages: WebPages) {
+        self.web_pages.fetch_or(pages.bits(), Ordering::Relaxed);
+    }
+
+    /// Notes that `pages` were read.
+    fn add_read_pages(&self, pages: WebPages) {
+        self.read_pages.fetch_or(pages.bits(), Ordering::Relaxed);
+    }
+
+    /// The web interface pages that were read.
+    fn read_pages(&self) -> WebPages {
+        WebPages::from_bits(self.read_pages.load(Ordering::Relaxed))
     }
 
     /// A request with tone control that failed with `error` can mean that
@@ -1190,7 +1224,8 @@ impl Avr {
             host: denon_marantz_shared::host::into_bare(host.into()),
             http: HttpConfig::default(),
             web_interface: HttpConfig::web_interface(),
-            web_interface_port: WEB_INTERFACE_PORT,
+            web_interface_port: None,
+            web_interface_probe_ports: None,
             probes: None,
             description_port: None,
             brand: None,
@@ -1207,8 +1242,10 @@ impl Avr {
     }
 
     /// What is known about the receiver. [`Avr::set_absent`] replaces it
-    /// with a copy that has the new [`Info::absent`]. An [`Arc`] that was
-    /// returned before keeps the old set. To store it, for example for
+    /// with a copy that has the new [`Info::absent`], and the first read of
+    /// the web interface with a copy that has the found
+    /// [`Info::web_interface_port`]. An [`Arc`] that was returned before
+    /// keeps the old values. To store it, for example for
     /// [`AvrBuilder::known`], copy it with `Info::clone(&avr.info())`.
     #[must_use]
     pub fn info(&self) -> Arc<Info> {
@@ -1261,16 +1298,17 @@ impl Avr {
     }
 
     /// The HTTP sources that the receiver does not have:
-    /// `AppCommand0300.xml` or one of the two signal pages after it answered
-    /// 404, and tone control after a read dropped it. These sources are not
-    /// asked again while this [`Avr`] lives.
+    /// `AppCommand0300.xml` after it answered 404, tone control after a read
+    /// dropped it, and the pages of [`MissingSources::web_pages`]. These
+    /// sources are not asked again while this [`Avr`] lives.
     ///
     /// Before a read tried a source, it counts as there, unless
     /// `Deviceinfo.xml` or [`AvrBuilder::missing`] gave it. The start tries
     /// most of them, so call this after it, for example after
     /// [`Started::basic_synced`](crate::Started::basic_synced). Later reads
-    /// can add more: [`Avr::update`], the reads after commands and
-    /// [`Avr::refresh_signal_pages`]. A source is never removed.
+    /// can add more: [`Avr::update`], the reads after commands,
+    /// [`Avr::refresh_signal_pages`] and each read of the web interface. A
+    /// source is never removed.
     #[must_use]
     pub fn missing_sources(&self) -> MissingSources {
         self.missing.sources()
@@ -1281,8 +1319,9 @@ impl Avr {
     /// differ. Then connect again with them, see [`AvrBuilder::known`]. The
     /// brand, the manufacturer, the model, the serial number and the
     /// firmware are kept, because the device description is not read again.
-    /// The current [`Info::absent`] is kept too (see [`Avr::set_absent`]),
-    /// and a friendly name that the receiver does not give.
+    /// The current [`Info::absent`] (see [`Avr::set_absent`]) and
+    /// [`Info::web_interface_port`] are kept too, and a friendly name that
+    /// the receiver does not give.
     ///
     /// It asks only the type and the port of [`Avr::info`]. A receiver that
     /// moved to another port gives an error then: connect again without
@@ -1331,10 +1370,14 @@ impl Avr {
         info.model_name.clone_from(&stored.model_name);
         info.serial_number.clone_from(&stored.serial_number);
         info.firmware.clone_from(&stored.firmware);
+        info.web_interface_port = stored.web_interface_port;
         info.absent = stored.absent;
         let changed = info != *stored;
-        // Use the current set: `set_absent` can change it during the reads.
-        info.absent = self.info().absent;
+        // Use the current values: `set_absent` and the first read of the web
+        // interface can change them during the reads.
+        let current = self.info();
+        info.web_interface_port = current.web_interface_port;
+        info.absent = current.absent;
         Ok(changed.then_some(info))
     }
 
@@ -1463,7 +1506,7 @@ impl Avr {
 
     /// Reads the speaker distances, the crossovers, the channel levels, the
     /// bass settings, how two-channel sources are played and what the XLR
-    /// outputs carry from the web interface on port 11080.
+    /// outputs carry from the web interface.
     ///
     /// Only these pages have them, and they do not send changes: call it
     /// again to read them again. The values join the telnet values in
@@ -1482,10 +1525,12 @@ impl Avr {
     /// # Errors
     ///
     /// Returns an error if the receiver does not answer in time or the
-    /// connection fails, see [`Error::is_unreachable`]. Pages that were read
-    /// before stay in the state. A receiver without the port gives this error
-    /// after the connect time of [`AvrBuilder::web_interface_config`], one second by
-    /// default, on each call.
+    /// connection fails, see [`Error::is_unreachable`], or if no port of the
+    /// probe answers with HTTP, see
+    /// [`AvrBuilder::web_interface_probe_ports`]. Pages that were read
+    /// before stay in the state. A receiver without the web interface gives
+    /// this error on each call, at the latest after the connect time of
+    /// [`AvrBuilder::web_interface_config`], one second by default.
     pub async fn update_speaker_details(&self) -> Result<SpeakerDetails, Error> {
         self.in_span(self.update_speaker_details_in()).await
     }
@@ -1511,7 +1556,7 @@ impl Avr {
         } else {
             // No second try: a Dirac ART filter makes this page fail each time.
             self.read_page(
-                &self.web_interface,
+                self.web_interface().await?,
                 CHANNEL_LEVELS_PATH,
                 SpeakerTable::parse_channel_levels,
                 |state, table| state.apply_channel_level_table(&table),
@@ -1543,7 +1588,7 @@ impl Avr {
 
     /// Reads the physical input of each source, the names of the sources
     /// (default, user and automatic) and the levels of the current source from
-    /// the web interface on port 11080.
+    /// the web interface.
     ///
     /// Telnet has the names that the user gave, but not the others and not the
     /// inputs. The pages do not send changes: call it again to read them
@@ -1588,7 +1633,7 @@ impl Avr {
     }
 
     /// Reads which settings the receiver offers and lets the user change
-    /// right now, from the web interface on port 11080.
+    /// right now, from the web interface.
     ///
     /// This changes with the sound mode, the signal and the Dirac filter, and
     /// the pages do not send changes: call it again to read it again. The
@@ -1613,8 +1658,8 @@ impl Avr {
 
     /// Reads for each setting of the surround parameters, the HDMI setup and
     /// the video output settings if the receiver lets the user change it now,
-    /// from the web interface on port 11080. For example, the dialog control
-    /// is not offered in a sound mode that has none.
+    /// from the web interface. For example, the dialog control is not offered
+    /// in a sound mode that has none.
     ///
     /// A receiver ignores the telnet command for a setting that is not
     /// offered, and sends no answer. The pages do not send changes: call it
@@ -1653,10 +1698,9 @@ impl Avr {
         .await
     }
 
-    /// Reads the video menu from the web interface on port 11080: the
-    /// on-screen display, the TV format, the screen saver, the HDMI upscaler,
-    /// the HDCP version of each input and the 4K/8K signal format of each
-    /// input.
+    /// Reads the video menu from the web interface: the on-screen display,
+    /// the TV format, the screen saver, the HDMI upscaler, the HDCP version
+    /// of each input and the 4K/8K signal format of each input.
     ///
     /// The pages do not send changes: call it again to read them again. The
     /// values are in
@@ -1682,9 +1726,9 @@ impl Avr {
         .await
     }
 
-    /// Reads the general menu from the web interface on port 11080: the
-    /// language, the settings of the firmware update, whether usage data is
-    /// sent, and what switches each of the three trigger outputs.
+    /// Reads the general menu from the web interface: the language, the
+    /// settings of the firmware update, whether usage data is sent, and what
+    /// switches each of the three trigger outputs.
     ///
     /// The pages do not send changes: call it again to read them again. The
     /// values are in
@@ -1733,9 +1777,9 @@ impl Avr {
         Ok(PageResults { pages: results })
     }
 
-    /// Reads the settings that telnet does not report from the web interface
-    /// on port 11080: HDMI control, the menu lock, firmware updates, when the
-    /// network answers and the streaming services.
+    /// Reads the settings that telnet does not report from the web interface:
+    /// HDMI control, the menu lock, firmware updates, when the network
+    /// answers and the streaming services.
     ///
     /// The page does not send changes: call it again to read it again. The
     /// values are in
@@ -1902,23 +1946,52 @@ impl Avr {
             == Some(true)
     }
 
+    /// The client of the web interface. The first call finds the port if it
+    /// is not known, and sets [`Info::web_interface_port`].
+    async fn web_interface(&self) -> Result<&HttpClient, Error> {
+        self.web_interface
+            .client(|port| {
+                let mut info = self.info.write().unwrap_or_else(PoisonError::into_inner);
+                Arc::make_mut(&mut info).web_interface_port = Some(port);
+            })
+            .await
+    }
+
     /// Reads one web interface page into the state. Returns an error only if
-    /// the receiver is not reachable. A page that fails with a server error
-    /// or an unreadable answer is asked for once more: the receiver does this
-    /// at random, about once in 90 requests, and answers the second time.
+    /// the receiver is not reachable, or if no port of the probe answered
+    /// with HTTP. A page that fails with a server error or an unreadable
+    /// answer is asked for once more: the receiver does this at random,
+    /// about once in 90 requests, and answers the second time. Adds the page
+    /// to the missing pages by the rule of [`MissingSources::web_pages`].
     async fn read_web_interface<T>(
         &self,
         path: &str,
         parse: impl Fn(&[u8]) -> Result<T, denon_marantz_proto::Error> + Send + Sync,
         apply: impl Fn(&mut State, T) -> Option<Change> + Send + Sync,
     ) -> Result<PageStatus, Error> {
-        let status = self
-            .read_page(&self.web_interface, path, &parse, &apply)
-            .await?;
-        if matches!(status, PageStatus::Refused(500..) | PageStatus::Unreadable) {
-            return self
-                .read_page(&self.web_interface, path, &parse, &apply)
-                .await;
+        let page = WebPages::of(path);
+        debug_assert!(!page.is_empty(), "{path} is not in the list of WebPages");
+        if self.missing.web_pages().intersects(page) {
+            return Ok(PageStatus::Skipped(SkipReason::Missing));
+        }
+        let client = self.web_interface().await?;
+        let first = self.read_page(client, path, &parse, &apply).await?;
+        let status = if matches!(first, PageStatus::Refused(500..) | PageStatus::Unreadable) {
+            self.read_page(client, path, &parse, &apply).await?
+        } else {
+            first
+        };
+        if status == PageStatus::Read {
+            self.missing.add_read_pages(page);
+        }
+        // A page that was read once gives 500 twice only at random.
+        let missing = status == PageStatus::NotFound
+            || (first == PageStatus::Refused(500)
+                && status == PageStatus::Refused(500)
+                && !self.missing.read_pages().intersects(page));
+        if missing && !page.is_empty() {
+            tracing::debug!(host = %self.info().host, path, ?status, "web interface page missing, not asked again");
+            self.missing.add_web_pages(page);
         }
         Ok(status)
     }
@@ -3093,9 +3166,9 @@ impl AvrBuilder {
         self
     }
 
-    /// Sets timeouts, pacing and limits of the requests to the web interface
-    /// pages on port 11080. The default is [`HttpConfig::web_interface`]:
-    /// start from it to change single fields.
+    /// Sets timeouts, pacing and limits of the requests to the web interface.
+    /// The default is [`HttpConfig::web_interface`]: start from it to change
+    /// single fields.
     #[must_use]
     pub const fn web_interface_config(mut self, config: HttpConfig) -> Self {
         self.web_interface = config;
@@ -3125,15 +3198,58 @@ impl AvrBuilder {
         self
     }
 
-    /// Sets the port of the web interface. The default is 11080. Port 443
-    /// and ports that end in 443, for example 10443, use HTTPS and accept any
-    /// certificate. HTTPS needs the `https` feature; without it, `connect`
-    /// fails with [`ConfigRule::HttpsFeatureOff`].
+    /// Sets the port of the web interface, so that no probe looks for it.
+    /// It wins over [`Info::web_interface_port`] of [`AvrBuilder::known`],
+    /// and [`Info::web_interface_port`] gets it. Without it, the stored port is
+    /// used, or the first read of the web interface finds the port, see
+    /// [`AvrBuilder::web_interface_probe_ports`].
+    ///
+    /// Port 443 and ports that end in 443, for example 10443, use HTTPS and
+    /// accept any certificate. HTTPS needs the `https` feature; without it,
+    /// `connect` fails with [`ConfigRule::HttpsFeatureOff`].
     ///
     /// [`ConfigRule::HttpsFeatureOff`]: crate::ConfigRule::HttpsFeatureOff
     #[must_use]
     pub const fn web_interface_port(mut self, port: u16) -> Self {
-        self.web_interface_port = port;
+        self.web_interface_port = Some(port);
+        self
+    }
+
+    /// Sets the ports that the first read of the web interface tries when
+    /// the port is not known: neither [`AvrBuilder::web_interface_port`] nor
+    /// [`AvrBuilder::known`] gives it. The read asks a small page on all
+    /// ports at the same time and keeps the first port that answers with
+    /// HTTP, also with an error status, in [`Info::web_interface_port`]. Any
+    /// read of the web interface can be the first one, also the start.
+    ///
+    /// If no port answers, the read gives an error, and the next read tries
+    /// again. The error is the first one that [`Error::is_unreachable`]
+    /// accepts and that is not a refused connection, for example a timeout.
+    /// A refused connection is usual on a port that the receiver does not
+    /// use, so it comes next. Else it is the error of the first port. Reads
+    /// that run at the same time while no port answers try one after the
+    /// other, each with its own probe.
+    ///
+    /// [`Started::info_check`] does not report the found port: after the
+    /// first read, compare [`Avr::info`] with the stored value and store it
+    /// again, so that [`AvrBuilder::known`] uses the port without a new
+    /// probe. A stored port is not probed again: if the reads fail on it,
+    /// set [`Info::web_interface_port`] to `None` to probe again.
+    ///
+    /// The default is 11080 with plain HTTP and 10443 with HTTPS. Without the
+    /// `https` feature, the ports that use HTTPS (see
+    /// [`AvrBuilder::web_interface_port`]) are left out. A stored HTTPS port
+    /// is then not used either: the probe runs.
+    ///
+    /// `connect` fails with [`ConfigRule::NoWebInterfacePorts`] for an empty
+    /// list, and with [`ConfigRule::HttpsFeatureOff`] if all ports use HTTPS
+    /// and the feature is off.
+    ///
+    /// [`ConfigRule::NoWebInterfacePorts`]: crate::ConfigRule::NoWebInterfacePorts
+    /// [`ConfigRule::HttpsFeatureOff`]: crate::ConfigRule::HttpsFeatureOff
+    #[must_use]
+    pub fn web_interface_probe_ports(mut self, ports: &[u16]) -> Self {
+        self.web_interface_probe_ports = Some(ports.to_vec());
         self
     }
 
@@ -3176,9 +3292,9 @@ impl AvrBuilder {
 
     /// Uses the [`Info`] of an earlier connection, so that
     /// [`AvrBuilder::connect`] sends no request and commands can go out at
-    /// once. The host of the builder replaces [`Info::host`]. The probes,
-    /// the description port and the brand are not used then. [`Info::new`]
-    /// makes a value by hand.
+    /// once. The host of the builder replaces [`Info::host`]. The probes of
+    /// [`AvrBuilder::probes`], the description port and the brand are not
+    /// used then. [`Info::new`] makes a value by hand.
     ///
     /// [`Avr::start`] reads the zones with the values, then checks them
     /// before its other reads and gives the result in
@@ -3199,12 +3315,13 @@ impl AvrBuilder {
         self
     }
 
-    /// Uses the [`Avr::missing_sources`] of an earlier connection with the
-    /// same [`Info`], so that these sources are not asked again. Used only
+    /// Uses the [`Avr::missing_sources`] of an earlier connection to the
+    /// same receiver, so that these sources are not asked again. Used only
     /// with [`AvrBuilder::known`]: a connect without it starts with no
     /// missing source. When [`Started::info_check`] or [`Avr::verify`]
     /// gives changed values, drop the stored value and connect without
-    /// this.
+    /// this. Drop it also when the web interface port changes, because
+    /// [`MissingSources::web_pages`] is for one port.
     #[must_use]
     pub const fn missing(mut self, missing: MissingSources) -> Self {
         self.missing = missing;
@@ -3264,7 +3381,14 @@ impl AvrBuilder {
         self.telnet.check()?;
         self.http.check()?;
         self.web_interface.check()?;
-        crate::http::web_interface_scheme(self.web_interface_port)?;
+        if let Some(port) = self.web_interface_port {
+            crate::http::web_interface_scheme(port)?;
+        }
+        let web_interface_ports = web_interface::probe_ports(
+            self.web_interface_probe_ports
+                .as_deref()
+                .unwrap_or(&web_interface::PROBE_PORTS),
+        )?;
         if let Some(follow_up) = &self.follow_up_read {
             follow_up.check()?;
         }
@@ -3288,7 +3412,7 @@ impl AvrBuilder {
                 .with_priority(priority.clone())
                 .with_span(span);
             tracing::info!(host = %info.host, name = %info.friendly_name, method = ?info.update_method, "connected with known values");
-            return self.assemble(info, http, priority, true);
+            return self.assemble(info, http, priority, web_interface_ports, true);
         }
         let identified = match &self.probes {
             Some(probes) => identify_on(&self.host, probes, self.http).await?,
@@ -3314,17 +3438,28 @@ impl AvrBuilder {
         );
         info.absent = self.absent.unwrap_or_default();
         tracing::info!(host = %info.host, name = %info.friendly_name, method = ?info.update_method, "connected");
-        self.assemble(info, http, priority, false)
+        self.assemble(info, http, priority, web_interface_ports, false)
     }
 
-    /// Builds the receiver from what is known about it.
+    /// Builds the receiver from what is known about it. `web_interface_ports`
+    /// is the result of [`web_interface::probe_ports`].
     fn assemble(
         self,
-        info: Info,
+        mut info: Info,
         http: HttpClient,
         priority: Arc<Priority>,
+        web_interface_ports: Box<[u16]>,
         known: bool,
     ) -> Result<Avr, Error> {
+        info.web_interface_port = self.web_interface_port.or_else(|| {
+            info.web_interface_port.filter(|&port| {
+                let usable = crate::http::web_interface_scheme(port).is_ok();
+                if !usable {
+                    tracing::debug!(host = %info.host, port, "stored web interface port needs the https feature");
+                }
+                usable
+            })
+        });
         let appcommand0300_commands = appcommand0300_commands(info.queries.as_ref());
         let channels = Channels::new(State::new(info.single_zone()));
         let missing = Arc::new(Missing::new(
@@ -3377,10 +3512,14 @@ impl AvrBuilder {
             info.has_heos(),
             http.span().clone(),
         ));
-        let web_interface =
-            HttpClient::web_interface(&info.host, self.web_interface_port, self.web_interface)?
-                .with_priority(priority.clone())
-                .with_span(http.span().clone());
+        let web_interface = WebInterface::new(
+            &info.host,
+            info.web_interface_port,
+            web_interface_ports,
+            self.web_interface,
+            priority.clone(),
+            http.span().clone(),
+        )?;
         Ok(Avr {
             http,
             web_interface,
@@ -3550,6 +3689,7 @@ fn info_from(
         features: device_info.features,
         ranges: device_info.ranges,
         firmware: description.and_then(|d| owned(d.firmware.as_ref())),
+        web_interface_port: None,
         absent: QuerySet::EMPTY,
     }
 }
@@ -4316,8 +4456,7 @@ mod tests {
             ),
             (
                 MissingSources {
-                    video_page: true,
-                    channels_page: true,
+                    web_pages: WebPages::of(VIDEO_SIGNAL_PATH) | WebPages::of(AUDIO_CHANNELS_PATH),
                     ..MissingSources::default()
                 },
                 [UPDATE, BOTH, BOTH, NONE, NONE, refresh],
@@ -4325,7 +4464,7 @@ mod tests {
             (
                 MissingSources {
                     appcommand0300: true,
-                    channels_page: true,
+                    web_pages: WebPages::of(AUDIO_CHANNELS_PATH),
                     ..MissingSources::default()
                 },
                 [UPDATE, NONE, NONE, PAGES, PAGES, refresh],

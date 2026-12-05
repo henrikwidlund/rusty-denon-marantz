@@ -318,6 +318,8 @@ impl Started {
     /// [`AvrBuilder::known`](crate::AvrBuilder::known). The start reads the
     /// zones and then checks them, so this is there before the pages are
     /// read. Without known values it is [`InfoCheck::NotNeeded`] at once.
+    /// It does not report a web interface port that the start finds, see
+    /// [`AvrBuilder::web_interface_probe_ports`](crate::AvrBuilder::web_interface_probe_ports).
     pub async fn info_check(&mut self) -> &InfoCheck {
         if let Some(receiver) = &mut self.info_receiver {
             let check = receiver
@@ -661,9 +663,8 @@ impl Avr {
         }
         // The video page first: it gives HDR, the color space and the pixel
         // depth, which clients need soon.
-        // A video page that answered 404 before is not asked, so it does not
-        // show if the web interface answers now: the first page after it
-        // decides.
+        // A video page that is missing is not asked, so it does not show if
+        // the web interface answers now: the first page after it decides.
         let (video, video_sent) = if options.signal_pages {
             let (result, sent) = self.read_video_page_if_there().await;
             (Some(result), sent)
@@ -751,23 +752,20 @@ impl Avr {
         }
     }
 
-    /// Reads the video signal page. After a 404 it is not asked again.
+    /// Reads the video signal page, unless it is missing.
     async fn read_video_page(&self) -> Result<PageStatus, Error> {
         self.read_video_page_if_there().await.0
     }
 
     /// [`Avr::read_video_page`]. Also gives true if the request was sent.
     async fn read_video_page_if_there(&self) -> (Result<PageStatus, Error>, bool) {
-        if self.missing.video_page.load(Ordering::Relaxed) {
-            return (Ok(PageStatus::NotFound), false);
-        }
         let result = self
             .read_web_interface(VIDEO_SIGNAL_PATH, VideoSignalPage::parse, |state, page| {
                 state.apply_video_signal_page(&page)
             })
             .await;
-        if matches!(result, Ok(PageStatus::NotFound)) {
-            self.missing.video_page.store(true, Ordering::Relaxed);
+        if matches!(result, Ok(PageStatus::Skipped(SkipReason::Missing))) {
+            return (result, false);
         }
         self.forget_telnet_values(&result);
         self.ask_colorimetry_if_unknown().await;
@@ -795,11 +793,8 @@ impl Avr {
         }
     }
 
-    /// Reads the channels page. After a 404 it is not asked again.
+    /// Reads the channels page, unless it is missing.
     async fn read_channels_page(&self) -> Result<PageStatus, Error> {
-        if self.missing.channels_page.load(Ordering::Relaxed) {
-            return Ok(PageStatus::NotFound);
-        }
         let result = self
             .read_web_interface(
                 AUDIO_CHANNELS_PATH,
@@ -807,9 +802,6 @@ impl Avr {
                 |state, page| state.apply_audio_channels_page(&page),
             )
             .await;
-        if matches!(result, Ok(PageStatus::NotFound)) {
-            self.missing.channels_page.store(true, Ordering::Relaxed);
-        }
         self.forget_telnet_values(&result);
         result
     }
@@ -843,16 +835,14 @@ impl Avr {
     /// [`TelnetConfig::signal_wait_min`](crate::TelnetConfig::signal_wait_min).
     /// Call this to see the signal now, or on a timer if the receiver sends
     /// neither changes nor hints. To read the pages also while telnet is
-    /// open, call [`Avr::refresh_signal_pages`]. A page that answered 404 is
-    /// not asked again.
+    /// open, call [`Avr::refresh_signal_pages`]. A page in
+    /// [`MissingSources::web_pages`](crate::MissingSources::web_pages) is not
+    /// asked again.
     ///
     /// # Errors
     ///
     /// Returns an error if nothing could be asked or read: telnet is not open
-    /// and a request did not reach the receiver, or all answered with nothing
-    /// that can be read ([`Error::NothingRead`]). It is also
-    /// [`Error::NothingRead`] when no page was asked, because all answered 404
-    /// before.
+    /// and [`Avr::refresh_signal_pages`] gives an error.
     pub async fn refresh_signal(&self) -> Result<(), Error> {
         self.in_span(self.refresh_signal_in()).await
     }
@@ -881,16 +871,17 @@ impl Avr {
     /// changed the signal and the receiver reports BT.2020 on telnet.
     ///
     /// Use it to read pages that failed before, for example at the start. A
-    /// page that answered 404 is not asked again.
-    /// Auto low latency mode and quick frame transport come only from the
-    /// video signal page. For the signal now, call [`Avr::refresh_signal`].
+    /// page in [`MissingSources::web_pages`](crate::MissingSources::web_pages)
+    /// is not asked again. Auto low latency mode and quick frame transport
+    /// come only from the video signal page. For the signal now, call
+    /// [`Avr::refresh_signal`].
     ///
     /// # Errors
     ///
     /// Returns an error if nothing was read: the error of a request that did
-    /// not reach the receiver, or [`Error::NothingRead`] if all answered with
-    /// nothing that can be read, or if no page was asked because all answered
-    /// 404 before.
+    /// not reach the receiver or of a probe of the web interface port, or
+    /// [`Error::NothingRead`] if all answered with nothing that can be read,
+    /// or if no page was asked because all are missing.
     pub async fn refresh_signal_pages(&self) -> Result<(), Error> {
         self.in_span(self.refresh_signal_pages_in()).await
     }
@@ -917,8 +908,8 @@ impl Avr {
             return Ok(());
         }
         // Nothing was read: say why. The pages can answer while
-        // `AppCommand0300.xml` does not, and a page that answered 404 before
-        // is not asked, so its error comes last.
+        // `AppCommand0300.xml` does not, and a missing page is not asked, so
+        // its error comes last.
         video?;
         channels?;
         appcommand0300?;
@@ -934,6 +925,7 @@ impl Avr {
         after_video: VideoPage,
     ) -> Result<StartPages, Error> {
         let mut pages = Vec::with_capacity(SettingsGroup::ALL.len());
+        let mut asked = false;
         for group in SettingsGroup::ALL {
             let result = self
                 .read_web_interface(
@@ -945,12 +937,14 @@ impl Avr {
             // The first answer, also the one of the video page, shows that the
             // web interface is there. A page that does not answer after that
             // is a problem of the page: the receiver is busy, and the other
-            // pages are still read.
-            let status = if pages.is_empty() && after_video != VideoPage::Answered {
+            // pages are still read. A missing page is not asked, so it does not
+            // show this.
+            let status = if !asked && after_video != VideoPage::Answered {
                 result?
             } else {
                 result.unwrap_or(PageStatus::NoAnswer)
             };
+            asked |= status != PageStatus::Skipped(SkipReason::Missing);
             pages.push((group, status));
         }
         let (video_signal, audio_channels) = if let Some(video_signal) = video_signal {
@@ -988,9 +982,9 @@ impl Avr {
 /// What the start does after the video page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VideoPage {
-    /// The video page is not asked: the signal pages are off, or it answered
-    /// 404 before. The first page that is read decides if the web interface
-    /// is there.
+    /// The video page is not asked: the signal pages are off, or it is
+    /// missing. The first page that is read decides if the web interface is
+    /// there.
     NotAsked,
     /// The web interface answered, so the other pages are all read.
     Answered,

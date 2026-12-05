@@ -27,7 +27,7 @@ use denon_marantz::TelnetStatus;
 use denon_marantz::{
     Ask, Avr, Error, HttpConfig, HttpReads, Info, InfoCheck, MissingSources, PageStatus, Query,
     QueryGroup, QuerySet, ReceiverType, SkipReason, StartOptions, Started, TelnetConfig,
-    TelnetStart, TelnetSync, UpdateMethod, Zone,
+    TelnetStart, TelnetSync, UpdateMethod, WebPages, Zone,
 };
 use denon_marantz_proto::telnet::{
     SignalPart, answer_prefix, group_queries, is_query_line, signal_queries,
@@ -1661,8 +1661,7 @@ async fn stored_missing_sources_are_not_asked_again_with_known_values() {
     avr.refresh_signal_pages().await.unwrap();
     let missing = avr.missing_sources();
     let expected = MissingSources {
-        video_page: true,
-        channels_page: true,
+        web_pages: WebPages::of(VIDEO_SIGNAL_PATH) | WebPages::of(AUDIO_CHANNELS_PATH),
         ..at_connect
     };
     assert_eq!(missing, expected);
@@ -2035,11 +2034,14 @@ async fn a_second_start_after_a_video_page_404_stops_at_a_web_interface_that_han
     let hang = Arc::new(AtomicBool::new(false));
     let web = {
         let hang = hang.clone();
-        Fake::start(move |_| {
+        Fake::start(move |seen| {
             if hang.load(Ordering::SeqCst) {
                 Reply::Hang
-            } else {
+            } else if seen.path == VIDEO_SIGNAL_PATH {
                 Reply::Status(404)
+            } else {
+                // Not readable, so the page is not marked missing.
+                Reply::Body(b"x".to_vec())
             }
         })
         .await
@@ -2059,6 +2061,79 @@ async fn a_second_start_after_a_video_page_404_stops_at_a_web_interface_that_han
     // The video page is not asked again, so the first page after it decides.
     assert!(report.web_interface.as_ref().unwrap_err().is_unreachable());
     assert_eq!(web.requests().len() - before, 1);
+}
+
+#[tokio::test]
+async fn a_missing_first_settings_page_does_not_hide_a_web_interface_that_hangs() {
+    let hang = Arc::new(AtomicBool::new(false));
+    let web = {
+        let hang = hang.clone();
+        Fake::start(move |seen| {
+            if hang.load(Ordering::SeqCst) {
+                Reply::Hang
+            } else if seen.path == denon_marantz_proto::SettingsGroup::ALL[0].path() {
+                Reply::Status(404)
+            } else {
+                // Not readable, so the page is not marked missing.
+                Reply::Body(b"x".to_vec())
+            }
+        })
+        .await
+    };
+    let telnet = FakeTelnet::start().await;
+    let avr = started_avr(&web, &telnet).await;
+    {
+        let mut started = avr.start().await.unwrap();
+        started.basic_synced().await;
+    }
+    assert!(
+        avr.missing_sources()
+            .web_pages
+            .contains(denon_marantz_proto::SettingsGroup::ALL[0].path())
+    );
+    hang.store(true, Ordering::SeqCst);
+    let before = web.requests().len();
+    let mut started = avr.start().await.unwrap();
+    let report = started.basic_synced().await;
+    // The video page and the first settings page that is asked.
+    assert!(report.web_interface.as_ref().unwrap_err().is_unreachable());
+    assert_eq!(web.requests().len() - before, 2);
+}
+
+#[tokio::test]
+async fn the_start_finds_the_web_interface_port() {
+    let http = avr_x_receiver().await;
+    let web = Fake::start(|_| Reply::Status(404)).await;
+    let info = common::stored_info(&http, ReceiverType::AvrX).await;
+    assert_eq!(info.web_interface_port, None);
+    let avr = Arc::new(
+        fake_builder(&http, ReceiverType::AvrX)
+            .web_interface_probe_ports(&[common::CLOSED_PORT, web.port])
+            .web_interface_config(test_http_config())
+            .known(info)
+            .connect()
+            .await
+            .unwrap(),
+    );
+    let mut started = avr
+        .start_with(StartOptions::new().telnet(false))
+        .await
+        .unwrap();
+    let report = started.basic_synced().await;
+    let pages = report.web_interface.as_ref().unwrap();
+    assert_eq!(pages.video_signal, PageStatus::NotFound);
+    // The check does not report the found port.
+    assert!(matches!(started.info_check().await, InfoCheck::Same));
+    assert_eq!(avr.info().web_interface_port, Some(web.port));
+    drop(started);
+    // A second start does not ask the missing page.
+    let mut started = avr
+        .start_with(StartOptions::new().telnet(false))
+        .await
+        .unwrap();
+    let report = started.basic_synced().await;
+    let pages = report.web_interface.as_ref().unwrap();
+    assert_eq!(pages.video_signal, PageStatus::Skipped(SkipReason::Missing));
 }
 
 #[tokio::test]
@@ -2095,7 +2170,7 @@ async fn refresh_signal_pages_tells_an_unreachable_receiver_after_a_video_page_4
 }
 
 #[tokio::test]
-async fn a_video_page_that_fails_with_500_is_asked_again() {
+async fn a_video_page_that_fails_with_500_twice_is_not_asked_again() {
     let web = Fake::start(|seen| match seen.path.as_str() {
         VIDEO_SIGNAL_PATH => Reply::Status(500),
         _ => Reply::Status(404),
@@ -2118,9 +2193,10 @@ async fn a_video_page_that_fails_with_500_is_asked_again() {
     avr.refresh_signal_pages().await.unwrap();
     avr.refresh_signal_pages().await.unwrap();
     let video = web.count_path(VIDEO_SIGNAL_PATH);
-    // One more try after each 500.
-    assert_eq!(video, 4);
-    assert_eq!(avr.http_reads(Query::HdrFormat), HttpReads::SIGNAL_PAGES);
+    // One more try after the first 500.
+    assert_eq!(video, 2);
+    assert!(avr.missing_sources().web_pages.contains(VIDEO_SIGNAL_PATH));
+    assert_eq!(avr.http_reads(Query::HdrFormat), HttpReads::EMPTY);
 }
 
 #[tokio::test]

@@ -2,9 +2,9 @@
 //! and the names of the sources. The values go into the
 //! [`SourceList`](crate::SourceList) of the state.
 //!
-//! The pages are `/ajax/inputs/get_config?type=N` on port 11080. They list
-//! sources by an index. The index is converted to the telnet source name for
-//! the sources that are known. Other sources keep only the index.
+//! The pages are `/ajax/inputs/get_config?type=N`. They list sources by an
+//! index. The index is converted to the telnet source name for the sources
+//! that are known. Other sources keep only the index.
 
 use crate::MAX_SOURCES;
 use crate::error::Error;

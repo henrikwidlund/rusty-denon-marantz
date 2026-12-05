@@ -86,8 +86,11 @@ pub enum ConfigRule {
     /// types and ports is empty.
     NoProbes,
     /// `AvrBuilder::web_interface_port`: the port uses HTTPS, but the
-    /// `https` feature is off.
+    /// `https` feature is off. `AvrBuilder::web_interface_probe_ports`: all
+    /// ports use HTTPS, but the feature is off.
     HttpsFeatureOff,
+    /// `AvrBuilder::web_interface_probe_ports`: the list of ports is empty.
+    NoWebInterfacePorts,
     /// A rule of the HEOS settings.
     #[cfg(feature = "heos")]
     Heos(denon_marantz_heos::ConfigRule),
@@ -122,6 +125,7 @@ impl ConfigRule {
             Self::HttpsFeatureOff => {
                 "web interface port 443 and ports that end in 443 use HTTPS, which needs the https feature"
             }
+            Self::NoWebInterfacePorts => "the list of web interface ports must not be empty",
             #[cfg(feature = "heos")]
             Self::Heos(rule) => rule.as_str(),
         }
