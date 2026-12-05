@@ -2137,6 +2137,37 @@ async fn the_start_finds_the_web_interface_port() {
 }
 
 #[tokio::test]
+async fn a_start_without_a_web_interface_gives_skipped_pages() {
+    let http = avr_x_receiver().await;
+    let marked = MissingSources {
+        web_interface_refused: true,
+        ..MissingSources::default()
+    };
+    let avr = Arc::new(
+        common::refused_ports_builder(&http, marked)
+            .await
+            .connect()
+            .await
+            .unwrap(),
+    );
+    let mut started = avr
+        .start_with(StartOptions::new().telnet(false))
+        .await
+        .unwrap();
+    let report = started.basic_synced().await;
+    let pages = report.web_interface.as_ref().unwrap();
+    assert_eq!(pages.video_signal, PageStatus::Skipped(SkipReason::Missing));
+    assert!(
+        pages
+            .availability
+            .pages
+            .iter()
+            .all(|(_, status)| *status == PageStatus::Skipped(SkipReason::Missing))
+    );
+    assert!(avr.missing_sources().web_interface);
+}
+
+#[tokio::test]
 async fn refresh_signal_pages_tells_an_unreachable_receiver_after_a_video_page_404() {
     let web = Fake::start(|_| Reply::Status(404)).await;
     let hang = Arc::new(AtomicBool::new(false));

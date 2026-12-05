@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use denon_marantz::{
-    Adaptive, Avr, AvrBuilder, ConfigRule, Error, FollowUpRead, HttpConfig, Info, Pacing, Source,
+    Adaptive, Avr, AvrBuilder, ConfigRule, Error, FollowUpRead, HttpConfig, Info, MissingSources,
+    Pacing, Source,
 };
 use denon_marantz_proto::ReceiverType;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -983,6 +984,21 @@ pub(crate) async fn stored_info(fake: &Fake, receiver_type: ReceiverType) -> Inf
         .info()
         .as_ref()
         .clone()
+}
+
+/// A builder with the stored `Info` of `fake` and `missing`, whose web
+/// interface probe ports all refuse the connection.
+pub(crate) async fn refused_ports_builder(fake: &Fake, missing: MissingSources) -> AvrBuilder {
+    let info = stored_info(fake, ReceiverType::AvrX).await;
+    let mut config = test_http_config();
+    // Windows reports a refused connection after about two seconds.
+    config.connect_timeout = Duration::from_secs(5);
+    config.request_timeout = Duration::from_secs(5);
+    fake_builder(fake, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[CLOSED_PORT, OTHER_CLOSED_PORT])
+        .web_interface_config(config)
+        .known(info)
+        .missing(missing)
 }
 
 /// The settings for an `Avr` at the local address, with

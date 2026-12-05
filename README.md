@@ -717,6 +717,9 @@ have not run on a receiver:
   fake receiver with a self-signed certificate.
 - Receivers without the web interface. The library waits up to one second
   to connect for each page call, see `AvrBuilder::web_interface_config`.
+  After two connects in which every probe port refused the connection, no
+  page is asked. This needs the stored `MissingSources`, see the rules at
+  `MissingSources::web_interface`.
 - The port probe of the web interface with a receiver that uses HTTPS.
   Tests use fake receivers.
 - HEOS: other HEOS devices, for example speakers, groups of players, and
@@ -852,11 +855,16 @@ ask them again, and `http_reads` gives the same result from the start.
 - Read it again after HTTP reads, because they can find more missing sources.
 - Drop it when `started.info_check()` or `avr.verify()` gives changed
   values (see `AvrBuilder::missing`).
-- The library never removes a missing source. To find the sources again,
-  connect without the stored `MissingSources`.
+- The library never removes a missing source, except `web_interface` and its
+  mark `web_interface_refused` (see the rules at
+  `MissingSources::web_interface`). To find the sources again, connect
+  without the stored `MissingSources`. Store the value of
+  `missing_sources()` as it is, not combined with an old value by `|`.
 - `web_pages` has the pages that answered 404, `web_pages_failed` the pages
   that answered HTTP 500 to both tries. A busy receiver can do this too, see
   `MissingSources::web_pages_failed`.
+- `web_interface` is true for a receiver that has no web interface, see
+  `MissingSources::web_interface`.
 
 ### Telnet probe
 

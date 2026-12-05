@@ -19,7 +19,9 @@ pub enum SkipReason {
     /// asked.
     AlreadyRead,
     /// The receiver does not have the page: it is in
-    /// [`MissingSources::all_web_pages`](crate::MissingSources::all_web_pages).
+    /// [`MissingSources::all_web_pages`](crate::MissingSources::all_web_pages),
+    /// or [`MissingSources::web_interface`](crate::MissingSources::web_interface)
+    /// is true.
     Missing,
 }
 

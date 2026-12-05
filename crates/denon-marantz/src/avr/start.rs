@@ -260,7 +260,9 @@ pub struct StartReport {
     /// that the request timed out or the connection failed.
     pub signal: PageStatus,
     /// The pages of the web interface, or the error if the receiver does not
-    /// answer there.
+    /// answer there. With
+    /// [`MissingSources::web_interface`](crate::MissingSources::web_interface),
+    /// it is `Ok` and all pages are skipped.
     pub web_interface: Result<StartPages, Error>,
 }
 

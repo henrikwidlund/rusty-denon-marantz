@@ -786,11 +786,20 @@ impl Info {
         self.http_reads_without(query, MissingSources::default())
     }
 
+    /// [`Info::web_interface_port`] if this build can use it: an HTTPS port
+    /// needs the `https` feature.
+    fn usable_web_interface_port(&self) -> Option<u16> {
+        self.web_interface_port
+            .filter(|&port| crate::http::web_interface_scheme(port).is_ok())
+    }
+
     /// [`Info::http_reads`] without the sources in `missing`. With
     /// [`Avr::missing_sources`], this gives the same as [`Avr::http_reads`].
     #[must_use]
-    pub fn http_reads_without(&self, query: Query, missing: MissingSources) -> HttpReads {
+    pub fn http_reads_without(&self, query: Query, mut missing: MissingSources) -> HttpReads {
         use Query as Q;
+        // A known port drops a stored `web_interface`, as a new `Avr` does.
+        missing.web_interface &= self.usable_web_interface_port().is_none();
         if !self.offers(query) || !self.zones.contains(&query.zone()) {
             return HttpReads::EMPTY;
         }
@@ -923,13 +932,18 @@ pub enum MissingId {
 /// `Serialize` and `Deserialize`. The field names are the stored names. A
 /// field that is not in the stored value is false or empty, and an unknown
 /// field is ignored. Combine two with `|`: a source is missing if one of
-/// them says so.
+/// them says so. [`Avr::missing_sources`] already has the stored sources,
+/// so store it without `|`, see [`MissingSources::web_interface`].
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
     serde(default)
 )]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is stored on its own"
+)]
 pub struct MissingSources {
     /// `AppCommand0300.xml` answered 404, or `Deviceinfo.xml` lists none of
     /// its queries. The values that only this file gives are left out. The
@@ -939,6 +953,40 @@ pub struct MissingSources {
     /// it, or a request with it failed and a request without it was
     /// answered.
     pub tone_control: bool,
+    /// The receiver has no web interface. Then no page is asked: each page
+    /// that would be asked gives
+    /// [`SkipReason::Missing`](crate::SkipReason::Missing), and
+    /// [`MissingSources::all_web_pages`] has all pages.
+    ///
+    /// The rules of this flag and of
+    /// [`MissingSources::web_interface_refused`]:
+    /// - A probe (see [`AvrBuilder::web_interface_probe_ports`]) in which
+    ///   every port refused the connection sets `web_interface_refused`.
+    ///   A timeout does not. Without the `https` feature, a probe that left
+    ///   out an HTTPS port does not either. Windows reports a refused
+    ///   connection after about two seconds, so with a shorter connect time
+    ///   or request time (see [`AvrBuilder::web_interface_config`]) it is a
+    ///   timeout there.
+    /// - If the stored value (see [`AvrBuilder::known`] and
+    ///   [`AvrBuilder::missing`]) has `web_interface_refused`, such a probe
+    ///   also sets `web_interface`. So it takes two connects with such a
+    ///   probe and no answer of the web interface between them. A receiver
+    ///   that starts can refuse for a short time.
+    /// - An answer of the web interface clears `web_interface_refused`. A
+    ///   found port clears both flags.
+    /// - A known port ([`AvrBuilder::web_interface_port`], or a stored
+    ///   [`Info::web_interface_port`] that this build can use) drops a
+    ///   stored `web_interface`. There is no probe then.
+    /// - Store the value of [`Avr::missing_sources`] as it is: an old
+    ///   `web_interface_refused` combined with `|` stays set after an
+    ///   answer. Store it also after a read that gave an error, for example
+    ///   an error in [`StartReport::web_interface`](crate::StartReport::web_interface):
+    ///   the first refused probe gives one.
+    pub web_interface: bool,
+    /// Every port of a probe refused the connection, and the web interface
+    /// has not answered since. See [`MissingSources::web_interface`] for
+    /// the rules.
+    pub web_interface_refused: bool,
     /// Pages of the web interface that answered 404. A stored value from
     /// a version without [`MissingSources::web_pages_failed`] loads into
     /// this field. See [`MissingSources::all_web_pages`].
@@ -954,13 +1002,20 @@ pub struct MissingSources {
 impl MissingSources {
     /// The pages of the web interface that are not asked:
     /// [`MissingSources::web_pages`] and
-    /// [`MissingSources::web_pages_failed`]. A read adds a page to one of
-    /// them. Only pages that are read with a second try can be added: the
-    /// channel level page is never added. A page in this set gives
-    /// [`SkipReason::Missing`](crate::SkipReason::Missing).
+    /// [`MissingSources::web_pages_failed`], or [`WebPages::ALL`] if
+    /// [`MissingSources::web_interface`] is true. A read adds a page to one
+    /// of the two sets. Only pages that are read with a second try can be
+    /// added: the channel level page is never added, and it is asked unless
+    /// [`MissingSources::web_interface`] is true. A page that is not asked
+    /// gives [`SkipReason::Missing`](crate::SkipReason::Missing). For a
+    /// stored value, a known port drops `web_interface`, see its rules.
     #[must_use]
     pub const fn all_web_pages(&self) -> WebPages {
-        self.web_pages.union(self.web_pages_failed)
+        if self.web_interface {
+            WebPages::ALL
+        } else {
+            self.web_pages.union(self.web_pages_failed)
+        }
     }
 }
 
@@ -971,12 +1026,16 @@ impl std::ops::BitOr for MissingSources {
         let Self {
             appcommand0300,
             tone_control,
+            web_interface,
+            web_interface_refused,
             web_pages,
             web_pages_failed,
         } = self;
         Self {
             appcommand0300: appcommand0300 | other.appcommand0300,
             tone_control: tone_control | other.tone_control,
+            web_interface: web_interface | other.web_interface,
+            web_interface_refused: web_interface_refused | other.web_interface_refused,
             web_pages: web_pages | other.web_pages,
             web_pages_failed: web_pages_failed | other.web_pages_failed,
         }
@@ -1166,6 +1225,12 @@ struct Missing {
     /// The receiver is older than the 2016 models, which all have tone
     /// control, and `Deviceinfo.xml` does not say if it has it.
     tone_control_optional: bool,
+    /// [`MissingSources::web_interface`].
+    web_interface: AtomicBool,
+    /// [`MissingSources::web_interface_refused`].
+    web_interface_refused: AtomicBool,
+    /// [`MissingSources::web_interface_refused`] of the stored value.
+    stored_web_interface_refused: bool,
     /// The bits of [`MissingSources::web_pages`].
     web_pages: AtomicU64,
     /// The bits of [`MissingSources::web_pages_failed`].
@@ -1192,6 +1257,9 @@ impl Missing {
                 queries.is_some_and(|queries| !queries.tone_control) || stored.tone_control,
             ),
             tone_control_optional: queries.is_none() && receiver_type == ReceiverType::AvrX,
+            web_interface: AtomicBool::new(stored.web_interface),
+            web_interface_refused: AtomicBool::new(stored.web_interface_refused),
+            stored_web_interface_refused: stored.web_interface_refused,
             web_pages: AtomicU64::new(stored.web_pages.bits()),
             web_pages_failed: AtomicU64::new(stored.web_pages_failed.bits()),
             read_pages: AtomicU64::new(0),
@@ -1203,6 +1271,8 @@ impl Missing {
         MissingSources {
             appcommand0300: self.appcommand0300.load(Ordering::Relaxed),
             tone_control: self.tone_control.load(Ordering::Relaxed),
+            web_interface: self.web_interface.load(Ordering::Relaxed),
+            web_interface_refused: self.web_interface_refused.load(Ordering::Relaxed),
             web_pages: WebPages::from_bits(self.web_pages.load(Ordering::Relaxed)),
             web_pages_failed: WebPages::from_bits(self.web_pages_failed.load(Ordering::Relaxed)),
         }
@@ -1210,6 +1280,9 @@ impl Missing {
 
     /// The pages of the web interface that are not asked.
     fn all_web_pages(&self) -> WebPages {
+        if self.web_interface.load(Ordering::Relaxed) {
+            return WebPages::ALL;
+        }
         WebPages::from_bits(
             self.web_pages.load(Ordering::Relaxed) | self.web_pages_failed.load(Ordering::Relaxed),
         )
@@ -1338,7 +1411,9 @@ impl Avr {
     /// [`Started::basic_synced`](crate::Started::basic_synced). Later reads
     /// can add more: [`Avr::update`], the reads after commands,
     /// [`Avr::refresh_signal_pages`] and each read of the web interface. A
-    /// source is never removed.
+    /// source is never removed, except [`MissingSources::web_interface`] and
+    /// its mark [`MissingSources::web_interface_refused`]: see their rules
+    /// there.
     #[must_use]
     pub fn missing_sources(&self) -> MissingSources {
         self.missing.sources()
@@ -1560,7 +1635,8 @@ impl Avr {
     /// [`AvrBuilder::web_interface_probe_ports`]. Pages that were read
     /// before stay in the state. A receiver without the web interface gives
     /// this error on each call, at the latest after the connect time of
-    /// [`AvrBuilder::web_interface_config`], one second by default.
+    /// [`AvrBuilder::web_interface_config`], one second by default, until
+    /// [`MissingSources::web_interface`] is set.
     pub async fn update_speaker_details(&self) -> Result<SpeakerDetails, Error> {
         self.in_span(self.update_speaker_details_in()).await
     }
@@ -1583,15 +1659,20 @@ impl Avr {
             .await?;
         let channel_levels = if self.dirac_art_active() {
             PageStatus::Skipped(SkipReason::DiracArt)
-        } else {
+        } else if let Some(client) = self.web_interface().await? {
             // No second try: a Dirac ART filter makes this page fail each time.
-            self.read_page(
-                self.web_interface().await?,
-                CHANNEL_LEVELS_PATH,
-                SpeakerTable::parse_channel_levels,
-                |state, table| state.apply_channel_level_table(&table),
-            )
-            .await?
+            let status = self
+                .read_page(
+                    client,
+                    CHANNEL_LEVELS_PATH,
+                    SpeakerTable::parse_channel_levels,
+                    |state, table| state.apply_channel_level_table(&table),
+                )
+                .await?;
+            self.web_interface_answered();
+            status
+        } else {
+            PageStatus::Skipped(SkipReason::Missing)
         };
         let bass = self
             .read_web_interface(BASS_PATH, BassSettings::parse, State::apply_bass_settings)
@@ -1976,15 +2057,47 @@ impl Avr {
             == Some(true)
     }
 
-    /// The client of the web interface. The first call finds the port if it
-    /// is not known, and sets [`Info::web_interface_port`].
-    async fn web_interface(&self) -> Result<&HttpClient, Error> {
-        self.web_interface
-            .client(|port| {
-                let mut info = self.info.write().unwrap_or_else(PoisonError::into_inner);
-                Arc::make_mut(&mut info).web_interface_port = Some(port);
-            })
-            .await
+    /// The client of the web interface, or `None` if
+    /// [`MissingSources::web_interface`] is true. The first call finds the
+    /// port if it is not known, and sets [`Info::web_interface_port`]. It
+    /// sets the flags of the web interface in [`MissingSources`] by their
+    /// rules.
+    async fn web_interface(&self) -> Result<Option<&HttpClient>, Error> {
+        let missing = &self.missing;
+        if missing.web_interface.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let result = self
+            .web_interface
+            .client(
+                |port| {
+                    missing.web_interface_refused.store(false, Ordering::Relaxed);
+                    missing.web_interface.store(false, Ordering::Relaxed);
+                    let mut info = self.info.write().unwrap_or_else(PoisonError::into_inner);
+                    Arc::make_mut(&mut info).web_interface_port = Some(port);
+                },
+                || {
+                    missing.web_interface_refused.store(true, Ordering::Relaxed);
+                    if missing.stored_web_interface_refused {
+                        tracing::debug!(host = %self.info().host, "no web interface, not asked again");
+                        missing.web_interface.store(true, Ordering::Relaxed);
+                    }
+                },
+            )
+            .await;
+        match result {
+            Ok(client) => Ok(Some(client)),
+            Err(_) if missing.web_interface.load(Ordering::Relaxed) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Clears [`MissingSources::web_interface_refused`]: the web interface
+    /// answered.
+    fn web_interface_answered(&self) {
+        self.missing
+            .web_interface_refused
+            .store(false, Ordering::Relaxed);
     }
 
     /// Reads one web interface page into the state. Returns an error only if
@@ -2005,8 +2118,11 @@ impl Avr {
         if self.missing.all_web_pages().intersects(page) {
             return Ok(PageStatus::Skipped(SkipReason::Missing));
         }
-        let client = self.web_interface().await?;
+        let Some(client) = self.web_interface().await? else {
+            return Ok(PageStatus::Skipped(SkipReason::Missing));
+        };
         let first = self.read_page(client, path, &parse, &apply).await?;
+        self.web_interface_answered();
         let status = if matches!(first, PageStatus::Refused(500..) | PageStatus::Unreadable) {
             self.read_page(client, path, &parse, &apply).await?
         } else {
@@ -3253,12 +3369,15 @@ impl AvrBuilder {
     /// read of the web interface can be the first one, also the start.
     ///
     /// If no port answers, the read gives an error, and the next read tries
-    /// again. The error is the first one that [`Error::is_unreachable`]
+    /// again, unless [`MissingSources::web_interface`] gets set (see its
+    /// rules). The error is the first one that [`Error::is_unreachable`]
     /// accepts and that is not a refused connection, for example a timeout.
     /// A refused connection is usual on a port that the receiver does not
     /// use, so it comes next. Else it is the error of the first port. Reads
     /// that run at the same time while no port answers try one after the
-    /// other, each with its own probe.
+    /// other, each with its own probe. If every port refused the
+    /// connection, [`MissingSources::web_interface_refused`] can be set, see
+    /// the rules at [`MissingSources::web_interface`].
     ///
     /// [`Started::info_check`] does not report the found port: after the
     /// first read, compare [`Avr::info`] with the stored value and store it
@@ -3478,29 +3597,31 @@ impl AvrBuilder {
         mut info: Info,
         http: HttpClient,
         priority: Arc<Priority>,
-        web_interface_ports: Box<[u16]>,
+        web_interface_ports: web_interface::ProbePorts,
         known: bool,
     ) -> Result<Avr, Error> {
         info.web_interface_port = self.web_interface_port.or_else(|| {
-            info.web_interface_port.filter(|&port| {
-                let usable = crate::http::web_interface_scheme(port).is_ok();
-                if !usable {
-                    tracing::debug!(host = %info.host, port, "stored web interface port needs the https feature");
-                }
-                usable
-            })
+            let usable = info.usable_web_interface_port();
+            if let Some(port) = info.web_interface_port
+                && usable.is_none()
+            {
+                tracing::debug!(host = %info.host, port, "stored web interface port needs the https feature");
+            }
+            usable
         });
         let appcommand0300_commands = appcommand0300_commands(info.queries.as_ref());
         let channels = Channels::new(State::new(info.single_zone()));
+        let mut stored = if known {
+            self.missing
+        } else {
+            MissingSources::default()
+        };
+        stored.web_interface &= info.web_interface_port.is_none();
         let missing = Arc::new(Missing::new(
             info.receiver_type,
             info.queries.as_ref(),
             appcommand0300_commands.is_empty(),
-            if known {
-                self.missing
-            } else {
-                MissingSources::default()
-            },
+            stored,
         ));
         let appcommand0300_body = definitions_body(&appcommand0300_commands)?;
         let part = |first: bool| {
@@ -4499,9 +4620,22 @@ mod tests {
                 },
                 [UPDATE, NONE, NONE, PAGES, PAGES, refresh],
             ),
+            (
+                MissingSources {
+                    web_interface: true,
+                    ..MissingSources::default()
+                },
+                [UPDATE, BOTH, BOTH, NONE, NONE, refresh],
+            ),
         ] {
             assert_eq!(without(missing), expected, "{missing:?}");
         }
+        let missing = MissingSources {
+            web_interface: true,
+            ..MissingSources::default()
+        };
+        info.web_interface_port = Some(11080);
+        assert_eq!(info.http_reads_without(Query::HdrFormat, missing), PAGES);
     }
 
     #[test]

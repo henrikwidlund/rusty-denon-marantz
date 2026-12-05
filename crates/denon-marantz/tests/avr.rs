@@ -754,12 +754,23 @@ fn missing_sources_combine_their_web_pages() {
     };
     let other = MissingSources {
         tone_control: true,
+        web_interface_refused: true,
         web_pages: bass,
         web_pages_failed: WebPages::of(CROSSOVERS_PATH),
         ..MissingSources::default()
     };
     let both = one | other;
     assert!(both.tone_control);
+    assert!(both.web_interface_refused);
+    assert!(!both.web_interface);
+    assert!(
+        (both
+            | MissingSources {
+                web_interface: true,
+                ..MissingSources::default()
+            })
+        .web_interface
+    );
     assert_eq!(both.web_pages, video | bass);
     assert_eq!(both.web_pages_failed, WebPages::of(CROSSOVERS_PATH));
     assert_eq!(
@@ -787,6 +798,166 @@ async fn a_probe_without_an_answer_gives_the_error_and_no_port() {
     }
     // Each read probes again.
     assert_eq!(closing.count_path(PROBE_PATH), 2);
+    // A closed connection is not a refused one.
+    assert!(!avr.missing_sources().web_interface_refused);
+}
+
+/// An `Avr` with stored values and `missing`, whose probe ports all refuse
+/// the connection.
+async fn avr_with_refused_ports(missing: denon_marantz::MissingSources) -> (Fake, Avr) {
+    let receiver = avr_x_receiver().await;
+    let avr = common::refused_ports_builder(&receiver, missing)
+        .await
+        .connect()
+        .await
+        .unwrap();
+    (receiver, avr)
+}
+
+#[tokio::test]
+async fn a_probe_timeout_keeps_the_stored_mark_and_sets_nothing_more() {
+    use denon_marantz::MissingSources;
+
+    let receiver = avr_x_receiver().await;
+    let info = common::stored_info(&receiver, ReceiverType::AvrX).await;
+    let hanging = Fake::start(|_| Reply::Hang).await;
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_probe_ports(&[hanging.port])
+        .web_interface_config(test_http_config())
+        .known(info)
+        .missing(MissingSources {
+            web_interface_refused: true,
+            ..MissingSources::default()
+        })
+        .connect()
+        .await
+        .unwrap();
+    let error = avr.update_system_settings().await.unwrap_err();
+    assert!(error.is_timeout(), "{error}");
+    let missing = avr.missing_sources();
+    assert!(missing.web_interface_refused);
+    assert!(!missing.web_interface);
+}
+
+#[tokio::test]
+async fn refused_ports_on_two_connects_mark_the_web_interface_missing() {
+    use denon_marantz::{MissingSources, SkipReason};
+
+    // First connect: the reads fail, and only the mark is set.
+    let (_receiver, avr) = avr_with_refused_ports(MissingSources::default()).await;
+    for _ in 0..2 {
+        let error = avr.update_speaker_details().await.unwrap_err();
+        assert!(error.is_unreachable(), "{error}");
+    }
+    let first = avr.missing_sources();
+    assert!(first.web_interface_refused);
+    assert!(!first.web_interface);
+    assert_eq!(first.all_web_pages(), WebPages::EMPTY);
+    // Second connect with the stored mark: the read is skipped.
+    let (_receiver, avr) = avr_with_refused_ports(first).await;
+    let result = avr.update_speaker_details().await.unwrap();
+    assert_eq!(result.distances, PageStatus::Skipped(SkipReason::Missing));
+    assert_eq!(
+        result.channel_levels,
+        PageStatus::Skipped(SkipReason::Missing)
+    );
+    let second = avr.missing_sources();
+    assert!(second.web_interface);
+    assert_eq!(second.all_web_pages(), WebPages::ALL);
+    assert_eq!(
+        avr.update_system_settings().await.unwrap(),
+        PageStatus::Skipped(SkipReason::Missing)
+    );
+    assert_eq!(avr.info().web_interface_port, None);
+}
+
+#[tokio::test]
+async fn a_stored_missing_web_interface_is_not_asked() {
+    use denon_marantz::{MissingSources, SkipReason};
+
+    let (_receiver, web_interface, avr) = avr_with_stored_missing(MissingSources {
+        web_interface: true,
+        ..MissingSources::default()
+    })
+    .await;
+    let result = avr.update_speaker_details().await.unwrap();
+    assert!(!result.any_read());
+    assert_eq!(
+        result.channel_levels,
+        PageStatus::Skipped(SkipReason::Missing)
+    );
+    assert!(matches!(
+        avr.refresh_signal_pages().await,
+        Err(Error::NothingRead)
+    ));
+    assert_eq!(web_interface.requests().len(), 0);
+}
+
+/// An `Avr` with a stored web interface port and `missing`, for a web
+/// interface that gives `reply`.
+async fn avr_with_known_port(
+    missing: denon_marantz::MissingSources,
+    reply: Reply,
+) -> (Fake, Fake, Avr) {
+    let receiver = avr_x_receiver().await;
+    let web_interface = Fake::start(move |_| reply.clone()).await;
+    let mut info = common::stored_info(&receiver, ReceiverType::AvrX).await;
+    info.web_interface_port = Some(web_interface.port);
+    let avr = fake_builder(&receiver, ReceiverType::AvrX)
+        .web_interface_config(test_http_config())
+        .known(info)
+        .missing(missing)
+        .connect()
+        .await
+        .unwrap();
+    (receiver, web_interface, avr)
+}
+
+#[tokio::test]
+async fn an_answer_on_a_known_port_clears_the_refused_mark() {
+    use denon_marantz::MissingSources;
+
+    let marked = MissingSources {
+        web_interface_refused: true,
+        ..MissingSources::default()
+    };
+    let (_receiver, _web, avr) = avr_with_known_port(marked, Reply::Hang).await;
+    avr.update_system_settings().await.unwrap_err();
+    assert!(avr.missing_sources().web_interface_refused);
+    let (_receiver, _web, avr) = avr_with_known_port(marked, Reply::Status(404)).await;
+    avr.update_system_settings().await.unwrap();
+    assert!(!avr.missing_sources().web_interface_refused);
+}
+
+#[tokio::test]
+async fn a_known_port_wins_over_a_stored_missing_web_interface() {
+    use denon_marantz::MissingSources;
+
+    let missing = MissingSources {
+        web_interface: true,
+        ..MissingSources::default()
+    };
+    let (_receiver, web, avr) = avr_with_known_port(missing, Reply::Status(404)).await;
+    assert_eq!(
+        avr.update_system_settings().await.unwrap(),
+        PageStatus::NotFound
+    );
+    assert!(!avr.missing_sources().web_interface);
+    assert_eq!(web.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_found_port_clears_the_refused_mark() {
+    use denon_marantz::MissingSources;
+
+    let (_receiver, web_interface, avr) = avr_with_stored_missing(MissingSources {
+        web_interface_refused: true,
+        ..MissingSources::default()
+    })
+    .await;
+    avr.update_speaker_details().await.unwrap();
+    assert_eq!(avr.info().web_interface_port, Some(web_interface.port));
+    assert!(!avr.missing_sources().web_interface_refused);
 }
 
 #[tokio::test]
@@ -2119,6 +2290,7 @@ fn missing_sources_survive_serde() {
     use denon_marantz_proto::{AUDIO_CHANNELS_PATH, VIDEO_SIGNAL_PATH};
     let missing = MissingSources {
         appcommand0300: true,
+        web_interface_refused: true,
         web_pages: WebPages::of(VIDEO_SIGNAL_PATH),
         web_pages_failed: WebPages::of(AUDIO_CHANNELS_PATH),
         ..MissingSources::default()
@@ -2126,7 +2298,7 @@ fn missing_sources_survive_serde() {
     let text = serde_json::to_string(&missing).unwrap();
     assert_eq!(
         text,
-        r#"{"appcommand0300":true,"tone_control":false,"web_pages":["/ajax/info/get_config?type=3"],"web_pages_failed":["/ajax/info/get_config?type=2"]}"#
+        r#"{"appcommand0300":true,"tone_control":false,"web_interface":false,"web_interface_refused":true,"web_pages":["/ajax/info/get_config?type=3"],"web_pages_failed":["/ajax/info/get_config?type=2"]}"#
     );
     let back: MissingSources = serde_json::from_str(&text).unwrap();
     assert_eq!(back, missing);

@@ -102,6 +102,9 @@ impl WebPages {
     /// No page.
     pub const EMPTY: Self = Self(0);
 
+    /// All pages that the library reads with a second try.
+    pub const ALL: Self = Self(u64::MAX >> (u64::BITS as usize - PAGE_COUNT));
+
     /// The set with the page of `path` only. Empty if the library does not
     /// read the page with a second try, for example the channel level page.
     #[must_use]
@@ -193,6 +196,16 @@ impl<'de> serde::Deserialize<'de> for WebPages {
     }
 }
 
+/// The ports that a probe of the web interface tries, see [`probe_ports`].
+#[derive(Debug)]
+pub(super) struct ProbePorts {
+    ports: Box<[u16]>,
+    /// False if HTTPS ports were left out. Then a probe in which every port
+    /// refused the connection does not show that the receiver has no web
+    /// interface.
+    complete: bool,
+}
+
 /// The ports to try for the web interface: `ports` without the HTTPS ports
 /// when the `https` feature is off.
 ///
@@ -201,7 +214,7 @@ impl<'de> serde::Deserialize<'de> for WebPages {
 /// [`ConfigRule::NoWebInterfacePorts`] if `ports` is empty, and
 /// [`ConfigRule::HttpsFeatureOff`] if all ports use HTTPS and the feature is
 /// off.
-pub(super) fn probe_ports(ports: &[u16]) -> Result<Box<[u16]>, Error> {
+pub(super) fn probe_ports(ports: &[u16]) -> Result<ProbePorts, Error> {
     if ports.is_empty() {
         return Err(Error::InvalidConfig(ConfigRule::NoWebInterfacePorts));
     }
@@ -213,7 +226,10 @@ pub(super) fn probe_ports(ports: &[u16]) -> Result<Box<[u16]>, Error> {
     if usable.is_empty() {
         return Err(Error::InvalidConfig(ConfigRule::HttpsFeatureOff));
     }
-    Ok(usable)
+    Ok(ProbePorts {
+        complete: usable.len() == ports.len(),
+        ports: usable,
+    })
 }
 
 /// The client of the web interface. If the port is not known, the first read
@@ -222,7 +238,7 @@ pub(super) fn probe_ports(ports: &[u16]) -> Result<Box<[u16]>, Error> {
 pub(super) struct WebInterface {
     client: OnceCell<HttpClient>,
     /// The ports to try, see [`probe_ports`].
-    ports: Box<[u16]>,
+    ports: ProbePorts,
     host: String,
     config: HttpConfig,
     priority: Arc<Priority>,
@@ -239,7 +255,7 @@ impl WebInterface {
     pub(super) fn new(
         host: &str,
         port: Option<u16>,
-        ports: Box<[u16]>,
+        ports: ProbePorts,
         config: HttpConfig,
         priority: Arc<Priority>,
         span: Span,
@@ -265,22 +281,37 @@ impl WebInterface {
     }
 
     /// The client. If the port is not known, [`WebInterface::probe`] finds
-    /// it, and `found` gets it. Calls that wait for a failed probe run their
-    /// own probe, one after the other.
+    /// it, and `found` gets it. `refused` is called if every port of the
+    /// probe refused the connection and no port was left out, see
+    /// [`ProbePorts`]. Calls that wait for a failed probe run their own
+    /// probe, one after the other.
     ///
     /// # Errors
     ///
     /// The error of [`WebInterface::probe`].
-    pub(super) async fn client(&self, found: impl FnOnce(u16)) -> Result<&HttpClient, Error> {
+    pub(super) async fn client(
+        &self,
+        found: impl FnOnce(u16),
+        refused: impl FnOnce(),
+    ) -> Result<&HttpClient, Error> {
         if let Some(client) = self.client.get() {
             return Ok(client);
         }
         self.client
             .get_or_try_init(|| async {
-                let (port, client) = self.probe().await?;
-                tracing::debug!(host = %self.host, port, "web interface port found");
-                found(port);
-                Ok(client)
+                match self.probe().await {
+                    Ok((port, client)) => {
+                        tracing::debug!(host = %self.host, port, "web interface port found");
+                        found(port);
+                        Ok(client)
+                    }
+                    Err((error, all_refused)) => {
+                        if all_refused {
+                            refused();
+                        }
+                        Err(error)
+                    }
+                }
             })
             .await
     }
@@ -291,12 +322,15 @@ impl WebInterface {
     ///
     /// # Errors
     ///
-    /// If no port answers, the first error of [`probe_error`].
-    async fn probe(&self) -> Result<(u16, HttpClient), Error> {
+    /// If no port answers, the error of [`probe_error`], and true if every
+    /// port refused the connection and no port was left out (see
+    /// [`ProbePorts`]).
+    async fn probe(&self) -> Result<(u16, HttpClient), (Error, bool)> {
         type Try = Pin<Box<dyn Future<Output = (HttpClient, Result<(), Error>)> + Send>>;
-        let mut tries = Vec::with_capacity(self.ports.len());
-        for &port in &self.ports {
-            let client = self.client_for(port)?;
+        let ports = &self.ports.ports;
+        let mut tries = Vec::with_capacity(ports.len());
+        for &port in ports {
+            let client = self.client_for(port).map_err(|error| (error, false))?;
             let request: Try = Box::pin(async move {
                 let result = client.get(PROBE_PATH).await.map(drop);
                 (client, result)
@@ -313,12 +347,12 @@ impl WebInterface {
                 };
                 *slot = None;
                 match result {
-                    Ok(()) => return Poll::Ready(Ok((self.ports[index], client))),
+                    Ok(()) => return Poll::Ready(Ok((ports[index], client))),
                     Err(error) if error.is_status() => {
-                        return Poll::Ready(Ok((self.ports[index], client)));
+                        return Poll::Ready(Ok((ports[index], client)));
                     }
                     Err(error) => {
-                        tracing::debug!(host = %self.host, port = self.ports[index], %error, "no web interface on port");
+                        tracing::debug!(host = %self.host, port = ports[index], %error, "no web interface on port");
                         errors[index] = Some(error);
                     }
                 }
@@ -326,7 +360,11 @@ impl WebInterface {
             if tries.iter().any(Option::is_some) {
                 return Poll::Pending;
             }
-            Poll::Ready(Err(probe_error(&mut errors)))
+            let all_refused = self.ports.complete
+                && errors
+                    .iter()
+                    .all(|error| error.as_ref().is_some_and(Error::is_connection_refused));
+            Poll::Ready(Err((probe_error(&mut errors), all_refused)))
         })
         .await
     }
@@ -374,6 +412,11 @@ mod tests {
     }
 
     #[test]
+    fn all_has_each_page() {
+        assert_eq!(WebPages::ALL.paths().collect::<Vec<_>>(), PAGES);
+    }
+
+    #[test]
     fn paths_give_the_pages_back() {
         let set = WebPages::of(VIDEO_SIGNAL_PATH) | WebPages::of(SYSTEM_SETTINGS_PATH);
         assert_eq!(
@@ -415,10 +458,13 @@ mod tests {
             Err(Error::InvalidConfig(ConfigRule::NoWebInterfacePorts))
         ));
         let ports = probe_ports(&PROBE_PORTS).unwrap();
+        assert!(probe_ports(&[WEB_INTERFACE_PORT]).unwrap().complete);
         if cfg!(feature = "https") {
-            assert_eq!(*ports, PROBE_PORTS);
+            assert_eq!(*ports.ports, PROBE_PORTS);
+            assert!(ports.complete);
         } else {
-            assert_eq!(*ports, [WEB_INTERFACE_PORT]);
+            assert_eq!(*ports.ports, [WEB_INTERFACE_PORT]);
+            assert!(!ports.complete);
             assert!(matches!(
                 probe_ports(&[WEB_INTERFACE_HTTPS_PORT]),
                 Err(Error::InvalidConfig(ConfigRule::HttpsFeatureOff))
