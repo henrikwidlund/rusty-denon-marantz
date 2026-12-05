@@ -45,8 +45,8 @@ impl Query {
     /// - the values of [`QueryGroup::Signal`] and [`QueryGroup::Older`],
     ///   except the values of [`Query::is_optional_signal`],
     /// - `CV?` (the channel volumes), `SSQS ?` (the quick select names,
-    ///   Marantz `SSQSNZMA ?`), `PSIMAXSWM ?` (IMAX subwoofer mode) and `PV?`
-    ///   (picture mode),
+    ///   Marantz `SSQSNZMA ?`), `PSIMAXSWM ?` (IMAX subwoofer mode), `PV?`
+    ///   (picture mode) and `DC?` (digital codec),
     /// - auto lip sync: some Marantz receivers answer only one of its two
     ///   queries.
     #[must_use]
@@ -64,6 +64,15 @@ impl Query {
             && !self.silent_while_present()
     }
 
+    /// Returns false for the values in the list of
+    /// [`Query::silence_proves_absent`]: a probe never marks them absent.
+    /// True for all other values, also for zone values and the values that
+    /// depend on the sound mode.
+    #[must_use]
+    pub fn silence_can_prove_absent(self) -> bool {
+        !self.silent_while_present()
+    }
+
     /// The values that [`Query::silence_proves_absent`] never counts as
     /// absent, besides the sound mode values.
     fn silent_while_present(self) -> bool {
@@ -78,6 +87,7 @@ impl Query {
                     | Self::QuickSelectNames
                     | Self::ImaxSubwooferMode
                     | Self::PictureMode
+                    | Self::DigitalCodec
                     | Self::AutoLipSync
                     | Self::AutoLipSyncAls
             )
@@ -182,10 +192,20 @@ mod tests {
             Query::QuickSelectNames,
             Query::ImaxSubwooferMode,
             Query::PictureMode,
+            Query::DigitalCodec,
             Query::AutoLipSync,
             Query::AutoLipSyncAls,
         ] {
             assert!(!query.silence_proves_absent(all_on()), "{query:?}");
+            assert!(!query.silence_can_prove_absent(), "{query:?}");
+        }
+        assert!(Query::DelayTime.silence_can_prove_absent());
+        assert!(Query::HdrFormat.silence_can_prove_absent());
+        assert!(!Query::VideoResolution.silence_can_prove_absent());
+        for &query in Query::ALL {
+            if query.silence_proves_absent(all_on()) {
+                assert!(query.silence_can_prove_absent(), "{query:?}");
+            }
         }
     }
 

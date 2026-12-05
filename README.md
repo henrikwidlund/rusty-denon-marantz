@@ -892,11 +892,13 @@ its text, so in rare cases a power line of another source counts too.
 Store `probe.absent_after(stored)`, where `stored` is the stored set (empty
 at first; it also has the values that the telnet connection added, see
 below), for example `avr.info().absent`: a value in `unknown` keeps what an
-earlier probe found. Pass it to `AvrBuilder::absent`. Serde leaves
-`Info::absent` out, so store the set on its own. To use it on the running
-connection, pass it to `avr.set_absent`. Telnet queries and `Info` values
-made after that call use it. Queries that wait to be sent, and waits that
-run, keep the old set: call `telnet_refresh` after it if needed.
+earlier probe found, and a stored value that a probe never marks absent
+(`Query::silence_can_prove_absent`) is dropped. Pass it to
+`AvrBuilder::absent`. Serde leaves `Info::absent` out, so store the set on
+its own. To use it on the running connection, pass it to `avr.set_absent`.
+Telnet queries and `Info` values made after that call use it. Queries that
+wait to be sent, and waits that run, keep the old set: call `telnet_refresh`
+after it if needed.
 
 After a connect with the set, or after `set_absent` (read `avr.info()` again
 after it), `Info::offers`, `Info::offers_line` and `Info::offers_command` are

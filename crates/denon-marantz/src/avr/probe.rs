@@ -120,15 +120,20 @@ impl Probe {
     /// [`Probe::absent`], and each stored value that is not in
     /// [`Probe::answered`]. A value in [`Probe::unknown`] keeps what
     /// an earlier probe found, for example a value of a zone that was off.
+    /// A value that a probe never marks absent is dropped, see
+    /// [`Query::silence_can_prove_absent`][can_prove].
     /// Pass the result to [`AvrBuilder::absent`](crate::AvrBuilder::absent),
     /// to [`Avr::set_absent`](crate::Avr::set_absent), or store it in
     /// [`Info::absent`](crate::Info::absent).
+    ///
+    /// [can_prove]: denon_marantz_proto::telnet::Query::silence_can_prove_absent
     #[must_use]
     pub fn absent_after(&self, stored: QuerySet) -> QuerySet {
         stored
             .iter()
             .filter(|&query| !self.answered.contains(query))
             .chain(self.absent.iter())
+            .filter(|&query| query.silence_can_prove_absent())
             .collect()
     }
 }
@@ -420,6 +425,26 @@ mod tests {
             .collect();
         assert_eq!(probe.absent_after(stored), after);
         assert_eq!(probe.absent_after(QuerySet::EMPTY), probe.absent);
+    }
+
+    #[test]
+    fn stored_values_a_probe_never_marks_are_dropped() {
+        use denon_marantz_proto::telnet::Query;
+        let probe = Probe {
+            complete: true,
+            absent: QuerySet::EMPTY.with(Query::PictureMode),
+            unknown: [Query::HdrFormat, Query::DigitalCodec]
+                .into_iter()
+                .collect(),
+            ..Probe::default()
+        };
+        let stored: QuerySet = [Query::HdrFormat, Query::DigitalCodec, Query::ChannelVolume]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            probe.absent_after(stored),
+            QuerySet::EMPTY.with(Query::HdrFormat)
+        );
     }
 
     #[cfg(feature = "serde")]
