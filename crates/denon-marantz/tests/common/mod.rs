@@ -156,12 +156,23 @@ impl Fake {
         Self::start_on(LOOPBACK, handler).await
     }
 
-    /// Like [`Fake::start`], on the address `bind`.
+    /// Like [`Fake::start`], on the address `bind`, which must use port 0.
+    /// The port does not end in 443, because the client uses HTTPS for such
+    /// a web interface port.
     pub(crate) async fn start_on(
         bind: &str,
         handler: impl Fn(&Seen) -> Reply + Send + Sync + 'static,
     ) -> Self {
-        let listener = TcpListener::bind(bind).await.unwrap();
+        // Held until the end, so that the next bind gets another port.
+        let mut skipped = Vec::new();
+        let listener = loop {
+            let listener = TcpListener::bind(bind).await.unwrap();
+            if listener.local_addr().unwrap().port() % 1000 != 443 {
+                break listener;
+            }
+            skipped.push(listener);
+        };
+        drop(skipped);
         Self::listen(listener, handler, |socket| async move { Some(socket) })
     }
 
