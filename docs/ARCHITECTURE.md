@@ -36,14 +36,18 @@ flowchart TD
    over HTTP to find the kind of receiver, its HTTP port, brand and model.
    With `AvrBuilder::known` it sends no request.
 3. `Avr::start` reads the zones over HTTP. Telnet, the other HTTP reads and,
-   with the `heos` feature, HEOS fill in the rest in the background.
+   with the `heos` feature, HEOS fill in the rest in the background. If the
+   port of the web interface is not known (`AvrBuilder::web_interface_port`
+   or a stored `Info`), its first read finds it: by default it asks port
+   11080 and, with the `https` feature, port 10443 at the same time.
 4. Every receiver value goes through `Channels`, which keeps the `State` and
    sends a `Change` for each change. HEOS has its own state and its own
    changes.
 5. Commands use telnet while it is open, and HTTP otherwise.
 
-`discover` needs the `discovery` feature, the telnet task needs `telnet`, and
-`Avr::heos` needs `heos` and a receiver with HEOS.
+`discover` needs the `discovery` feature, the telnet task needs `telnet`, a
+web interface on an HTTPS port needs `https`, and `Avr::heos` needs `heos` and
+a receiver with HEOS.
 
 ```mermaid
 flowchart LR
@@ -151,9 +155,20 @@ channels every `TelnetConfig::signal_check` (5 s, `None` turns it off).
 - Values of `Info::absent` are left out.
 - A random wait of up to 0.5 s is added to each wait before a check.
 
-**Absent values.** Misses and lines of HDR, FRL and ECI change
-`Info::absent` (`telnet::Absent`, which shares the `Info` of the `Avr`), see
-`Avr::watch_absent`.
+**Absent values.** Some receivers do not have HDR (`SSINFSIGHDR ?`), the FRL
+rate (`SSINFSIGFRL ?`) or the extended colorimetry (`SSINFSIGECI ?`), and
+never answer these queries.
+
+- Telnet counts each such query that the receiver handled without an answer,
+  while the main zone is on. A query counts as handled when a query that was
+  written after it is answered.
+- After three such misses in a row, telnet adds the value to `Info::absent`
+  and leaves its query out.
+- Any line of the value removes it from `Info::absent` and starts the count
+  again.
+- The count is kept over the connections of one `Avr`.
+- `Avr::watch_absent` gives each change.
+- `telnet::Absent` holds the set. It shares the `Info` of the `Avr`.
 
 ### Close and connect again
 

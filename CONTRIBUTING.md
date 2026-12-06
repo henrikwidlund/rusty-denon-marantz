@@ -46,13 +46,18 @@ Describe breaking changes in the PR and explain why they are needed.
 2. Create a fork of the repository on GitHub, if you do not have one.
 3. In your fork, create a branch from `main` (`git checkout -b mybranch`).
     - Use a name that shows the purpose, for example `githubhandle/bug-description` or `githubhandle/feat-issue_id`.
-4. Make and commit your changes to the branch.
-    - Follow [Commit Messages](#commit-messages).
+4. Make your changes on the branch.
 5. Add tests for your change, if applicable.
+    - In a test that waits for something that must come, use `wait_until`
+      and `WAIT_LIMIT` from
+      `crates/denon-marantz-heos/tests/common/wait.rs`.
+    - If you change a parser, see [Fuzzing](#fuzzing).
 6. Run these checks. CI runs them too, and more (other systems, the
    minimum Rust version, an embedded build, a publish dry run, coverage with
-   at least 90 % of the lines). CI runs `cargo deny` and `cargo audit` when
-   the dependencies change and once a day. The checks:
+   at least 90 % of the lines, and a SonarQube scan for PRs that do not come
+   from a fork). CI stops a job that runs tests after 30 minutes (45 for
+   coverage), so a test that hangs fails. CI runs `cargo deny` and
+   `cargo audit` when the dependencies change and once a day. The checks:
     ```
     export RUSTFLAGS="-D warnings"
     cargo fmt --all --check
@@ -77,12 +82,30 @@ Describe breaking changes in the PR and explain why they are needed.
     cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets
     ```
     - All checks must pass.
-7. Create a PR against the **main** branch.
+    - The four `cargo test` lines with `https` and `logs_hide` run the tests
+      and checks that apply only without the `https` or `sensitive-logs`
+      feature. Each line must run at least one test.
+    - `cargo deny` and `cargo audit` need
+      `cargo install cargo-deny cargo-audit`.
+7. Commit your changes.
+    - Follow [Commit Messages](#commit-messages).
+8. Create a PR against the **main** branch.
     - Describe the issue or improvement, the type of change and linked issues.
     - Check that all CI checks pass.
-8. Wait for feedback from the maintainers.
-9. When the maintainers approve and all checks pass, the PR is merged.
+9. Wait for feedback from the maintainers.
+10. When the maintainers approve and all checks pass, the PR is merged.
     - You can delete your branch after the merge.
+
+## Fuzzing
+
+The fuzz targets for the parsers are in `fuzz/fuzz_targets`. `fuzz/` is its
+own workspace with its own `Cargo.lock`.
+
+If you change a parser, check that a fuzz target covers the change. If not,
+add or update a target. A new target needs a `[[bin]]` entry in
+`fuzz/Cargo.toml`.
+
+Run a target with `cargo +nightly fuzz run <target>`. This needs `cargo-fuzz`.
 
 ## Testing with real devices
 

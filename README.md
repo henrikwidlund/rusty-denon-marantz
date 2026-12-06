@@ -10,6 +10,14 @@ Contents:
 - [Receiver setup](#receiver-setup)
 - [Install](#install)
 - [Usage](#usage)
+  - [Start](#start)
+  - [Waits after the start](#waits-after-the-start)
+  - [Close](#close)
+  - [What the receiver offers](#what-the-receiver-offers)
+  - [Web interface](#web-interface)
+  - [Signal](#signal)
+  - [What plays](#what-plays)
+  - [Method names and errors](#method-names-and-errors)
 - [Without telnet](#without-telnet)
 - [HEOS](#heos)
 - [Features of the `denon-marantz` crate](#features-of-the-denon-marantz-crate)
@@ -58,10 +66,7 @@ reads the state again.
 - Tuner: band, mode, frequency, presets and preset names. Presets work in the
   form 01 to 56 and in the form A1 to G8 of older receivers. The library uses
   the form that the receiver reports, else a form that the caller gives, else
-  01 to 56 on current receivers. `probe_tuner` asks on telnet if a receiver
-  has a tuner, which it can tell only while the source is the tuner.
-  `Avr::tuner_info` uses what the tuner reports when `Info::tuner` is
-  unknown.
+  01 to 56 on current receivers.
   - HD Radio in North America models: frequency, multicast channel, presets,
     signal level and station information.
 - Settings with two values: `Avr::toggle` sends the other value and returns
@@ -91,9 +96,13 @@ reads the state again.
   from about 2015 list them, and the library sends only those.
 - Whether the receiver has a tuner and which bands it has (`Info::tuner`,
   `Avr::tuner_info`, `probe_tuner`).
-  Receivers older than about 2013 do not say. Newer receivers do not say
-  either: they list a tuner source also when only the models of some regions
-  have a tuner.
+  - `Info::tuner` is known only when the device information says it.
+    Receivers older than about 2013 do not say it. Newer receivers list a
+    tuner source also when only the models of some regions have a tuner.
+  - `probe_tuner` asks on telnet. The receiver can tell only while the
+    source is the tuner.
+  - `Avr::tuner_info` uses what the tuner reports when `Info::tuner` is
+    unknown.
 - Discovery with SSDP, and with mDNS when the `mdns` feature is on.
 
 A command that the receiver would ignore without an answer is not sent when the
@@ -112,7 +121,7 @@ differ like this:
 |---|---|
 | Without `AppCommand` | Read over the status pages. |
 | From about 2011 to 2016 | More settings, see the `Older` query group in [Telnet queries](#telnet-queries). |
-| Before about 2013 | Send the lowest volume as `99` or `995`. |
+| Before about 2013 | Send `99` for the lowest volume and `995` for -80.5 dB. Both are read as the lowest volume. |
 | From about 2015 | List in `Deviceinfo.xml` which `AppCommand` queries they answer. Only those are sent. |
 | From about 2016 | HTTP on port 8080. List their features and value ranges in `Deviceinfo.xml`. Answer the HDMI output over HTTP. Give more settings over `AppCommand0300.xml`. |
 | `CommApiVers` 0301 or higher | Have HEOS. Telnet checks the signal, see [Signal changes](#signal-changes). |
@@ -129,8 +138,8 @@ the parts that did not run on a receiver.
 - The library uses these ports of the receiver: telnet on 23, HTTP on 80 or
   8080 (by model), the device description on 8080 or 60006 (by model), the
   web interface on 11080 or with HTTPS on 10443 (by model, see the `https`
-  feature) and HEOS on 1255. Discovery uses SSDP, and mDNS with the `mdns`
-  feature.
+  feature in [Features](#features-of-the-denon-marantz-crate)) and HEOS on
+  1255. Discovery uses SSDP, and mDNS with the `mdns` feature.
 
 ## Install
 
@@ -177,7 +186,9 @@ async fn run() -> Result<(), denon_marantz::Error> {
 ### Start
 
 `start` reads the zones over HTTP, opens telnet and returns. If the telnet port
-does not answer, it waits for the connect timeout first.
+does not answer, it waits for the connect timeout first. With the `heos`
+feature, it also opens HEOS in the background on a receiver that has HEOS.
+The waits do not wait for HEOS, see `Avr::watch_heos_status`.
 
 In the background, the start then reads:
 
@@ -185,12 +196,13 @@ In the background, the start then reads:
   modes and the Dirac Live slots).
 - Over HTTP, one after the other: the video signal page, the audio signal and
   the channels, the Audyssey settings, the video values and the HDMI output,
-  and the web interface pages that say which settings are available. A page
-  that fails is asked once more.
+  and the web interface pages that say which settings are available. The
+  channels page is read only if the audio signal request did not give the
+  channels. A page that fails is asked once more.
 - On telnet: the signal values that the other requests did not give.
 
-The report says what happened to each part. A second `start` while one still
-runs gives `Error::StartRunning` and reads nothing.
+A second `start` while one still runs gives `Error::StartRunning` and reads
+nothing.
 
 Pass `StartOptions` to `avr.start_with(..)` to:
 
@@ -211,16 +223,18 @@ it, also while a page or the slow
 
 ### Waits after the start
 
-`start` returns when the zones are read. Two waits can follow:
+`start` returns when the zones are read and telnet is open, or its connect
+has failed. Two waits can follow:
 
 - `basic_synced()` waits until the HTTP reads and the pages are done.
 - `all_synced()` also waits until the receiver has answered the telnet queries
   of the start, and each list answer has its `END` line. Then the values that
   only telnet gives are in the state.
 
-Both are optional: values that arrive later come as events. Both keep the
-report, so `basic_synced()` and then `all_synced()` works. A wait that was
-stopped by a timeout can be called again.
+Both are optional: values that arrive later come as events. Both return the
+`StartReport`, which says what happened to each part. Both keep the report,
+so `basic_synced()` and then `all_synced()` works. A wait that was stopped by
+a timeout can be called again.
 
 The report lists the start queries that got no answer in
 `telnet_not_answered`:
@@ -238,10 +252,13 @@ The report lists the start queries that got no answer in
 `avr.telnet_disconnect()` and `avr.heos_disconnect()` close the connections.
 They wait up to one second for the receiver to close its side, so that it does
 not lose the last command. `heos_disconnect` does not wait while a client from
-`HeosPlayer::client` is kept. Dropping the `Avr` closes them too, in the
-background, while the runtime runs. Call `Started::stop()` if the start still
-runs, then drop the `Started` value. The start task holds the `Avr` until it
-ends; with the `telnet` feature the `Started` value holds it too.
+`HeosPlayer::client` is kept.
+
+Dropping the `Avr` closes them too, in the background, while the runtime
+runs. The `Avr` is dropped only when nothing holds it. The start task holds
+it until it ends, and with the `telnet` feature the `Started` value holds it
+too. So call `Started::stop()` if the start still runs, and drop the
+`Started` value.
 
 ### What the receiver offers
 
@@ -256,6 +273,7 @@ To decide what to show, ask `Info`:
   (`Toggle::query`). The subwoofer toggle also counts when `CV?` is offered,
   and the power of the main zone always counts.
 - `supports(feature)`: a spec of the receiver generation has the feature.
+  True if no spec is known.
 - `readable_over_http(query)`: the receiver offers the value and an HTTP read
   gives it, so it is known without telnet.
 - `http_reads(query)`: the `Avr` methods that read the value over HTTP, as
@@ -274,23 +292,35 @@ To decide what to show, ask `Info`:
 ### Web interface
 
 The web interface is read on request, because it does not send changes.
-If the port is not known, the first read finds it and sets
-`Info::web_interface_port`, see `AvrBuilder::web_interface_probe_ports`:
-store `avr.info()` again after the first read of the web interface (for
-example the start) if it changed. `AvrBuilder::web_interface_port` sets the
-port. A page that the receiver does not have is not asked again, see
-`MissingSources::all_web_pages`:
+
+- Port: if it is not known, the first read of the web interface finds it and
+  sets `Info::web_interface_port` (see
+  `AvrBuilder::web_interface_probe_ports`). The start can be this first read.
+  Store `avr.info()` again after it if the port changed.
+  `AvrBuilder::web_interface_port` sets the port. A port with HTTPS needs the
+  `https` feature.
+- Missing pages: a page that answers 404, or HTTP 500 to both tries of a
+  read before it was ever read, is not asked again. If the receiver has no
+  web interface, no page is asked. See `MissingSources::all_web_pages` and
+  `MissingSources::web_interface`.
+
+The calls:
 
 ```rust,no_run
 async fn read_pages(avr: &denon_marantz::Avr) -> Result<(), denon_marantz::Error> {
     avr.update_speaker_details().await?;
     avr.update_source_details().await?;
     avr.update_settings_availability().await?;
-    avr.update_detailed_availability().await?; // surround parameters, HDMI setup, video output
-    avr.update_signal_and_settings().await?; // signal, channels, Audyssey and HDMI output in one request
-    avr.update_video_details().await?; // on-screen display, TV format, HDCP, 4K/8K per input
-    avr.update_general_settings().await?; // language, firmware update, triggers
+    // Surround parameters, HDMI setup, video output.
+    avr.update_detailed_availability().await?;
+    // On-screen display, TV format, HDCP, 4K/8K per input.
+    avr.update_video_details().await?;
+    // Language, firmware update, triggers.
+    avr.update_general_settings().await?;
     avr.update_system_settings().await?;
+    // Not a web interface page: one request to AppCommand0300.xml for the
+    // signal, the channels, Audyssey and the HDMI output.
+    avr.update_signal_and_settings().await?;
     Ok(())
 }
 ```
@@ -300,8 +330,9 @@ asks on telnet. On a receiver with `AppCommand.xml`, it also reads over HTTP
 what telnet does not report: the zone names, and the dimmer, eco and auto
 standby if `TelnetConfig::query_groups` has no `Device` group. If telnet is
 not open, or closes before the queries are sent, it reads the zones over HTTP
-and then the [settings without telnet](#settings-without-telnet). The web
-interface pages have their own calls. Your code does not choose.
+and then the [settings without telnet](#settings-without-telnet). Your code
+does not choose the way. The web interface pages and what plays have their
+own calls.
 
 ### Signal
 
@@ -344,9 +375,9 @@ telnet, and `refresh*` picks the way for you. The setters are in the controls
 (`avr.zone(..)`, `sound()`, `device()` and others). The values that the setters
 take are in `denon_marantz::proto`.
 
-Each call says what happened to each page. A page that the receiver does not
-have or refuses is not an error. A receiver that cannot be reached is an error,
-see `Error::is_unreachable`.
+The `update_*` calls that read pages say what happened to each page. A page
+that the receiver does not have or refuses is not an error. A receiver that
+cannot be reached is an error, see `Error::is_unreachable`.
 
 ## Without telnet
 
@@ -355,24 +386,26 @@ it is open, and HTTP otherwise, with `GET /goform/formiPhoneAppDirect.xml`.
 A program that does not want telnet never opens it: use
 `avr.start_with(StartOptions::new().telnet(false))`. Over HTTP:
 
-- The receiver answers `200` whether or not it did the command, as telnet
-  gives no answer either. At a high rate, for example a held key, a command can
-  be lost without an error.
-- As on telnet, the receiver does not answer a command. Over HTTP it also
-  sends no events.
-  Queries (`PW?`) need telnet, and give `Error::QueryNeedsTelnet` whenever
+- The receiver answers `200` whether or not it did the command. On telnet it
+  does not answer a command either. At a high rate, for example a held key,
+  a command can be lost without an error.
+- The receiver sends no events over HTTP.
+- Queries (`PW?`) need telnet. They give `Error::QueryNeedsTelnet` whenever
   telnet is not connected, also while it connects again.
 - After a command, the values that it changed are read. For example:
+  - the power after a power command,
   - the volume and mute after a volume command,
   - the source and the sound mode after a source command or a quick select
     of the main zone, because the receiver keeps a sound mode for each
     source,
   - the dimmer, eco and auto standby after a command for one of them,
-  - tone control after a bass or treble command of `avr.tone()`, or after
-    `avr.send(..)` with such a command (these are of the main zone,
-    whatever the zone of the call),
+  - tone control, bass and treble after a tone control, bass or treble
+    command of `avr.tone()`, or after `avr.send(..)` with such a command
+    (these are of the main zone, whatever the zone of the call),
   - the Audyssey settings after an Audyssey command (not while telnet is open,
     which reports them),
+  - the HDMI output after an HDMI output command (not while telnet is open,
+    which reports it),
   - the band and frequency after an analog tuner command while the tuner
     plays,
   - the [settings without telnet](#settings-without-telnet) (not while telnet
@@ -385,20 +418,24 @@ A program that does not want telnet never opens it: use
   source or auto standby command for a zone that is not in `Info::zones`:
   the HTTP reads do not have that zone.
 
-  The read waits until no command came for 500 ms, and not longer than 2 s,
-  so a held key causes few reads. A call whose future is dropped before the
-  request has ended gets no read.
+  The timing of these reads (change it with `AvrBuilder::follow_up_read`,
+  `None` turns the reads off):
 
-  The receiver shows a new power state, source or sound mode late. So these
-  are read again every 1.5 s until a read shows a change, at most 3 times.
-  Commands for other values that come in that time do not delay these reads:
-  the wait above ends when such a read is due, and the values of the commands
-  are read with it.
-  A repeated read after a sound mode command or a source command of the main
-  zone also reads the fast ones of the settings without telnet. The sound
-  mode after a source command is read with the source: it is not read again
-  once a read shows the new source. Change this with
-  `AvrBuilder::follow_up_read`, or turn it off with `None`.
+  - The read waits until no command came for 500 ms, and not longer than
+    2 s, so a held key causes few reads.
+  - A call whose future is dropped before the request has ended gets no
+    read.
+  - The receiver shows a new power state, source or sound mode late. So
+    these are read again every 1.5 s until a read shows a change, at most 3
+    times.
+  - Commands for other values that come in that time do not delay these
+    reads: the first wait ends when such a read is due, and the values of
+    the commands are read with it.
+  - A repeated read after a sound mode command or a source command of the
+    main zone also reads the fast
+    [settings without telnet](#settings-without-telnet).
+  - The sound mode after a source command is read with the source. It is not
+    read again once a read shows the new source.
 - Commands go before the reads that wait, also those of the web interface.
   A read waits while a command waits or runs, and for 250 ms after it, so
   the receiver does the command first.
@@ -425,10 +462,11 @@ watch it with `Heos::changes`. It also:
 - Reads and plays HEOS Favorites and quick selects.
 - Plays a stream from a URL, and an input of the device.
 
-The client does not keep or control the volume and mute. On the AVC-A10H, the
-HEOS volume is shared by the zones. Use the `denon-marantz` crate for them. For
-other HEOS devices, `denon-marantz-heos-proto` has the volume and mute commands
-of players and groups, and `Heos::send` sends them.
+The client does not keep or control the volume and mute. Use the
+`denon-marantz` crate for the volume and mute of a receiver: on the AVC-A10H,
+the HEOS volume is shared by the zones. For other HEOS devices,
+`denon-marantz-heos-proto` has the volume and mute commands of players and
+groups, and `Heos::send` sends them.
 
 ```rust,no_run
 use denon_marantz_heos::Heos;
@@ -461,17 +499,24 @@ The client keeps two connections: one for commands and one for events.
 - It sends one command at a time. A command whose future is dropped before it
   is sent is not sent.
 - If the device answers that it is busy, the command is sent once more after
-  a short wait, before the commands behind it (`HeosConfig::busy_retry`).
+  a short wait, before the commands behind it (`HeosConfig::busy_retry`,
+  `None` turns it off). If the device is still busy, the command fails with
+  `Error::Failed`, and `Error::is_transient` is true.
 - It connects again after a drop, waits longer after each failed try, and then
   reads the state again.
+- If the players cannot be read, the list stays as it was and the change is
+  `Change::PlayersNotRead`. The client reads them again after a wait that
+  starts at `HeosConfig::reconnect_min` and doubles up to 30 seconds (a
+  longer `reconnect_min` stays as it is).
 - If the device refuses to send change events, it connects again too, and
   waits longer after each refusal in a row. A refusal during `Heos::connect`
   can make the connect fail.
-- `HeosConfig` has the times.
 - `Heos::close` closes both connections and waits up to one second for the
   device to close its side. On a shared `Heos`, `Heos::shutdown` closes them
   without the wait. Dropping the `Heos` value closes them in the background,
   while the runtime runs.
+- The timeouts and waits are fields of `HeosConfig`. Pass it to
+  `Heos::connect_with`.
 
 The `denon-marantz-heos-proto` crate has the protocol without IO.
 
@@ -481,8 +526,8 @@ With the `heos` feature, `Avr` opens HEOS too:
   (`Info::has_heos`). Neither the start nor its waits wait for it.
 - If the first connect fails, the status is `HeosPlayerStatus::Failed` with
   the reason, and `Avr::heos_start_error` has the error.
-- `StartOptions::heos(false)` turns off the HEOS start, and
-  `Avr::heos_connect` opens HEOS later.
+- `StartOptions::heos(false)` turns off the HEOS start. `Avr::heos_connect`
+  opens HEOS later, and `Avr::heos_disconnect` closes it.
 - `Avr::watch_heos_status` says when the player of the receiver is found by
   its address or its serial number. `Avr::heos` then gives it for playback.
   `HeosPlayer::with_state` reads its state without a copy.
@@ -527,12 +572,12 @@ Notes about HEOS:
 |---|---|---|
 | `telnet` | yes | Live events and commands on port 23, and `probe_tuner`. Needs `http`. |
 | `http` | yes | AppCommand XML, the web interface and commands over HTTP. |
-| `https` | no | HTTPS for the web interface, see `AvrBuilder::web_interface_port`, and port 10443 in the probe of `AvrBuilder::web_interface_probe_ports`. Accepts any certificate, because receivers use self-signed ones. Builds C code (`ring`): a cross build needs a C compiler for the target. Needs `http`. |
+| `https` | no | HTTPS for the web interface. Port 443 and ports that end in 443 use it (`AvrBuilder::web_interface_port`), and the port search also tries 10443 (`AvrBuilder::web_interface_probe_ports`). Without it, a set HTTPS port makes `connect` fail. Accepts any certificate, because receivers use self-signed ones. Builds C code (`ring`): a cross build needs a C compiler for the target. Needs `http`. |
 | `discovery` | yes | Receiver search with SSDP (`discover`, `discover_until`). Needs `http`. |
 | `mdns` | no | Receiver search with mDNS too (`discover_mdns`, `discover_all`, `discover_all_until`). Starts a thread for each search. Needs `discovery`. |
 | `heos` | no | The HEOS player of the receiver for playback (`Avr::heos`). Needs `http`. |
 | `sensitive-logs` | no | Full messages in trace logs. With `heos`, also the text of JSON errors in HEOS debug logs. They can have personal data. |
-| `serde` | no | `Serialize` and `Deserialize` for `Info` and `MissingSources`, to store them for `AvrBuilder::known` and `AvrBuilder::missing`, for `Probe`, `FirmwareIds` and `QuerySet`, for `StableId` and `PresetForm`, and for `MacAddress`, `Source`, `ListedQuery` and `SamplingRate`. |
+| `serde` | no | `Serialize` and `Deserialize` for the values that a program stores: `Info` (for `AvrBuilder::known`), `MissingSources` (for `AvrBuilder::missing`), `Probe`, `FirmwareIds`, `QuerySet`, `StableId` and `PresetForm`. Also for `MacAddress`, `Source`, `ListedQuery` and `SamplingRate`. |
 
 The `denon-marantz-heos` crate has one feature, `sensitive-logs` (off by
 default): full lines in trace logs, and the text of JSON errors in debug
@@ -575,8 +620,11 @@ and can switch power, so read the header of the file before you run it.
 
 `status` prints the serial number of the receiver, and `discover` prints the
 serial number and the MAC address of each receiver. Remove them before you
-share the output. `start` shows how long `Avr::start` takes and what it read.
-`remote` runs one command. The header of the file lists the commands.
+share the output. The output of `start` and `watch` can have personal data
+too, for example a source name or a title that plays.
+
+`start` shows how long `Avr::start` takes and what it read. `remote` runs one
+command. The header of the file lists the commands.
 
 `heos_watch` prints what changes. `heos_remote` reads commands from the
 standard input, one per line. The header of the file lists the commands. The
@@ -584,11 +632,17 @@ output of both can have personal data, for example a title that plays.
 
 ## Logging
 
-The crates use `tracing`. Set `RUST_LOG=denon_marantz=debug` to see the
-connect steps and the pages that could not be read. `trace` shows each
-message. The `sensitive-logs` feature adds full message text.
-For HEOS, use `RUST_LOG=denon_marantz_heos=debug`. [Log spans](#log-spans)
-explains which logs are in which span.
+The crates use `tracing`. Your program needs a subscriber to see the logs, for
+example `tracing-subscriber`. The examples, except `start`, read the level
+from `RUST_LOG`:
+
+- `RUST_LOG=denon_marantz=debug` shows the connect steps and the pages that
+  could not be read.
+- `RUST_LOG=denon_marantz_heos=debug` does the same for HEOS.
+- `trace` shows each message. The `sensitive-logs` feature adds the full
+  message text.
+
+[Log spans](#log-spans) explains which logs are in which span.
 
 ## Tested
 
@@ -641,9 +695,9 @@ have not run on a receiver:
   as network audio for what plays. No specification or capture shows this.
   `USB`, `IPD`, `FVP`, `USB DIRECT` and `IPOD DIRECT` also count as network
   audio. This was not tested on a receiver.
-- The signal pages of the web interface with an FRL rate, and colorimetry
-  texts other than `BT.2020`: the FRL rate is only seen as no signal. The values
-  of `ALLM` and `QFT` (1 is on) were only seen as off.
+- The signal pages of the web interface with an FRL rate: the rate was only
+  seen as no signal. Colorimetry texts other than `BT.2020` were not seen.
+  `ALLM` and `QFT` (1 is on) were only seen as off.
 - The query `MNZST?` and the `MNZST` event of all zone stereo on other
   receivers.
 - The tactile transducer channel (`CVTTR`) with a connected transducer. The
@@ -693,8 +747,8 @@ have not run on a receiver:
   InstaPrevue (`MNPRV`) and center gain (`PSCEG`). They follow the Denon
   protocol specifications of 2011 to 2016 and the Marantz ones of 2013 to
   2016, and are tested with unit tests only. `PSDIL` is in the Denon and
-  Marantz specifications of 2014 to 2017.
-  The AVC-A10H does not answer `PSFH: ?`.
+  Marantz specifications of 2014 to 2017. The AVC-A10H does not answer
+  `PSFH: ?`.
 - Which sound settings are answered in Super Stadium, Classic Concert, Wide
   Screen and the `PLII` Music, Neo:6 Music and Neo:X Music modes
   (`SoundModeUse`). These are based on the settings that each mode uses, not
@@ -713,15 +767,14 @@ have not run on a receiver:
   after power on before the network answers.
 - The XLR output assignment (`XlrAssign`) on a model that has XLR outputs. The
   AVC-A10H has none and answers the page with zeros.
-- HTTPS for the web interface (`https` feature) with a receiver. Tests use a
-  fake receiver with a self-signed certificate.
-- Receivers without the web interface. The library waits up to one second
-  to connect for each page call, see `AvrBuilder::web_interface_config`.
-  After two connects in which every probe port refused the connection, no
+- HTTPS for the web interface (`https` feature) and the port search with a
+  receiver that uses HTTPS. Tests use fake receivers with a self-signed
+  certificate.
+- Receivers without the web interface. Tests use fake receivers. Each page
+  read waits up to one second to connect (`AvrBuilder::web_interface_config`).
+  After two connects in which every searched port refused the connection, no
   page is asked. This needs the stored `MissingSources`, see the rules at
   `MissingSources::web_interface`.
-- The port probe of the web interface with a receiver that uses HTTPS.
-  Tests use fake receivers.
 - HEOS: other HEOS devices, for example speakers, groups of players, and
   playing an input of another player. The AVC-A10H has one player and no
   groups.
@@ -730,8 +783,9 @@ have not run on a receiver:
 - HEOS volume and mute commands of players and groups in
   `denon-marantz-heos-proto`. They follow the HEOS CLI specification and are
   tested with unit tests only.
-- HEOS: connecting again after a lost connection, the heartbeat, and sending a
-  command again after a busy answer. They are tested with a fake device.
+- HEOS: connecting again after a lost connection, the heartbeat, sending a
+  command again after a busy answer, and reading the players again after a
+  failed read. They are tested with a fake device.
 - TCP keepalive on the telnet and HEOS connections. A test checks that the
   options are set. Finding a receiver that loses power was not tested.
 
@@ -800,8 +854,8 @@ When telnet is not connected, the start reads some settings over
 DRC, the Bluetooth output and the zone 2 and 3 tone.
 
 - Only the queries that `Deviceinfo.xml` lists are sent, and only for the
-  features that it lists. Values without a telnet query for the brand are
-  left out.
+  features that it lists. Values without a telnet query for the brand, and
+  values of a zone that the receiver does not have, are left out.
 - The queries are sent only if `Deviceinfo.xml` lists version 2 of
   `GetSurroundParameter` (the 2016 and newer models).
 - The fast ones are read before `basic_synced()` returns. The slow ones (audio
@@ -824,27 +878,38 @@ Then the old value stays until telnet or a later read gives it.
 To skip these requests, store a copy of `avr.info()`
 (`Info::clone(&avr.info())`; serialize `&*avr.info()` with serde) and pass it
 to `AvrBuilder::known` next time. `connect` then sends nothing, and commands
-can go out at once, over HTTP until telnet is open.
+can go out at once, over HTTP until telnet is open. To make an `Info` by
+hand, start from `Info::new` and set the fields you need.
 
-`start` reads the zones with the stored values and then checks them, in the
-background: `started.info_check()` gives the result before the pages are
-read. `Avr::verify` does the same without a start. If the receiver gives
-other values, connect again with the new `Info` and store it. A new name of
-the receiver counts as another value too. If `start` fails with stored
-values, for example because the port is wrong, call `Avr::verify` or connect
-without them. If `AppCommand.xml` fails during the check with another answer
-than status 404, the check fails and reports no change. The `serde` feature
-makes `Info` serializable. It leaves out `Info::host`, which `connect` takes
-from the builder, and `Info::absent` (see [Telnet probe](#telnet-probe)).
+`start` reads the zones with the stored values and then checks the values in
+the background. `started.info_check()` gives the result before the pages are
+read. `Avr::verify` does the same without a start.
+
+- If the receiver gives other values, connect again with the new `Info` and
+  store it. A new name of the receiver counts as another value too.
+- If `start` fails with stored values, for example because the port is
+  wrong, call `Avr::verify` or connect without them.
+- If `AppCommand.xml` fails during the check with another answer than status
+  404, the check fails and reports no change.
+
+The `serde` feature makes `Info` serializable. It leaves out `Info::host`,
+which `connect` takes from the builder, and `Info::absent` (see
+[Telnet probe](#telnet-probe)).
 
 To find the stored receiver in a search, for example after its address
 changed, compare `stored.ids().same(found.ids())`. It compares the MAC
 addresses, else the serial numbers. It gives `None` if neither can be
-compared. Store `info.stable_id()` as the id of the receiver: it gives the
-MAC address, or the serial number of an old receiver, and does not change
-from one to the other. Its text does not tell if it is a MAC address or a
-serial number, so store the kind too, or store it with the `serde` feature.
-Find the stored id again with `stable_id.same(found.ids())`.
+compared.
+
+Store `info.stable_id()` as the id of the receiver:
+
+- It gives the MAC address, or the serial number of an old receiver, and
+  does not change from one to the other.
+- It gives an error (`MissingId`) if the receiver type is not proven or the
+  receiver gives no id to store.
+- Its text does not tell if it is a MAC address or a serial number, so store
+  the kind too, or store it with the `serde` feature.
+- Find the stored id again with `stable_id.same(found.ids())`.
 
 `avr.missing_sources()` tells which HTTP sources the receiver does not have,
 for example a web interface page (`MissingSources::all_web_pages`). Store it
@@ -854,15 +919,16 @@ ask them again, and `http_reads` gives the same result from the start.
 - The stored `MissingSources` is used only with `AvrBuilder::known`.
 - Read it again after HTTP reads, because they can find more missing sources.
 - Drop it when `started.info_check()` or `avr.verify()` gives changed
-  values (see `AvrBuilder::missing`).
+  values, and when the web interface port changes (see
+  `AvrBuilder::missing`).
 - The library never removes a missing source, except `web_interface` and its
   mark `web_interface_refused` (see the rules at
   `MissingSources::web_interface`). To find the sources again, connect
   without the stored `MissingSources`. Store the value of
   `missing_sources()` as it is, not combined with an old value by `|`.
 - `web_pages` has the pages that answered 404, `web_pages_failed` the pages
-  that answered HTTP 500 to both tries. A busy receiver can do this too, see
-  `MissingSources::web_pages_failed`.
+  that answered HTTP 500 to both tries of a read and were never read before.
+  A busy receiver can do this too, see `MissingSources::web_pages_failed`.
 - `web_interface` is true for a receiver that has no web interface, see
   `MissingSources::web_interface`.
 
@@ -879,26 +945,29 @@ gives a `Probe`:
   zone of the value was on, the sound mode answers the value, the value is
   one that a receiver answers when it has it, and the probe is complete (see
   `Probe::complete`).
-- `unknown`: no answer, but the value may still be there, for example a
-  signal value, or a value of a zone that was off.
+- `unknown`: no answer, but the value may still be there, for example most
+  signal values, or a value of a zone that was off.
 
 The main zone must be on (`Error::MainZoneOff`). It sends one query for each
 value, so it takes many seconds, and longer while the receiver sends many
 lines. `probe.complete` is false if the time limit came first or the order of
 the answers is not proven (see `Probe::complete`): probe again then, with a
 larger limit after a time limit. The answer to the last query is matched by
-its text, so in rare cases a power line of another source counts too.
+its text, so in rare cases a power line that does not answer this query
+counts too, for example after a power change by another client.
 
-Store `probe.absent_after(stored)`, where `stored` is the stored set (empty
-at first; it also has the values that the telnet connection added, see
-below), for example `avr.info().absent`: a value in `unknown` keeps what an
-earlier probe found, and a stored value that a probe never marks absent
-(`Query::silence_can_prove_absent`) is dropped. Pass it to
-`AvrBuilder::absent`. Serde leaves `Info::absent` out, so store the set on
-its own. To use it on the running connection, pass it to `avr.set_absent`.
-Telnet queries and `Info` values made after that call use it. Queries that
-wait to be sent, and waits that run, keep the old set: call `telnet_refresh`
-after it if needed.
+Store `probe.absent_after(stored)`. `stored` is the current set, for example
+`avr.info().absent`. It is empty at first, and it also has the values that
+the telnet connection added (see below). A value in `unknown` keeps what an
+earlier probe found. A stored value that a probe never marks absent
+(`Query::silence_can_prove_absent`) is dropped.
+
+- Serde leaves `Info::absent` out, so store the set on its own.
+- Pass the set to `AvrBuilder::absent` at the next connect.
+- To use it on the running connection, pass it to `avr.set_absent`. Telnet
+  queries and `Info` values made after that call use it. Queries that wait
+  to be sent, and waits that run, keep the old set: call `telnet_refresh`
+  after it if needed.
 
 After a connect with the set, or after `set_absent` (read `avr.info()` again
 after it), `Info::offers`, `Info::offers_line` and `Info::offers_command` are
@@ -911,8 +980,9 @@ adds only HDR, the FRL rate and the extended colorimetry
 a signal.
 
 The telnet connection also adds these three values to `Info::absent` by
-itself, and removes them when a line of the value comes. See
-`Avr::watch_absent` for the rule. Store the set again when the watch
+itself: after three queries in a row that the receiver handled without an
+answer while the main zone was on. A line of the value removes it again. See
+`Avr::watch_absent` for the details. Store the set again when the watch
 changes.
 
 `avr.firmware()` gives the firmware from each source: the HEOS player
@@ -965,23 +1035,21 @@ does not know. `telnet_refresh_group` and `Ask::Group` ask a whole group.
 `telnet_ask_wait` asks like `telnet_ask` and waits until these queries are
 answered, up to a time limit. It gives the queries that it waited for and the
 ones without an answer, and tells if the time limit came first. Read the answer
-lines with `telnet_events`. `telnet_refresh_wait` does the same for all queries
-of `telnet_refresh`, plus the queries that it is given. Some sound settings are
-only answered while the sound mode uses them, for example room size (`PSRSZ`)
-in Rock Arena. Queries of the refresh and of `Ask::Group` that the current sound
-mode does not answer are asked, but not waited for
-(`denon_marantz_proto::SoundModeUse`). Queries given by `Ask::Query` or
-`Ask::Raw` are always waited for.
+lines with `telnet_events`: subscribe before the call. `telnet_refresh_wait`
+does the same for all queries of `telnet_refresh`, plus the queries that it is
+given.
+
+Some sound settings are only answered while the sound mode uses them, for
+example room size (`PSRSZ`) in Rock Arena. Queries of the refresh and of
+`Ask::Group` that the current sound mode does not answer are asked, but not
+waited for (`denon_marantz_proto::SoundModeUse`). Queries given by
+`Ask::Query` or `Ask::Raw` are always waited for.
+
 `answered_query`, `is_list_end` and `answer_shape` in
 `denon_marantz_proto::telnet` tell which query a line answers and how an answer
 ends.
 
-The table lists the query groups in the order of `QueryGroup::DEFAULT_ORDER`.
-The counts are the queries for a Denon and for a Marantz receiver. The power
-query of the main zone (`ZM?`, or `PW?` on a receiver with one zone) is sent
-first after a connect and by `telnet_refresh` and `telnet_refresh_wait`. It is
-not in a group or in the counts. The start on a receiver with `AppCommand.xml`
-does not send it, because HTTP gives the power. Some queries are not sent:
+Some queries are not sent:
 
 - A receiver from about 2016 lists its features in `Deviceinfo.xml`
   (`Info::features`). The queries of a feature that it does not list are not
@@ -995,6 +1063,14 @@ does not send it, because HTTP gives the power. Some queries are not sent:
   stops all queries of that zone. Of the `Signal` values, the probe and the
   telnet connection add only those of `Query::is_optional_signal` to
   `Info::absent`.
+
+The power query of the main zone (`ZM?`, or `PW?` on a receiver with one
+zone) is sent first after a connect and by `telnet_refresh` and
+`telnet_refresh_wait`. It is not in a group or in the counts. The start on a
+receiver with `AppCommand.xml` does not send it, because HTTP gives the power.
+
+The table lists the query groups in the order of `QueryGroup::DEFAULT_ORDER`.
+The counts are the queries for a Denon and for a Marantz receiver.
 
 | Group | Default | Values | Denon | Marantz |
 |---|---|---|---|---|

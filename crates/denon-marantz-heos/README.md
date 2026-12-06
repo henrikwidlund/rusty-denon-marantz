@@ -5,7 +5,8 @@ Async client (tokio) for the HEOS CLI of Denon and Marantz products.
 - Reads what plays, the play state, the position, and the repeat and shuffle
   modes.
 - Controls playback.
-- Reads and plays the queue, HEOS Favorites and quick selects.
+- Reads the queue, plays an item of it, removes items and clears it.
+- Reads and plays HEOS Favorites and quick selects.
 - Plays streams and inputs.
 
 The client does not keep or control the volume and mute. For a receiver, use
