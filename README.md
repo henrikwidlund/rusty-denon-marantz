@@ -621,7 +621,7 @@ and can switch power, so read the header of the file before you run it.
 `status` prints the serial number of the receiver, and `discover` prints the
 serial number and the MAC address of each receiver. Remove them before you
 share the output. The output of `start` and `watch` can have personal data
-too, for example a source name or a title that plays.
+too, for example the source of the main zone or a title that plays.
 
 `start` shows how long `Avr::start` takes and what it read. `remote` runs one
 command. The header of the file lists the commands.

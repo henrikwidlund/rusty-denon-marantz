@@ -3,7 +3,8 @@ This template is based on https://github.com/dotnet/runtime/blob/main/CONTRIBUTI
 
 # Contributing to `denon-marantz`
 
-You can contribute with issues and PRs. File an issue for a problem you find. Code contributions are welcome.
+You can contribute with issues and PRs. File an issue for a problem you find.
+Code contributions are welcome.
 
 Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -11,7 +12,8 @@ Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 Maintainers merge changes that improve the project.
 
-Maintainers do not merge changes that only change style or make the code harder to read. A change can be reverted if it breaks something.
+Maintainers do not merge changes that only change style or make the code
+harder to read. A change can be reverted if it breaks something.
 
 Contributions must also follow the other rules in this document.
 
@@ -19,17 +21,23 @@ Contributions must also follow the other rules in this document.
 
 Please do:
 
-- **DO** follow the style of the file you change, even if it differs from the general guidelines.
+- **DO** follow the style of the file you change, even if it differs from the
+  general guidelines.
 - **DO** run `cargo fmt` and `cargo clippy` before you push.
-- **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for TCP connections. `clippy.toml` blocks the direct connect, write and shutdown calls.
+- **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for
+  TCP connections. `clippy.toml` blocks the direct connect, write and shutdown
+  calls.
 - **DO** keep discussions focused. For a new topic, open a new issue.
 
 Please do not:
 
 - **DON'T** make PRs for style changes only.
-- **DON'T** send big PRs before an issue. Open an issue first, so we can agree on the plan before you spend much time.
-- **DON'T** commit code that you did not write. If you find code that fits this project, open an issue and discuss it first.
-- **DON'T** change license files or headers. If you see a problem with them, open an issue.
+- **DON'T** send big PRs before an issue. Open an issue first, so we can agree
+  on the plan before you spend much time.
+- **DON'T** commit code that you did not write. If you find code that fits
+  this project, open an issue and discuss it first.
+- **DON'T** change license files or headers. If you see a problem with them,
+  open an issue.
 - **DON'T** add new features without an issue and a discussion first.
 
 ## Breaking Changes
@@ -45,7 +53,8 @@ Describe breaking changes in the PR and explain why they are needed.
     - Say if you plan to implement it. You can ask to be assigned to the issue.
 2. Create a fork of the repository on GitHub, if you do not have one.
 3. In your fork, create a branch from `main` (`git checkout -b mybranch`).
-    - Use a name that shows the purpose, for example `githubhandle/bug-description` or `githubhandle/feat-issue_id`.
+    - Use a name that shows the purpose, for example
+      `githubhandle/bug-description` or `githubhandle/feat-issue_id`.
 4. Make your changes on the branch.
 5. Add tests for your change, if applicable.
     - In a test that waits for something that must come, use `wait_until`
@@ -115,7 +124,8 @@ tested with.
 
 ## Commit Messages
 
-Format commit messages like this (based on [A Note About Git Commit Messages](http://tbaggery.com/2008/04/19/a-note-about-git-commit-messages.html)):
+Format commit messages like this (based on
+[A Note About Git Commit Messages](https://tbaggery.com/2008/04/19/a-note-about-git-commit-messages.html)):
 
 ```
 Summarize change in 50 characters or less
@@ -129,7 +139,8 @@ paragraph and write the issue in the format below.
 Fix #42
 ```
 
-Keep commits focused. Do not mix unrelated changes in one commit. Do not split one change into many small commits.
+Keep commits focused. Do not mix unrelated changes in one commit. Do not split
+one change into many small commits.
 
 ## PR - CI Process
 
@@ -197,6 +208,8 @@ only for a crate that exists, so the first release needs these steps:
 
 ## PR Feedback
 
-Maintainers and community members review PRs. Community feedback is valued. At least one maintainer reviews every PR before merge.
+Maintainers and community members review PRs. Community feedback is valued. At
+least one maintainer reviews every PR before merge.
 
-Be clear and explicit in your feedback. Be patient with people who do not understand your approach at first.
+Be clear and explicit in your feedback. Be patient with people who do not
+understand your approach at first.

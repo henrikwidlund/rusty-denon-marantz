@@ -16,7 +16,7 @@
 //!   the start is finished, default 3. Use a whole number.
 //!
 //! The example sends read-only requests. The output can have personal data,
-//! for example the name of the receiver.
+//! for example the source of the main zone.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
