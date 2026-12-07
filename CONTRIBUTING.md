@@ -108,7 +108,11 @@ Describe breaking changes in the PR and explain why they are needed.
 ## Fuzzing
 
 The fuzz targets for the parsers are in `fuzz/fuzz_targets`. `fuzz/` is its
-own workspace with its own `Cargo.lock`.
+own workspace with its own `Cargo.lock`. `cargo update` in the repository root
+does not update `fuzz/Cargo.lock`. Use `scripts/update-locks.sh` to update
+both files. Arguments go to both `cargo update` calls, for example
+`scripts/update-locks.sh -p serde_json`. A crate given with `-p` must be in
+both files.
 
 If you change a parser, check that a fuzz target covers the change. If not,
 add or update a target. A new target needs a `[[bin]]` entry in
