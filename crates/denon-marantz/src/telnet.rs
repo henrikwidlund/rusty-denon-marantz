@@ -21,7 +21,7 @@ use denon_marantz_proto::telnet::{
     answer_prefix, answered_query, group_queries, queries, query_for_text, signal_queries,
 };
 use denon_marantz_proto::{
-    Brand, DAB_QUERIES, HD_RADIO_QUERIES, Power, SoundModeUse, TUNER_QUERIES, Zone,
+    Brand, DAB_QUERIES, HD_RADIO_QUERIES, Power, Setting, SoundModeUse, TUNER_QUERIES, Zone,
 };
 use denon_marantz_shared::host::UrlHost;
 use denon_marantz_shared::task::{
@@ -518,6 +518,7 @@ pub(crate) struct Telnet {
 /// Changes [`Info::absent`] and the telnet queries together. Changed by
 /// [`Telnet::set_absent`], and by the connection when it finds a value of
 /// [`Query::is_optional_signal`] absent or present, see [`SignalMisses`].
+/// The connection also raises [`Info::reported_quick_selects`] here.
 #[derive(Debug)]
 struct Absent {
     /// The value of [`Avr::info`](crate::Avr::info).
@@ -553,6 +554,16 @@ impl Absent {
         };
         self.queries.send_replace(Queries::new(self.groups, &info));
         self.set.send_replace(info.absent);
+    }
+
+    /// Raises [`Info::reported_quick_selects`] to `names`, the length of the
+    /// list of quick select names in the state.
+    fn raise_quick_selects(&self, names: usize) {
+        let reported = u8::try_from(names).unwrap_or(u8::MAX);
+        let mut info = self.info.write().unwrap_or_else(PoisonError::into_inner);
+        if info.reported_quick_selects < reported {
+            Arc::make_mut(&mut info).reported_quick_selects = reported;
+        }
     }
 
     /// A line came from the receiver. A line of a value of
@@ -2485,8 +2496,18 @@ impl Worker {
         #[cfg(not(feature = "sensitive-logs"))]
         tracing::trace!(event = message.event.code(), "telnet event");
 
-        self.channels
-            .modify(|state, notify| notify(state.apply_message(&message)));
+        self.channels.modify(|state, notify| {
+            let change = state.apply_message(&message);
+            if change
+                .as_ref()
+                .is_some_and(|change| change.setting == Setting::QuickSelectNames)
+            {
+                // Before the change is told: a subscriber reads the new count.
+                self.absent
+                    .raise_quick_selects(state.device().quick_select_names.len());
+            }
+            notify(change);
+        });
         if self.events.receiver_count() > 0 {
             // There is an error if the last subscriber left. That is fine.
             let _ = self.events.send(TelnetEvent {

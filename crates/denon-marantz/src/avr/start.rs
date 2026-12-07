@@ -320,6 +320,8 @@ impl Started {
     /// read. Without known values it is [`InfoCheck::NotNeeded`] at once.
     /// It does not report a web interface port that the start finds, see
     /// [`AvrBuilder::web_interface_probe_ports`](crate::AvrBuilder::web_interface_probe_ports).
+    /// It also does not report a higher
+    /// [`Info::reported_quick_selects`](crate::Info::reported_quick_selects).
     pub async fn info_check(&mut self) -> &InfoCheck {
         if let Some(receiver) = &mut self.info_receiver {
             let check = receiver

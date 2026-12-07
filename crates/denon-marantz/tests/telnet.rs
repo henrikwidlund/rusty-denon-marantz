@@ -2872,6 +2872,20 @@ async fn set_absent_changes_the_info_and_later_refreshes() {
 }
 
 #[tokio::test]
+async fn a_lower_reported_quick_select_keeps_the_given_one() {
+    let telnet = FakeTelnet::start().await;
+    let config = start_order_config(telnet.port);
+    let (avr, _http) = connected_with(config, |builder| builder.quick_selects(6)).await;
+    telnet.send(b"SSQS2QSN Day\r");
+    wait_until("the quick select name", || {
+        avr.with_state(|state| state.device().quick_select_names.len() == 2)
+    })
+    .await;
+    assert_eq!(avr.info().reported_quick_selects, 6);
+    assert!(avr.has_quick_select(6));
+}
+
+#[tokio::test]
 async fn set_absent_before_the_telnet_connect_and_for_group_queries() {
     let telnet = FakeTelnet::start().await;
     let http = avr_x_receiver().await;
@@ -5132,8 +5146,20 @@ async fn absent_values_are_not_offered_and_not_asked_but_probed() {
 async fn probe_gives_the_highest_reported_quick_select() {
     let telnet = FakeTelnet::start().await;
     let avr = stereo_probe_avr(&telnet).await;
+    let slot_6 = Command::SetZoneSetting(denon_marantz_proto::ZoneSettingValue::QuickSelect(6));
+    assert!(!avr.info().offers_command(Zone::Main, &slot_6));
+    let mut changes = avr.changes();
     telnet.send(b"SSQS6QSN Night\r");
-    wait_until("the quick select names", || avr.quick_select_slots() == 6).await;
+    // The info has the reported quick select when the change comes.
+    loop {
+        let change = timeout(WAIT_LIMIT, changes.recv()).await.unwrap().unwrap();
+        if change.setting == Setting::QuickSelectNames {
+            break;
+        }
+    }
+    assert_eq!(avr.info().reported_quick_selects, 6);
+    assert!(avr.info().offers_command(Zone::Main, &slot_6));
+    assert!(avr.has_quick_select(6));
     let (probe, _) = run_probe(&telnet, &avr, &[]).await;
     assert!(probe.answered.contains(Query::QuickSelectNames));
     assert_eq!(probe.quick_selects, Some(6));

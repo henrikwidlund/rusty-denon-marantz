@@ -283,20 +283,23 @@ To decide what to show, ask `Info`:
   for example a missing web interface page. Ask it after the start.
   `http_reads_without(query, missing)` does the same with stored
   `MissingSources`.
-- `quick_select_slots(reported)`: how many quick selects the receiver has.
-  It is the highest of the listed count, 5 (`DEFAULT_QUICK_SELECTS`) and
-  `reported`, at most 6 (`MAX_QUICK_SELECT`). The device information can
-  list fewer than the receiver has (some list 4 and accept 5). A listed `0`
-  does not use the default of 5. `reported` is the highest quick select
-  that the receiver has reported in its quick select names over telnet:
-  `Probe::quick_selects` (`0` for `None`). `Avr::quick_select_slots()`
-  uses the names in the state. Without an `Info`, the crate function
-  `quick_select_slots(listed, reported)` gives the same, with `listed` as
-  the listed count or `None`.
+- `quick_select_slots()`: how many quick selects the receiver has. It is
+  the highest of the listed count, 5 (`DEFAULT_QUICK_SELECTS`) and
+  `Info::reported_quick_selects`, at most 6 (`MAX_QUICK_SELECT`). The device
+  information can list fewer than the receiver has (some list 4 and accept
+  5). A listed `0` does not use the default of 5.
+  `reported_quick_selects` is the highest quick select that the receiver
+  has reported in its quick select names over telnet. The telnet connection
+  raises it in `Avr::info()`: store `Avr::info()` again after a change of
+  `Setting::QuickSelectNames` to keep it. `AvrBuilder::quick_selects` sets
+  it for a connect without `AvrBuilder::known`, from `Probe::quick_selects`
+  if that is not `None`. It replaces the value of `AvrBuilder::known`.
+  `Avr::quick_select_slots()` gives the value of `Avr::info()`. Without an
+  `Info`, the crate function `quick_select_slots(listed, reported)` gives
+  the same, with `listed` as the listed count or `None`.
 - `allows_quick_select(slot)`: the number is at most
-  `quick_select_slots(0)`. `Avr::has_quick_select(slot)`: the number is at
-  most `Avr::quick_select_slots()`. `Info::offers_command` uses
-  `allows_quick_select`, so it does not count the reported quick selects.
+  `quick_select_slots()`. `Info::offers_command` uses it.
+  `Avr::has_quick_select(slot)` gives the same for `Avr::info()`.
 
 ### Web interface
 
@@ -959,7 +962,9 @@ gives a `Probe`:
 - `quick_selects`: the highest quick select that the receiver has reported
   in its quick select names, also one with no name, or `None` if the probe
   did not ask them or got no answer. Names from before the probe count
-  too. Store it, and pass it to `Info::quick_select_slots`.
+  too. `reported_quick_selects` of `Avr::info()` is at least this value.
+  For a connect without stored `Info`, store it and pass it to
+  `AvrBuilder::quick_selects` if it is not `None`.
 
 The main zone must be on (`Error::MainZoneOff`). It sends one query for each
 value, so it takes many seconds, and longer while the receiver sends many

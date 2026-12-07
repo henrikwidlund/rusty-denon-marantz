@@ -106,9 +106,12 @@ pub struct Probe {
     /// reported in its quick select names, also one with no name. The names
     /// in the state count, also those from before the probe. `None` if
     /// [`Query::QuickSelectNames`](denon_marantz_proto::telnet::Query::QuickSelectNames)
-    /// is not in [`Probe::answered`]. Pass it to
-    /// [`Info::quick_select_slots`](crate::Info::quick_select_slots), with
-    /// `0` for `None`.
+    /// is not in [`Probe::answered`].
+    /// [`Info::reported_quick_selects`](crate::Info::reported_quick_selects)
+    /// of [`Avr::info`] is at least this value. For a connect without stored
+    /// [`Info`](crate::Info), pass it to
+    /// [`AvrBuilder::quick_selects`](crate::AvrBuilder::quick_selects) if it
+    /// is not `None`.
     pub quick_selects: Option<u8>,
 }
 

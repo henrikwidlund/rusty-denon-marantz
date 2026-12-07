@@ -143,6 +143,21 @@ async fn watchers_are_told_only_about_changes() {
 }
 
 #[tokio::test]
+async fn a_connect_uses_the_given_reported_quick_selects() {
+    let fake = avr_x_receiver().await;
+    let avr = connect(&fake, ReceiverType::AvrX).await.unwrap();
+    assert_eq!(avr.info().reported_quick_selects, 0);
+    assert!(!avr.has_quick_select(6));
+    let avr = fake_builder(&fake, ReceiverType::AvrX)
+        .quick_selects(6)
+        .connect()
+        .await
+        .unwrap();
+    assert_eq!(avr.info().reported_quick_selects, 6);
+    assert!(avr.has_quick_select(6));
+}
+
+#[tokio::test]
 async fn connects_to_an_older_receiver_with_status_pages() {
     let fake = old_receiver().await;
     let avr = connect(&fake, ReceiverType::Avr).await.unwrap();
@@ -2165,6 +2180,7 @@ async fn verify_gives_the_values_that_changed() {
     let mut old = info.clone();
     old.friendly_name = "Old name".to_owned();
     old.quick_select_count = Some(9);
+    old.reported_quick_selects = 6;
     old.set_zone_count(Some(1));
     old.host = "not used".to_owned();
     let avr = local_builder().known(old).connect().await.unwrap();
@@ -2175,7 +2191,23 @@ async fn verify_gives_the_values_that_changed() {
     avr.set_absent(absent);
     let mut info = info;
     info.absent = absent;
+    // The reported quick selects are kept.
+    info.reported_quick_selects = 6;
     assert_eq!(avr.verify().await.unwrap(), Some(info));
+}
+
+#[tokio::test]
+async fn verify_does_not_report_the_reported_quick_selects() {
+    let fake = avr_x_receiver().await;
+    let mut info = connect(&fake, ReceiverType::AvrX)
+        .await
+        .unwrap()
+        .info()
+        .as_ref()
+        .clone();
+    info.reported_quick_selects = 6;
+    let avr = local_builder().known(info).connect().await.unwrap();
+    assert_eq!(avr.verify().await.unwrap(), None);
 }
 
 #[tokio::test]
@@ -2247,6 +2279,7 @@ async fn info_survives_serde() {
     assert!(info.queries.is_some());
     info.absent = QuerySet::EMPTY.with(Query::Subwoofer);
     info.web_interface_port = Some(denon_marantz_proto::WEB_INTERFACE_HTTPS_PORT);
+    info.reported_quick_selects = 6;
     let text = serde_json::to_string(&info).unwrap();
     let back: Info = serde_json::from_str(&text).unwrap();
     // `host` and `absent` are not serialized.
@@ -2258,12 +2291,13 @@ async fn info_survives_serde() {
     let back: Info = serde_json::from_str(&old).unwrap();
     assert_eq!(back, info);
     assert!(back.hdmi_output_over_http());
-    // A stored value from a version without `firmware` and
-    // `web_interface_port`.
+    // A stored value from a version without `firmware`,
+    // `web_interface_port` and `reported_quick_selects`.
     let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
     let fields = value.as_object_mut().unwrap();
     assert!(fields.remove("firmware").is_some());
     assert!(fields.remove("web_interface_port").is_some());
+    assert!(fields.remove("reported_quick_selects").is_some());
     assert!(!fields.contains_key("host"));
     assert!(!fields.contains_key("absent"));
     let back: Info = serde_json::from_value(value.clone()).unwrap();
@@ -2271,6 +2305,7 @@ async fn info_survives_serde() {
     let mut without = info;
     without.firmware = None;
     without.web_interface_port = None;
+    without.reported_quick_selects = 0;
     assert_eq!(back, without);
     // A stored value from a version that serialized `host` and `absent`.
     let fields = value.as_object_mut().unwrap();

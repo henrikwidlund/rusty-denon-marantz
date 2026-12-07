@@ -392,6 +392,17 @@ pub struct Info {
     /// does not say. A receiver can have more than it lists: some list 4 and
     /// accept 5. See [`Info::quick_select_slots`].
     pub quick_select_count: Option<u8>,
+    /// The highest quick select (or SMART select) that the receiver has
+    /// reported in its quick select names over telnet, also one with no
+    /// name. `0` if none, and in values stored without it.
+    /// [`Info::quick_select_slots`] counts it. The telnet connection raises
+    /// it in [`Avr::info`] when the receiver reports a higher one, and
+    /// [`AvrBuilder::quick_selects`] sets it. To keep a raised value, store
+    /// [`Avr::info`] again after a change of
+    /// [`Setting::QuickSelectNames`](crate::Setting::QuickSelectNames):
+    /// [`Avr::verify`] does not report it.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub reported_quick_selects: u8,
     /// The `AppCommand` queries that `Deviceinfo.xml` lists. `None` if it has
     /// no list, as on receivers older than about 2015: then the library asks
     /// as if all but the HDMI output were there, but does not read the
@@ -489,6 +500,7 @@ impl Info {
             dirac_live: false,
             tuner: TunerInfo::Unknown,
             quick_select_count: None,
+            reported_quick_selects: 0,
             queries: None,
             zones: listed_zones(None),
             zone_count: None,
@@ -645,9 +657,8 @@ impl Info {
     /// value is inside [`Info::ranges`]. A network audio command also needs
     /// [`SpecFeature::NetworkAudio`], and a preset number at most
     /// [`SpecGeneration::network_presets`]. A quick select needs
-    /// [`Info::allows_quick_select`], which does not count the quick selects
-    /// that the receiver has reported; [`Avr::has_quick_select`] counts
-    /// them. False for a command whose text is not valid.
+    /// [`Info::allows_quick_select`]. False for a command whose text is not
+    /// valid.
     #[must_use]
     pub fn offers_command(&self, zone: Zone, command: &Command<'_>) -> bool {
         use NetworkAudioCommand as N;
@@ -702,26 +713,18 @@ impl Info {
 
     /// The number of quick selects (SMART selects on Marantz) that the
     /// receiver has: [`quick_select_slots`](crate::quick_select_slots) with
-    /// [`Info::quick_select_count`].
-    ///
-    /// `reported` is the highest quick select that the receiver has reported
-    /// in its quick select names over telnet, also one with no name:
-    /// [`Probe::quick_selects`](crate::Probe::quick_selects) (`0` for `None`)
-    /// or the length of
-    /// [`DeviceState::quick_select_names`](denon_marantz_proto::DeviceState::quick_select_names).
-    /// [`Avr::quick_select_slots`] passes the length.
+    /// [`Info::quick_select_count`] and [`Info::reported_quick_selects`].
     #[must_use]
-    pub const fn quick_select_slots(&self, reported: u8) -> u8 {
-        quick_select_slots(self.quick_select_count, reported)
+    pub const fn quick_select_slots(&self) -> u8 {
+        quick_select_slots(self.quick_select_count, self.reported_quick_selects)
     }
 
     /// Returns true if the quick select (or SMART select) with this number,
     /// counted from 1, may exist: the number is at most
-    /// [`Info::quick_select_slots`] with no reported quick selects.
-    /// [`Avr::has_quick_select`] also counts the reported ones.
+    /// [`Info::quick_select_slots`].
     #[must_use]
     pub fn allows_quick_select(&self, slot: u8) -> bool {
-        (1..=self.quick_select_slots(0)).contains(&slot)
+        (1..=self.quick_select_slots()).contains(&slot)
     }
 
     /// Returns true if [`Info::queries`] lists `GetOutputSettings`: the
@@ -1148,6 +1151,7 @@ pub struct AvrBuilder {
     known: Option<Info>,
     missing: MissingSources,
     absent: Option<QuerySet>,
+    quick_selects: Option<u8>,
     follow_up_read: Option<FollowUpRead>,
     background_pause: Duration,
     #[cfg(feature = "telnet")]
@@ -1335,6 +1339,7 @@ impl Avr {
             known: None,
             missing: MissingSources::default(),
             absent: None,
+            quick_selects: None,
             follow_up_read: Some(FollowUpRead::default()),
             background_pause: Duration::from_millis(250),
             #[cfg(feature = "telnet")]
@@ -1347,10 +1352,11 @@ impl Avr {
     /// What is known about the receiver. [`Avr::set_absent`] and the telnet
     /// connection (see [`Avr::watch_absent`]) replace it with a copy that has
     /// the new [`Info::absent`], and the first read of the web interface with
-    /// a copy that has the found [`Info::web_interface_port`]. An [`Arc`]
-    /// that was returned before keeps the old values. To store it, for
-    /// example for [`AvrBuilder::known`], copy it with
-    /// `Info::clone(&avr.info())`.
+    /// a copy that has the found [`Info::web_interface_port`]. The telnet
+    /// connection also replaces it with a copy that has a higher
+    /// [`Info::reported_quick_selects`]. An [`Arc`] that was returned before
+    /// keeps the old values. To store it, for example for
+    /// [`AvrBuilder::known`], copy it with `Info::clone(&avr.info())`.
     #[must_use]
     pub fn info(&self) -> Arc<Info> {
         Arc::clone(&self.info.read().unwrap_or_else(PoisonError::into_inner))
@@ -1453,9 +1459,9 @@ impl Avr {
     /// differ. Then connect again with them, see [`AvrBuilder::known`]. The
     /// brand, the manufacturer, the model, the serial number and the
     /// firmware are kept, because the device description is not read again.
-    /// The current [`Info::absent`] (see [`Avr::set_absent`]) and
-    /// [`Info::web_interface_port`] are kept too, and a friendly name that
-    /// the receiver does not give.
+    /// The current [`Info::absent`] (see [`Avr::set_absent`]),
+    /// [`Info::web_interface_port`] and [`Info::reported_quick_selects`] are
+    /// kept too, and a friendly name that the receiver does not give.
     ///
     /// It asks only the type and the port of [`Avr::info`]. A receiver that
     /// moved to another port gives an error then: connect again without
@@ -1506,12 +1512,14 @@ impl Avr {
         info.firmware.clone_from(&stored.firmware);
         info.web_interface_port = stored.web_interface_port;
         info.absent = stored.absent;
+        info.reported_quick_selects = stored.reported_quick_selects;
         let changed = info != *stored;
         // Use the current values: `set_absent`, the telnet connection and the
         // first read of the web interface can change them during the reads.
         let current = self.info();
         info.web_interface_port = current.web_interface_port;
         info.absent = current.absent;
+        info.reported_quick_selects = current.reported_quick_selects;
         Ok(changed.then_some(info))
     }
 
@@ -1547,18 +1555,13 @@ impl Avr {
     }
 
     /// The number of quick selects (SMART selects on Marantz) that the
-    /// receiver has: [`Info::quick_select_slots`] with the length of
-    /// [`DeviceState::quick_select_names`](denon_marantz_proto::DeviceState::quick_select_names).
-    /// The result can grow when telnet reports quick select names; the
-    /// change comes as
+    /// receiver has: [`Info::quick_select_slots`] of [`Avr::info`]. The
+    /// result can grow when telnet reports quick select names; the change
+    /// comes as
     /// [`Setting::QuickSelectNames`](crate::Setting::QuickSelectNames).
     #[must_use]
     pub fn quick_select_slots(&self) -> u8 {
-        let reported = self
-            .channels
-            .read(|state| state.device().quick_select_names.len());
-        self.info()
-            .quick_select_slots(u8::try_from(reported).unwrap_or(u8::MAX))
+        self.info().quick_select_slots()
     }
 
     /// Returns true if the quick select (or SMART select) with this number,
@@ -3520,6 +3523,18 @@ impl AvrBuilder {
         self
     }
 
+    /// Uses the [`Probe::quick_selects`] of an earlier [`Avr::telnet_probe`]
+    /// as [`Info::reported_quick_selects`], for a connect without
+    /// [`AvrBuilder::known`]. It replaces the value of [`AvrBuilder::known`],
+    /// also with a lower one. Do not call it with [`AvrBuilder::known`]: the
+    /// stored [`Info`] has the value. Do not call it if
+    /// [`Probe::quick_selects`] is `None`.
+    #[must_use]
+    pub const fn quick_selects(mut self, reported: u8) -> Self {
+        self.quick_selects = Some(reported);
+        self
+    }
+
     /// Sets the telnet connection: port, timeouts and how soon to connect
     /// again.
     #[cfg(feature = "telnet")]
@@ -3591,6 +3606,9 @@ impl AvrBuilder {
             if let Some(absent) = self.absent {
                 info.absent = absent;
             }
+            if let Some(reported) = self.quick_selects {
+                info.reported_quick_selects = reported;
+            }
             let http = HttpClient::new(&self.host, info.port, self.http)?
                 .with_priority(priority.clone())
                 .with_span(span);
@@ -3620,6 +3638,7 @@ impl AvrBuilder {
             description.as_ref(),
         );
         info.absent = self.absent.unwrap_or_default();
+        info.reported_quick_selects = self.quick_selects.unwrap_or_default();
         tracing::info!(host = %info.host, name = %info.friendly_name, method = ?info.update_method, "connected");
         self.assemble(info, http, priority, web_interface_ports, false)
     }
@@ -3870,6 +3889,7 @@ fn info_from(
         dirac_live: device_info.dirac_live,
         tuner: device_info.tuner,
         quick_select_count: device_info.quick_select_count,
+        reported_quick_selects: 0,
         queries: device_info.queries,
         zones: listed_zones(device_info.device_zones),
         zone_count: device_info.device_zones,
@@ -4361,15 +4381,13 @@ mod tests {
     }
 
     #[test]
-    fn quick_select_slots_follow_the_count() {
+    fn quick_selects_use_the_count_the_default_and_reported() {
         let mut info = test_info("0301", Brand::Denon, Some(1));
         // Without a count, the default.
         assert!(!info.allows_quick_select(0));
         assert!(info.allows_quick_select(DEFAULT_QUICK_SELECTS));
         assert!(!info.allows_quick_select(DEFAULT_QUICK_SELECTS + 1));
-        assert_eq!(info.quick_select_slots(0), DEFAULT_QUICK_SELECTS);
-        assert_eq!(info.quick_select_slots(6), 6);
-        assert_eq!(info.quick_select_slots(u8::MAX), MAX_QUICK_SELECT);
+        assert_eq!(info.quick_select_slots(), DEFAULT_QUICK_SELECTS);
         // A listed count below the default allows the default.
         info.quick_select_count = Some(4);
         assert!(info.allows_quick_select(DEFAULT_QUICK_SELECTS));
@@ -4380,13 +4398,26 @@ mod tests {
         assert!(info.offers_command(Zone::Main, &store(5)));
         assert!(!info.offers_command(Zone::Main, &select(6)));
         assert!(!info.offers_command(Zone::Main, &store(6)));
+        // A reported quick select above the count is allowed.
+        info.reported_quick_selects = 6;
+        assert_eq!(info.quick_select_slots(), 6);
+        assert!(info.offers_command(Zone::Main, &select(6)));
+        assert!(info.offers_command(Zone::Main, &store(6)));
+        info.reported_quick_selects = u8::MAX;
+        assert_eq!(info.quick_select_slots(), MAX_QUICK_SELECT);
+        assert!(!info.allows_quick_select(MAX_QUICK_SELECT + 1));
+        info.reported_quick_selects = 0;
         info.quick_select_count = Some(MAX_QUICK_SELECT);
         assert!(info.allows_quick_select(MAX_QUICK_SELECT));
         info.quick_select_count = Some(u8::MAX);
         assert!(!info.allows_quick_select(MAX_QUICK_SELECT + 1));
+        // A count of `0` allows only the reported quick selects.
         info.quick_select_count = Some(0);
         assert!(!info.allows_quick_select(1));
-        assert_eq!(info.quick_select_slots(2), 2);
+        info.reported_quick_selects = 2;
+        assert_eq!(info.quick_select_slots(), 2);
+        assert!(info.allows_quick_select(2));
+        assert!(!info.allows_quick_select(3));
     }
 
     #[test]
@@ -4773,53 +4804,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn quick_select_slots_read_the_info_and_the_state() {
-        let mut info = test_info("0301", Brand::Denon, Some(1));
+    async fn quick_select_slots_and_has_quick_select_read_the_info() {
+        let mut info = test_info("0301", Brand::Marantz, Some(1));
         let unknown = known_avr(info.clone()).await;
         assert_eq!(unknown.quick_select_slots(), DEFAULT_QUICK_SELECTS);
-        unknown.channels.apply_line("SSQS6QSN Night");
-        assert_eq!(unknown.quick_select_slots(), 6);
         // The device information lists 4, and the receiver has 5.
         info.quick_select_count = Some(4);
-        let listed = known_avr(info).await;
+        let listed = known_avr(info.clone()).await;
         assert_eq!(listed.quick_select_slots(), 5);
-        listed.channels.apply_line("SSQS2QSN Day");
-        assert_eq!(listed.quick_select_slots(), 5);
-        listed.channels.apply_line("SSQS6QSN Night");
-        assert_eq!(listed.quick_select_slots(), 6);
-        // A Marantz receiver that lists 0 and reports 2 in the answer to
-        // `SSQSNZMA ?`.
-        let mut info = test_info("0301", Brand::Marantz, Some(1));
-        info.quick_select_count = Some(0);
-        let marantz = known_avr(info).await;
-        assert_eq!(marantz.quick_select_slots(), 0);
-        marantz.channels.apply_line("SSQSNZMAQS2 Smart Select 2");
-        assert_eq!(marantz.quick_select_slots(), 2);
-    }
-
-    #[tokio::test]
-    async fn has_quick_select_reads_the_info_and_the_state() {
-        let mut info = test_info("0301", Brand::Marantz, Some(1));
-        info.quick_select_count = Some(4);
-        let avr = known_avr(info).await;
-        assert!(avr.has_quick_select(5));
-        assert!(!avr.has_quick_select(6));
-        assert!(!avr.has_quick_select(0));
-        avr.channels.apply_line("SSQSNZMAQS6 Smart Select 6");
-        assert!(avr.has_quick_select(6));
-        // `Info` does not read the state.
-        assert!(!avr.info().allows_quick_select(6));
-        assert_eq!(avr.info().quick_select_slots(6), avr.quick_select_slots());
-        assert!(!avr.has_quick_select(MAX_QUICK_SELECT + 1));
-        // A count of `0` allows only the reported quick selects.
-        let mut info = test_info("0301", Brand::Marantz, Some(1));
-        info.quick_select_count = Some(0);
-        let avr = known_avr(info).await;
-        assert!(!avr.has_quick_select(1));
-        // A report with no name counts too, and never more than the highest.
-        avr.channels.apply_line("SSQSNZMAQS6");
-        assert!(avr.has_quick_select(MAX_QUICK_SELECT));
-        assert!(!avr.has_quick_select(MAX_QUICK_SELECT + 1));
+        assert!(!listed.has_quick_select(0));
+        assert!(listed.has_quick_select(5));
+        assert!(!listed.has_quick_select(6));
+        // The stored value has a reported quick select 6.
+        info.reported_quick_selects = 6;
+        let reported = known_avr(info.clone()).await;
+        assert_eq!(reported.quick_select_slots(), 6);
+        assert!(reported.has_quick_select(MAX_QUICK_SELECT));
+        assert!(!reported.has_quick_select(MAX_QUICK_SELECT + 1));
+        // The value of the builder replaces the stored one.
+        let replaced = Avr::builder("127.0.0.1")
+            .known(info)
+            .quick_selects(0)
+            .follow_up_read(None)
+            .connect()
+            .await
+            .unwrap();
+        assert_eq!(replaced.info().reported_quick_selects, 0);
+        assert!(!replaced.has_quick_select(6));
     }
 
     #[test]
