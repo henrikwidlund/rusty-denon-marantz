@@ -23,8 +23,7 @@ use denon_marantz_proto::{
     XLR_ASSIGN_PATH, XlrAssign, Zone,
 };
 use denon_marantz_proto::{
-    DEFAULT_QUICK_SELECTS, MAX_QUICK_SELECT, NetworkAudioCommand, SpecFeature, SpecGeneration,
-    Toggle, ZoneSettingValue,
+    NetworkAudioCommand, SpecFeature, SpecGeneration, Toggle, ZoneSettingValue, quick_select_slots,
 };
 use tokio::sync::{broadcast, watch};
 use tracing::{Instrument, Span};
@@ -72,24 +71,6 @@ pub use start::{
 
 /// Name of a receiver that has none.
 const DEFAULT_NAME: &str = "AVR";
-
-/// The rule of [`Info::quick_select_slots`]. `listed` is
-/// [`Info::quick_select_count`], and `reported` gives the highest quick
-/// select that the receiver has reported. `reported` is not called if the
-/// listed count gives [`MAX_QUICK_SELECT`].
-fn quick_select_slots(listed: Option<u8>, reported: impl FnOnce() -> usize) -> u8 {
-    let lowest = match listed {
-        Some(0) => 0,
-        Some(count) => count.clamp(DEFAULT_QUICK_SELECTS, MAX_QUICK_SELECT),
-        None => DEFAULT_QUICK_SELECTS,
-    };
-    if lowest == MAX_QUICK_SELECT {
-        return lowest;
-    }
-    u8::try_from(reported())
-        .unwrap_or(MAX_QUICK_SELECT)
-        .clamp(lowest, MAX_QUICK_SELECT)
-}
 
 /// Queries that fill the state. The answer has one item for each, in this order.
 /// [`appcommand::GET_TONE_CONTROL`] is last, so that it can be left out for a
@@ -720,10 +701,8 @@ impl Info {
     }
 
     /// The number of quick selects (SMART selects on Marantz) that the
-    /// receiver has: the highest of [`Info::quick_select_count`],
-    /// [`DEFAULT_QUICK_SELECTS`] and `reported`, at most
-    /// [`MAX_QUICK_SELECT`]. The device information can list fewer than the
-    /// receiver has. A listed count of `0` does not use the default.
+    /// receiver has: [`quick_select_slots`](crate::quick_select_slots) with
+    /// [`Info::quick_select_count`].
     ///
     /// `reported` is the highest quick select that the receiver has reported
     /// in its quick select names over telnet, also one with no name:
@@ -732,8 +711,8 @@ impl Info {
     /// [`DeviceState::quick_select_names`](denon_marantz_proto::DeviceState::quick_select_names).
     /// [`Avr::quick_select_slots`] passes the length.
     #[must_use]
-    pub fn quick_select_slots(&self, reported: u8) -> u8 {
-        quick_select_slots(self.quick_select_count, || usize::from(reported))
+    pub const fn quick_select_slots(&self, reported: u8) -> u8 {
+        quick_select_slots(self.quick_select_count, reported)
     }
 
     /// Returns true if the quick select (or SMART select) with this number,
@@ -1575,11 +1554,11 @@ impl Avr {
     /// [`Setting::QuickSelectNames`](crate::Setting::QuickSelectNames).
     #[must_use]
     pub fn quick_select_slots(&self) -> u8 {
-        let listed = self.info().quick_select_count;
-        quick_select_slots(listed, || {
-            self.channels
-                .read(|state| state.device().quick_select_names.len())
-        })
+        let reported = self
+            .channels
+            .read(|state| state.device().quick_select_names.len());
+        self.info()
+            .quick_select_slots(u8::try_from(reported).unwrap_or(u8::MAX))
     }
 
     /// Returns true if the quick select (or SMART select) with this number,
@@ -4061,8 +4040,8 @@ pub(crate) fn test_info(version: &str, brand: Brand, zones: Option<u8>) -> Info 
 #[cfg(test)]
 mod tests {
     use denon_marantz_proto::{
-        DeviceFeature, HdRadioBand, HdTuningMode, RemoteKey, RoomSize, SoundSettingValue,
-        TunerMode, ValueRange,
+        DEFAULT_QUICK_SELECTS, DeviceFeature, HdRadioBand, HdTuningMode, MAX_QUICK_SELECT,
+        RemoteKey, RoomSize, SoundSettingValue, TunerMode, ValueRange,
     };
 
     use super::*;
@@ -4791,44 +4770,6 @@ mod tests {
     async fn telnet_is_not_connected_before_a_connect() {
         let avr = known_avr(test_info("0301", Brand::Denon, Some(1))).await;
         assert!(!avr.is_telnet_connected());
-    }
-
-    #[test]
-    fn quick_select_slots_use_the_higher_of_count_and_names() {
-        // A known count, at least the default, is the lowest. `0` stays `0`.
-        // Reported names above it count too.
-        for (count, names, slots) in [
-            (0, 0, 0),
-            (0, 2, 2),
-            (1, 0, DEFAULT_QUICK_SELECTS),
-            (4, 0, DEFAULT_QUICK_SELECTS),
-            (4, 3, DEFAULT_QUICK_SELECTS),
-            (4, 6, 6),
-            (4, 9, MAX_QUICK_SELECT),
-            (5, 0, 5),
-        ] {
-            assert_eq!(
-                quick_select_slots(Some(count), || names),
-                slots,
-                "{count} {names}"
-            );
-        }
-        // A count at the highest number or above gives the highest.
-        for count in [MAX_QUICK_SELECT, MAX_QUICK_SELECT + 1, u8::MAX] {
-            let slots = quick_select_slots(Some(count), || 0);
-            assert_eq!(slots, MAX_QUICK_SELECT, "{count}");
-        }
-        // Without a count, the names decide, from the default to the highest.
-        for (names, slots) in [
-            (0, DEFAULT_QUICK_SELECTS),
-            (3, DEFAULT_QUICK_SELECTS),
-            (5, 5),
-            (6, 6),
-            (7, MAX_QUICK_SELECT),
-            (usize::MAX, MAX_QUICK_SELECT),
-        ] {
-            assert_eq!(quick_select_slots(None, || names), slots, "{names}");
-        }
     }
 
     #[tokio::test]

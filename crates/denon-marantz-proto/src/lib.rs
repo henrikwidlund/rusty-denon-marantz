@@ -148,4 +148,6 @@ pub use video_menu::{
 };
 pub use volume::{PowerOnVolume, Volume, VolumeMode};
 pub use zone::{ReceiverType, Zone};
-pub use zone_settings::{DEFAULT_QUICK_SELECTS, MAX_QUICK_SELECT, ZoneSettingValue};
+pub use zone_settings::{
+    DEFAULT_QUICK_SELECTS, MAX_QUICK_SELECT, ZoneSettingValue, quick_select_slots,
+};

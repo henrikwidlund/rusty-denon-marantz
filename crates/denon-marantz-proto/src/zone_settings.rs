@@ -24,6 +24,38 @@ pub const DEFAULT_QUICK_SELECTS: u8 = 5;
 // The default is one of the numbers that can be sent.
 const _: () = assert!(DEFAULT_QUICK_SELECTS <= MAX_QUICK_SELECT);
 
+/// The number of quick selects (SMART selects on Marantz) that a receiver
+/// has.
+///
+/// It is the highest of `listed`, [`DEFAULT_QUICK_SELECTS`] and `reported`,
+/// at most [`MAX_QUICK_SELECT`]. The device information can list fewer than
+/// the receiver has. A `listed` count of `0` does not use the default.
+///
+/// `listed` is the count that the device information lists, or `None` if
+/// it does not say. `reported` is the highest quick select that the
+/// receiver has reported in its quick select names over telnet, also one
+/// with no name, or `0` if none. It is the length of
+/// [`DeviceState::quick_select_names`](crate::DeviceState::quick_select_names).
+#[must_use]
+pub const fn quick_select_slots(listed: Option<u8>, reported: u8) -> u8 {
+    let lowest = match listed {
+        Some(0) => 0,
+        Some(count) if count < DEFAULT_QUICK_SELECTS => DEFAULT_QUICK_SELECTS,
+        Some(count) if count > MAX_QUICK_SELECT => MAX_QUICK_SELECT,
+        Some(count) => count,
+        None => DEFAULT_QUICK_SELECTS,
+    };
+    if reported > lowest {
+        if reported > MAX_QUICK_SELECT {
+            MAX_QUICK_SELECT
+        } else {
+            reported
+        }
+    } else {
+        lowest
+    }
+}
+
 /// A zone setting with the value to set.
 ///
 /// Every zone has the quick select and its store, the auto standby, the
@@ -310,6 +342,43 @@ const fn whole_db(volume: Volume, what: Argument) -> Result<u8, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_select_slots_use_the_highest_of_count_default_and_reported() {
+        // A listed count, at least the default, is the lowest. `0` stays `0`.
+        // Reported quick selects above it count too.
+        for (listed, reported, slots) in [
+            (0, 0, 0),
+            (0, 2, 2),
+            (1, 0, DEFAULT_QUICK_SELECTS),
+            (4, 0, DEFAULT_QUICK_SELECTS),
+            (4, 3, DEFAULT_QUICK_SELECTS),
+            (4, 6, 6),
+            (4, 9, MAX_QUICK_SELECT),
+            (5, 0, 5),
+            (MAX_QUICK_SELECT, 0, MAX_QUICK_SELECT),
+            (MAX_QUICK_SELECT + 1, 0, MAX_QUICK_SELECT),
+            (u8::MAX, u8::MAX, MAX_QUICK_SELECT),
+        ] {
+            assert_eq!(
+                quick_select_slots(Some(listed), reported),
+                slots,
+                "{listed} {reported}"
+            );
+        }
+        // Without a count, the reported ones decide, from the default to the
+        // highest.
+        for (reported, slots) in [
+            (0, DEFAULT_QUICK_SELECTS),
+            (3, DEFAULT_QUICK_SELECTS),
+            (5, 5),
+            (6, 6),
+            (7, MAX_QUICK_SELECT),
+            (u8::MAX, MAX_QUICK_SELECT),
+        ] {
+            assert_eq!(quick_select_slots(None, reported), slots, "{reported}");
+        }
+    }
 
     fn text(value: ZoneSettingValue, zone: Zone) -> Result<String, Error> {
         let mut out = String::new();

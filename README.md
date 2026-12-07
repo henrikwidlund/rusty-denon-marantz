@@ -290,7 +290,9 @@ To decide what to show, ask `Info`:
   does not use the default of 5. `reported` is the highest quick select
   that the receiver has reported in its quick select names over telnet:
   `Probe::quick_selects` (`0` for `None`). `Avr::quick_select_slots()`
-  uses the names in the state.
+  uses the names in the state. Without an `Info`, the crate function
+  `quick_select_slots(listed, reported)` gives the same, with `listed` as
+  the listed count or `None`.
 - `allows_quick_select(slot)`: the number is at most
   `quick_select_slots(0)`. `Avr::has_quick_select(slot)`: the number is at
   most `Avr::quick_select_slots()`. `Info::offers_command` uses
