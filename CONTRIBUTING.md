@@ -112,7 +112,8 @@ own workspace with its own `Cargo.lock`. `cargo update` in the repository root
 does not update `fuzz/Cargo.lock`. Use `scripts/update-locks.sh` to update
 both files. Arguments go to both `cargo update` calls, for example
 `scripts/update-locks.sh -p serde_json`. A crate given with `-p` must be in
-both files.
+both files. For a crate in one file only, run `cargo update -p` for that
+file. The fuzz file also needs `--manifest-path fuzz/Cargo.toml`.
 
 If you change a parser, check that a fuzz target covers the change. If not,
 add or update a target. A new target needs a `[[bin]]` entry in

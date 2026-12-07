@@ -34,7 +34,7 @@ const _: () = assert!(DEFAULT_QUICK_SELECTS <= MAX_QUICK_SELECT);
 /// `listed` is the count that the device information lists, or `None` if
 /// it does not say. `reported` is the highest quick select that the
 /// receiver has reported in its quick select names over telnet, also one
-/// with no name, or `0` if none. It is the length of
+/// with no name, or `0` if none: the length of
 /// [`DeviceState::quick_select_names`](crate::DeviceState::quick_select_names).
 #[must_use]
 pub const fn quick_select_slots(listed: Option<u8>, reported: u8) -> u8 {
@@ -350,6 +350,7 @@ mod tests {
         for (listed, reported, slots) in [
             (0, 0, 0),
             (0, 2, 2),
+            (0, 9, MAX_QUICK_SELECT),
             (1, 0, DEFAULT_QUICK_SELECTS),
             (4, 0, DEFAULT_QUICK_SELECTS),
             (4, 3, DEFAULT_QUICK_SELECTS),
@@ -357,6 +358,7 @@ mod tests {
             (4, 9, MAX_QUICK_SELECT),
             (5, 0, 5),
             (MAX_QUICK_SELECT, 0, MAX_QUICK_SELECT),
+            (MAX_QUICK_SELECT, 3, MAX_QUICK_SELECT),
             (MAX_QUICK_SELECT + 1, 0, MAX_QUICK_SELECT),
             (u8::MAX, u8::MAX, MAX_QUICK_SELECT),
         ] {
