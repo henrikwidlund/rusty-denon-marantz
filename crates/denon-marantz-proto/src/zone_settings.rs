@@ -82,7 +82,7 @@ pub enum ZoneSettingValue {
     /// Sleep timer.
     Sleep(Sleep),
     /// Calls quick select 1 to [`MAX_QUICK_SELECT`]. Marantz receivers call it
-    /// smart select.
+    /// SMART select.
     QuickSelect(u8),
     /// Stores the current settings in quick select 1 to [`MAX_QUICK_SELECT`].
     StoreQuickSelect(u8),

@@ -37,7 +37,7 @@ pub struct DeviceInfo<'a> {
     pub brand: Option<Brand>,
     /// What the file says about a tuner.
     pub tuner: TunerInfo,
-    /// Number of quick selects (smart selects on Marantz) that the file
+    /// Number of quick selects (SMART selects on Marantz) that the file
     /// lists. `0` if it says that there are none, `None` if it does not say.
     /// A receiver can accept more than it lists.
     pub quick_select_count: Option<u8>,

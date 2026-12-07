@@ -178,7 +178,7 @@ pub enum Setting {
     PictureSettings,
     /// The illumination of a Marantz receiver.
     Illumination,
-    /// The quick select (smart select on Marantz) of a zone.
+    /// The quick select (SMART select on Marantz) of a zone.
     QuickSelect,
     /// The speaker preset of the receiver.
     SpeakerPreset,
@@ -241,7 +241,7 @@ pub struct ZoneState {
     /// be set for zone 2 only.
     pub hdmi_audio: Option<ZoneHdmiAudio>,
     /// The quick select of the zone, from 1 to [`MAX_QUICK_SELECT`], or 0 for
-    /// none. A Marantz receiver calls it smart select. Telnet reports it.
+    /// none. A Marantz receiver calls it SMART select. Telnet reports it.
     pub quick_select: Option<u8>,
     /// Bass level. Telnet reports it for zone 2 and 3 when it changes, and
     /// `AppCommand0300.xml` gives it.
@@ -678,7 +678,7 @@ impl State {
             }
             Event::Si => self.apply_source_event(zone?, parameter),
             Event::Ms if zone == Some(Zone::Main) => {
-                // Quick and smart select are not sound modes.
+                // Quick and SMART select are not sound modes.
                 if parameter.starts_with("QUICK") || parameter.starts_with("SMART") {
                     return self.apply_quick_select(Zone::Main, parameter);
                 }
@@ -2523,7 +2523,7 @@ mod tests {
             state.zone(Zone::Main).sound_mode.as_deref(),
             Some("DOLBY AUDIO - DD+ + DSUR")
         );
-        // Quick and smart select change the quick select, not the sound mode.
+        // Quick and SMART select change the quick select, not the sound mode.
         let quick = |zone| change(Some(zone), Setting::QuickSelect);
         assert_eq!(apply(&mut state, "MSQUICK1"), quick(Zone::Main));
         assert_eq!(apply(&mut state, "MSSMART2"), quick(Zone::Main));
