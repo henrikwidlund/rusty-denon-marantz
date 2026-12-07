@@ -73,18 +73,30 @@ pub use start::{
 /// Name of a receiver that has none.
 const DEFAULT_NAME: &str = "AVR";
 
+/// The quick select count to use for a listed count
+/// ([`Info::quick_select_count`]): at least [`DEFAULT_QUICK_SELECTS`],
+/// because the device information can list fewer than the receiver has,
+/// and at most [`MAX_QUICK_SELECT`]. `0` stays `0`, and `None` stays `None`.
+const fn known_quick_selects(listed: Option<u8>) -> Option<u8> {
+    match listed {
+        Some(0) => Some(0),
+        Some(count) if count < DEFAULT_QUICK_SELECTS => Some(DEFAULT_QUICK_SELECTS),
+        Some(count) if count > MAX_QUICK_SELECT => Some(MAX_QUICK_SELECT),
+        other => other,
+    }
+}
+
 /// The rule of [`Avr::quick_select_slots`]. `listed` is
 /// [`Info::quick_select_count`], and `names` gives the length of the list of
 /// quick select names in the state.
 fn quick_select_slots(listed: Option<u8>, names: impl FnOnce() -> usize) -> u8 {
-    listed.map_or_else(
-        || {
-            u8::try_from(names())
-                .unwrap_or(MAX_QUICK_SELECT)
-                .clamp(DEFAULT_QUICK_SELECTS, MAX_QUICK_SELECT)
-        },
-        |count| count.min(MAX_QUICK_SELECT),
-    )
+    let lowest = known_quick_selects(listed).unwrap_or(DEFAULT_QUICK_SELECTS);
+    if lowest == MAX_QUICK_SELECT {
+        return lowest;
+    }
+    u8::try_from(names())
+        .unwrap_or(MAX_QUICK_SELECT)
+        .clamp(lowest, MAX_QUICK_SELECT)
 }
 
 /// Queries that fill the state. The answer has one item for each, in this order.
@@ -404,7 +416,9 @@ pub struct Info {
     pub tuner: TunerInfo,
     /// Number of quick selects (smart selects on Marantz) that the device
     /// information lists. `0` if it says that there are none, `None` if it
-    /// does not say. A receiver can accept more than it lists.
+    /// does not say. A receiver can have more than it lists: some list 4 and
+    /// accept 5. See [`Avr::quick_select_slots`] and
+    /// [`Avr::has_quick_select`].
     pub quick_select_count: Option<u8>,
     /// The `AppCommand` queries that `Deviceinfo.xml` lists. `None` if it has
     /// no list, as on receivers older than about 2015: then the library asks
@@ -659,8 +673,9 @@ impl Info {
     /// value is inside [`Info::ranges`]. A network audio command also needs
     /// [`SpecFeature::NetworkAudio`], and a preset number at most
     /// [`SpecGeneration::network_presets`]. A quick select needs
-    /// [`Info::has_quick_select`]. False for a command whose text is not
-    /// valid.
+    /// [`Info::allows_quick_select`]; [`Avr::has_quick_select`] also allows
+    /// the quick selects that the receiver has reported. False for a command
+    /// whose text is not valid.
     #[must_use]
     pub fn offers_command(&self, zone: Zone, command: &Command<'_>) -> bool {
         use NetworkAudioCommand as N;
@@ -672,7 +687,7 @@ impl Info {
                 .is_some_and(|presets| number <= presets),
             Command::NetworkAudio(_) => self.supports(SpecFeature::NetworkAudio),
             Command::SetZoneSetting(Z::QuickSelect(slot) | Z::StoreQuickSelect(slot)) => {
-                self.has_quick_select(slot)
+                self.allows_quick_select(slot)
             }
             _ => true,
         };
@@ -713,20 +728,21 @@ impl Info {
         u8::try_from(self.zones.len()).unwrap_or(u8::MAX)
     }
 
-    /// Returns true if the device information lists the quick select (or
-    /// SMART select) with this number, counted from 1. The number is at most
-    /// [`MAX_QUICK_SELECT`], and at most [`Info::quick_select_count`] if that
-    /// is known. It follows the list, also when a receiver accepts more. It
-    /// tells which numbers may be sent. [`Avr::quick_select_slots`] is a
-    /// different rule: it gives how many to show, and uses the list of names
-    /// in the state if the count is not known.
+    /// Returns true if the quick select (or SMART select) with this number,
+    /// counted from 1, may exist. The number is at most [`MAX_QUICK_SELECT`].
+    /// If [`Info::quick_select_count`] is known, the number is at most that
+    /// count or [`DEFAULT_QUICK_SELECTS`], whichever is higher, because the
+    /// device information can list fewer than the receiver has. A count of
+    /// `0` allows none. [`Avr::has_quick_select`] also allows the quick
+    /// selects that the receiver has reported. [`Avr::quick_select_slots`]
+    /// gives how many to show.
     #[must_use]
-    pub const fn has_quick_select(&self, slot: u8) -> bool {
-        let listed = match self.quick_select_count {
+    pub const fn allows_quick_select(&self, slot: u8) -> bool {
+        let known = match known_quick_selects(self.quick_select_count) {
             Some(count) => slot <= count,
             None => true,
         };
-        slot >= 1 && slot <= MAX_QUICK_SELECT && listed
+        slot >= 1 && slot <= MAX_QUICK_SELECT && known
     }
 
     /// Returns true if [`Info::queries`] lists `GetOutputSettings`: the
@@ -1551,22 +1567,40 @@ impl Avr {
         self.channels.read(read)
     }
 
-    /// The number of quick selects (SMART selects on Marantz) to show:
-    /// [`Info::quick_select_count`] if it is known, at most
-    /// [`MAX_QUICK_SELECT`]. Else the length of
-    /// [`DeviceState::quick_select_names`](denon_marantz_proto::DeviceState::quick_select_names):
-    /// the highest quick select that the receiver has reported, also one with
-    /// no name, but at least [`DEFAULT_QUICK_SELECTS`] and at most
-    /// [`MAX_QUICK_SELECT`]. [`Info::has_quick_select`] is a different rule:
-    /// it tells which numbers may be sent, and allows each number up to
-    /// [`MAX_QUICK_SELECT`] if the count is not known.
+    /// The number of quick selects (SMART selects on Marantz) to show: the
+    /// highest of [`Info::quick_select_count`], [`DEFAULT_QUICK_SELECTS`] and
+    /// the length of
+    /// [`DeviceState::quick_select_names`](denon_marantz_proto::DeviceState::quick_select_names),
+    /// at most [`MAX_QUICK_SELECT`]. The length is the highest quick select
+    /// that the receiver has reported, also one with no name. The device
+    /// information can list fewer than the receiver has. A count of `0`
+    /// leaves out [`DEFAULT_QUICK_SELECTS`]. The result can grow when telnet
+    /// reports quick select names; the change comes as
+    /// [`Setting::QuickSelectNames`](crate::Setting::QuickSelectNames).
+    /// [`Avr::has_quick_select`] tells which numbers may be sent.
     #[must_use]
     pub fn quick_select_slots(&self) -> u8 {
         let listed = self.info().quick_select_count;
-        quick_select_slots(listed, || {
-            self.channels
-                .read(|state| state.device().quick_select_names.len())
-        })
+        quick_select_slots(listed, || self.reported_quick_selects())
+    }
+
+    /// Returns true if the quick select (or SMART select) with this number,
+    /// counted from 1, may be sent: [`Info::allows_quick_select`] is true, or
+    /// the receiver has reported this quick select in its quick select
+    /// names, also with no name. The result can change when telnet reports
+    /// quick select names, see
+    /// [`Setting::QuickSelectNames`](crate::Setting::QuickSelectNames).
+    #[must_use]
+    pub fn has_quick_select(&self, slot: u8) -> bool {
+        self.info().allows_quick_select(slot)
+            || ((1..=MAX_QUICK_SELECT).contains(&slot)
+                && usize::from(slot) <= self.reported_quick_selects())
+    }
+
+    /// The length of the list of quick select names in the state.
+    fn reported_quick_selects(&self) -> usize {
+        self.channels
+            .read(|state| state.device().quick_select_names.len())
     }
 
     /// Reads the state of all zones from the receiver over HTTP.
@@ -4363,19 +4397,41 @@ mod tests {
     #[test]
     fn quick_select_slots_follow_the_count() {
         let mut info = test_info("0301", Brand::Denon, Some(1));
-        assert!(!info.has_quick_select(0));
-        assert!(info.has_quick_select(MAX_QUICK_SELECT));
-        assert!(!info.has_quick_select(MAX_QUICK_SELECT + 1));
+        assert!(!info.allows_quick_select(0));
+        assert!(info.allows_quick_select(MAX_QUICK_SELECT));
+        assert!(!info.allows_quick_select(MAX_QUICK_SELECT + 1));
+        // A listed count below the default allows the default.
         info.quick_select_count = Some(4);
-        assert!(info.has_quick_select(4));
-        assert!(!info.has_quick_select(5));
+        assert!(info.allows_quick_select(DEFAULT_QUICK_SELECTS));
+        assert!(!info.allows_quick_select(DEFAULT_QUICK_SELECTS + 1));
         let select = |slot| Command::SetZoneSetting(ZoneSettingValue::QuickSelect(slot));
         let store = |slot| Command::SetZoneSetting(ZoneSettingValue::StoreQuickSelect(slot));
-        assert!(info.offers_command(Zone::Main, &select(4)));
-        assert!(!info.offers_command(Zone::Main, &select(5)));
-        assert!(!info.offers_command(Zone::Main, &store(5)));
+        assert!(info.offers_command(Zone::Main, &select(5)));
+        assert!(info.offers_command(Zone::Main, &store(5)));
+        assert!(!info.offers_command(Zone::Main, &select(6)));
+        assert!(!info.offers_command(Zone::Main, &store(6)));
+        info.quick_select_count = Some(MAX_QUICK_SELECT);
+        assert!(info.allows_quick_select(MAX_QUICK_SELECT));
+        info.quick_select_count = Some(u8::MAX);
+        assert!(!info.allows_quick_select(MAX_QUICK_SELECT + 1));
         info.quick_select_count = Some(0);
-        assert!(!info.has_quick_select(1));
+        assert!(!info.allows_quick_select(1));
+    }
+
+    #[test]
+    fn known_quick_selects_have_the_default_as_lowest() {
+        for (listed, known) in [
+            (None, None),
+            (Some(0), Some(0)),
+            (Some(1), Some(DEFAULT_QUICK_SELECTS)),
+            (Some(4), Some(DEFAULT_QUICK_SELECTS)),
+            (Some(5), Some(5)),
+            (Some(6), Some(6)),
+            (Some(7), Some(MAX_QUICK_SELECT)),
+            (Some(u8::MAX), Some(MAX_QUICK_SELECT)),
+        ] {
+            assert_eq!(known_quick_selects(listed), known, "{listed:?}");
+        }
     }
 
     #[test]
@@ -4762,16 +4818,29 @@ mod tests {
     }
 
     #[test]
-    fn quick_select_slots_use_the_count_or_the_names() {
-        // A known count is used, also `0`. The names are not read then.
-        for (count, slots) in [(0, 0), (4, 4), (MAX_QUICK_SELECT, MAX_QUICK_SELECT)] {
-            assert_eq!(quick_select_slots(Some(count), || 9), slots, "{count}");
+    fn quick_select_slots_use_the_higher_of_count_and_names() {
+        // A known count, at least the default, is the lowest. `0` stays `0`.
+        // Reported names above it count too.
+        for (count, names, slots) in [
+            (0, 0, 0),
+            (0, 2, 2),
+            (4, 0, DEFAULT_QUICK_SELECTS),
+            (4, 3, DEFAULT_QUICK_SELECTS),
+            (4, 6, 6),
+            (4, 9, MAX_QUICK_SELECT),
+            (5, 0, 5),
+        ] {
+            assert_eq!(
+                quick_select_slots(Some(count), || names),
+                slots,
+                "{count} {names}"
+            );
         }
-        assert_eq!(
-            quick_select_slots(Some(MAX_QUICK_SELECT + 1), || 0),
-            MAX_QUICK_SELECT
-        );
-        assert_eq!(quick_select_slots(Some(u8::MAX), || 0), MAX_QUICK_SELECT);
+        // A count at the highest number or above gives the highest.
+        for count in [MAX_QUICK_SELECT, MAX_QUICK_SELECT + 1, u8::MAX] {
+            let slots = quick_select_slots(Some(count), || 0);
+            assert_eq!(slots, MAX_QUICK_SELECT, "{count}");
+        }
         // Without a count, the names decide, from the default to the highest.
         for (names, slots) in [
             (0, DEFAULT_QUICK_SELECTS),
@@ -4792,10 +4861,46 @@ mod tests {
         assert_eq!(unknown.quick_select_slots(), DEFAULT_QUICK_SELECTS);
         unknown.channels.apply_line("SSQS6QSN Night");
         assert_eq!(unknown.quick_select_slots(), 6);
-        info.quick_select_count = Some(3);
+        // The device information lists 4, and the receiver has 5.
+        info.quick_select_count = Some(4);
         let listed = known_avr(info).await;
+        assert_eq!(listed.quick_select_slots(), 5);
+        listed.channels.apply_line("SSQS2QSN Day");
+        assert_eq!(listed.quick_select_slots(), 5);
         listed.channels.apply_line("SSQS6QSN Night");
-        assert_eq!(listed.quick_select_slots(), 3);
+        assert_eq!(listed.quick_select_slots(), 6);
+        // A Marantz receiver that lists 0 and reports 2 in the answer to
+        // `SSQSNZMA ?`.
+        let mut info = test_info("0301", Brand::Marantz, Some(1));
+        info.quick_select_count = Some(0);
+        let marantz = known_avr(info).await;
+        assert_eq!(marantz.quick_select_slots(), 0);
+        marantz.channels.apply_line("SSQSNZMAQS2 Smart Select 2");
+        assert_eq!(marantz.quick_select_slots(), 2);
+    }
+
+    #[tokio::test]
+    async fn has_quick_select_reads_the_info_and_the_state() {
+        let mut info = test_info("0301", Brand::Marantz, Some(1));
+        info.quick_select_count = Some(4);
+        let avr = known_avr(info).await;
+        assert!(avr.has_quick_select(5));
+        assert!(!avr.has_quick_select(6));
+        assert!(!avr.has_quick_select(0));
+        avr.channels.apply_line("SSQSNZMAQS6 Smart Select 6");
+        assert!(avr.has_quick_select(6));
+        // `Info` does not read the state.
+        assert!(!avr.info().allows_quick_select(6));
+        assert!(!avr.has_quick_select(MAX_QUICK_SELECT + 1));
+        // A count of `0` allows only the reported quick selects.
+        let mut info = test_info("0301", Brand::Marantz, Some(1));
+        info.quick_select_count = Some(0);
+        let avr = known_avr(info).await;
+        assert!(!avr.has_quick_select(1));
+        // A report with no name counts too, and never more than the highest.
+        avr.channels.apply_line("SSQSNZMAQS6");
+        assert!(avr.has_quick_select(MAX_QUICK_SELECT));
+        assert!(!avr.has_quick_select(MAX_QUICK_SELECT + 1));
     }
 
     #[test]
