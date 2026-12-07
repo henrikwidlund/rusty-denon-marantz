@@ -102,6 +102,14 @@ pub struct Probe {
     /// Values without an answer that may still be there, for example values
     /// of the signal or of a zone that was off.
     pub unknown: QuerySet,
+    /// The highest quick select (or SMART select) that the receiver has
+    /// reported in its quick select names, also one with no name. The names
+    /// in the state count, also those from before the probe. `None` if
+    /// [`Query::QuickSelectNames`](denon_marantz_proto::telnet::Query::QuickSelectNames)
+    /// is not in [`Probe::answered`]. Pass it to
+    /// [`Info::quick_select_slots`](crate::Info::quick_select_slots), with
+    /// `0` for `None`.
+    pub quick_selects: Option<u8>,
 }
 
 impl Probe {
@@ -263,6 +271,10 @@ impl Avr {
             .collect();
         let mut probe = sort_values(asked, silent, late, complete, conditions);
         probe.firmware = self.firmware();
+        let names = self
+            .channels
+            .read(|state| state.device().quick_select_names.len());
+        probe.quick_selects = reported_quick_selects(probe.answered, names);
         tracing::debug!(absent = ?probe.absent, unknown = ?probe.unknown, "telnet probe");
         Ok(probe)
     }
@@ -295,6 +307,16 @@ fn sort_values(
         set.insert(query);
     }
     probe
+}
+
+/// The value of [`Probe::quick_selects`]: `names`, the length of the list of
+/// quick select names in the state, if the receiver answered the query of
+/// the names.
+#[cfg(feature = "telnet")]
+fn reported_quick_selects(answered: QuerySet, names: usize) -> Option<u8> {
+    answered
+        .contains(Query::QuickSelectNames)
+        .then(|| u8::try_from(names).unwrap_or(u8::MAX))
 }
 
 /// The conditions that `state` shows at one time: the power of each zone,
@@ -355,6 +377,18 @@ mod tests {
         );
         assert!(FirmwareIds::default().is_empty());
         assert!(!ids(None, Some("1.0")).is_empty());
+    }
+
+    #[cfg(feature = "telnet")]
+    #[test]
+    fn quick_selects_need_an_answer_to_the_names() {
+        use denon_marantz_proto::telnet::Query;
+        let names = QuerySet::EMPTY.with(Query::QuickSelectNames);
+        assert_eq!(reported_quick_selects(names, 5), Some(5));
+        assert_eq!(reported_quick_selects(names, 0), Some(0));
+        assert_eq!(reported_quick_selects(names, usize::MAX), Some(u8::MAX));
+        let other = QuerySet::EMPTY.with(Query::Mute);
+        assert_eq!(reported_quick_selects(other, 5), None);
     }
 
     #[cfg(feature = "telnet")]
@@ -460,11 +494,12 @@ mod tests {
             answered: QuerySet::EMPTY.with(Query::Mute),
             absent: QuerySet::EMPTY.with(Query::DelayTime),
             unknown: QuerySet::EMPTY.with(Query::ChannelVolume),
+            quick_selects: Some(5),
         };
         let text = serde_json::to_string(&probe).unwrap();
         assert_eq!(
             text,
-            r#"{"firmware":{"heos":"3.139.175","description":null},"complete":true,"answered":["MU?"],"absent":["PSDEL ?"],"unknown":["CV?"]}"#
+            r#"{"firmware":{"heos":"3.139.175","description":null},"complete":true,"answered":["MU?"],"absent":["PSDEL ?"],"unknown":["CV?"],"quick_selects":5}"#
         );
         assert_eq!(serde_json::from_str::<Probe>(&text).unwrap(), probe);
         // Fields that a stored value does not have get their default.

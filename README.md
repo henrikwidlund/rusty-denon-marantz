@@ -283,16 +283,18 @@ To decide what to show, ask `Info`:
   for example a missing web interface page. Ask it after the start.
   `http_reads_without(query, missing)` does the same with stored
   `MissingSources`.
-- `allows_quick_select(slot)`: the quick select may exist. The device
-  information can list fewer than the receiver has (some list 4 and accept
-  5), so a listed count below 5 (`DEFAULT_QUICK_SELECTS`) counts as 5. A
-  listed `0` allows none. `Avr::has_quick_select(slot)` also allows the
-  quick selects that the receiver has reported in its quick select
-  names over telnet.
-  `Avr::quick_select_slots()` gives how many quick selects to show: the
-  highest of the listed count, 5 and the highest quick select that the
-  receiver has reported, at most 6 (`MAX_QUICK_SELECT`). A listed `0`
-  does not use the default of 5.
+- `quick_select_slots(reported)`: how many quick selects the receiver has.
+  It is the highest of the listed count, 5 (`DEFAULT_QUICK_SELECTS`) and
+  `reported`, at most 6 (`MAX_QUICK_SELECT`). The device information can
+  list fewer than the receiver has (some list 4 and accept 5). A listed `0`
+  does not use the default of 5. `reported` is the highest quick select
+  that the receiver has reported in its quick select names over telnet:
+  `Probe::quick_selects` (`0` for `None`). `Avr::quick_select_slots()`
+  uses the names in the state.
+- `allows_quick_select(slot)`: the number is at most
+  `quick_select_slots(0)`. `Avr::has_quick_select(slot)`: the number is at
+  most `Avr::quick_select_slots()`. `Info::offers_command` uses
+  `allows_quick_select`, so it does not count the reported quick selects.
 
 ### Web interface
 
@@ -952,6 +954,10 @@ gives a `Probe`:
   `Probe::complete`).
 - `unknown`: no answer, but the value may still be there, for example most
   signal values, or a value of a zone that was off.
+- `quick_selects`: the highest quick select that the receiver has reported
+  in its quick select names, also one with no name, or `None` if the probe
+  did not ask them or got no answer. Names from before the probe count
+  too. Store it, and pass it to `Info::quick_select_slots`.
 
 The main zone must be on (`Error::MainZoneOff`). It sends one query for each
 value, so it takes many seconds, and longer while the receiver sends many

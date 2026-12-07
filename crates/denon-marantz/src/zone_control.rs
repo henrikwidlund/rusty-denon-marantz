@@ -158,11 +158,11 @@ impl<'a> ZoneControl<'a> {
     }
 
     /// Calls quick select 1 to 6 of the zone. A Marantz receiver calls it
-    /// smart select. Some models have only 5.
+    /// SMART select. Some models have only 5.
     /// [`Info::quick_select_count`](crate::Info::quick_select_count) says how
     /// many the receiver lists, and
     /// [`Avr::quick_select_slots`](crate::Avr::quick_select_slots) how many
-    /// to show. [`Avr::has_quick_select`](crate::Avr::has_quick_select)
+    /// the receiver has. [`Avr::has_quick_select`](crate::Avr::has_quick_select)
     /// tells which numbers may be sent.
     ///
     /// # Errors

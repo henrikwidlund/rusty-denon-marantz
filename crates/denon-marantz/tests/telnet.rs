@@ -5129,6 +5129,21 @@ async fn absent_values_are_not_offered_and_not_asked_but_probed() {
 }
 
 #[tokio::test]
+async fn probe_gives_the_highest_reported_quick_select() {
+    let telnet = FakeTelnet::start().await;
+    let avr = stereo_probe_avr(&telnet).await;
+    telnet.send(b"SSQS6QSN Night\r");
+    wait_until("the quick select names", || avr.quick_select_slots() == 6).await;
+    let (probe, _) = run_probe(&telnet, &avr, &[]).await;
+    assert!(probe.answered.contains(Query::QuickSelectNames));
+    assert_eq!(probe.quick_selects, Some(6));
+    // Without an answer to the names, the value is not known.
+    let (probe, _) = run_probe(&telnet, &avr, &["SSQS ?"]).await;
+    assert!(!probe.answered.contains(Query::QuickSelectNames));
+    assert_eq!(probe.quick_selects, None);
+}
+
+#[tokio::test]
 async fn probe_with_a_zero_limit_is_not_complete() {
     let telnet = FakeTelnet::start().await;
     let avr = stereo_probe_avr(&telnet).await;
