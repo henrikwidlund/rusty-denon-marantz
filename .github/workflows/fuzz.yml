@@ -1,0 +1,76 @@
+name: Fuzz
+
+# Not on pull requests: a run takes too long for each change.
+on:
+  schedule:
+    # Each Monday at 04:00 UTC.
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: Run fuzz targets
+    runs-on: ubuntu-latest
+    # 60 s for each target, plus the builds.
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # cargo-fuzz needs nightly.
+      - name: Install Rust
+        run: rustup toolchain install nightly --profile minimal
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-fuzz
+
+      # The targets are the `[[bin]]` entries of fuzz/Cargo.toml. All targets
+      # run, also after one fails. No corpus is stored, so each run starts
+      # with no inputs. A musl build of cargo-fuzz uses musl as its default
+      # target, which the sanitizer does not support. So the target is set
+      # to the host of the nightly toolchain.
+      - name: Run each target for 60 s
+        shell: bash
+        run: |
+          host=$(rustc +nightly -vV | sed -n 's/^host: //p')
+          if [ -z "$host" ]; then
+            echo "::error::No host target found in rustc -vV"
+            exit 1
+          fi
+          targets=$(cargo +nightly fuzz list)
+          if [ -z "$targets" ]; then
+            echo "::error::No fuzz targets found"
+            exit 1
+          fi
+          failed=""
+          for target in $targets; do
+            echo "::group::$target"
+            if ! cargo +nightly fuzz run --target "$host" "$target" -- -max_total_time=60; then
+              failed="$failed $target"
+            fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Fuzz targets failed:$failed"
+            exit 1
+          fi
+
+      # The inputs that made a target fail.
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+          retention-days: 30

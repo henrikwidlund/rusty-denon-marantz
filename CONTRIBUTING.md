@@ -25,8 +25,10 @@ Please do:
   general guidelines.
 - **DO** run `cargo fmt` and `cargo clippy` before you push.
 - **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for
-  TCP connections. `clippy.toml` blocks the direct connect, write and shutdown
-  calls.
+  TCP connections. `clippy.toml` blocks the direct connect, write, flush and
+  shutdown calls.
+- **DO** edit `crates/denon-marantz/README.md`. The `README.md` in the
+  repository root is a symbolic link to it.
 - **DO** keep discussions focused. For a new topic, open a new issue.
 
 Please do not:
@@ -120,6 +122,8 @@ add or update a target. A new target needs a `[[bin]]` entry in
 `fuzz/Cargo.toml`.
 
 Run a target with `cargo +nightly fuzz run <target>`. This needs `cargo-fuzz`.
+A weekly workflow (`.github/workflows/fuzz.yml`) runs each target for 60
+seconds.
 
 ## Testing with real devices
 
@@ -166,27 +170,35 @@ Maintainers release all crates together, with one version.
    and add a new, empty `## [Unreleased]` section above it. At the end of the
    file, add the line `[X.Y.Z]: <repository>/releases/tag/vX.Y.Z` and point
    `[Unreleased]` to `<repository>/compare/vX.Y.Z...HEAD`.
-3. Merge these changes to `main`.
-4. Create and push the tag `vX.Y.Z` on the commit on `main` that has these
-   changes. Push one tag at a time. GitHub cancels a waiting release run when
-   a newer one starts to wait. If a tag run shows as canceled, run it again.
+3. Build the docs as docs.rs does. CI does not run this check. It needs the
+   nightly toolchain:
+    ```
+    RUSTFLAGS= RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --locked --workspace --no-deps --all-features
+    ```
+4. Merge these changes to `main` and wait until CI passes.
+5. Create and push the tag `vX.Y.Z` on the commit on `main` that has these
+   changes. CI must have passed for this commit, so tag the last commit of
+   the push or merge. Push one tag at a time. GitHub cancels a waiting
+   release run when a newer one starts to wait. If a tag run shows as
+   canceled, run it again.
 
 A pre-release uses a tag like `vX.Y.Z-beta.N`. The crate version must be
 `X.Y.Z-beta.N` and `CHANGELOG.md` needs a `## [X.Y.Z-beta.N]` heading. The
 GitHub release is then marked as a pre-release.
 
-The release workflow checks that the tag is on `main`, the versions and the
-changelog section, and builds the crates with `cargo publish --dry-run`. Then
-it publishes the crates to crates.io without a build (`--no-verify`), so that
-no build code runs while the token is set. Then it attests the `.crate`
-files and creates the GitHub release with the changelog section as text. A
-failed run can be run again. It skips crates that are already on crates.io
-and a release that already exists.
+The release workflow checks that the tag is on `main`, that CI passed for
+the tag commit, the versions and the changelog section, and builds the
+crates with `cargo publish --dry-run`. Then it publishes the crates to
+crates.io without a build (`--no-verify`), so that no build code runs while
+the token is set. Then it attests the `.crate` files and creates the GitHub
+release with the changelog section as text. A failed run can be run again.
+It skips crates that are already on crates.io and a release that already
+exists.
 
 The workflow publishes with crates.io trusted publishing. crates.io allows it
 only for a crate that exists, so the first release needs these steps:
 
-1. Do steps 1 to 3 above.
+1. Do steps 1 to 4 above.
 2. Publish once by hand with a crates.io API token, from a clean checkout of
    that commit on `main`. Do not store the token with `cargo login`, so that
    no build code runs while the token is set. Run:
