@@ -459,6 +459,12 @@ impl Started {
 #[derive(Clone, Debug)]
 pub struct StartStopper(AbortHandle);
 
+/// Checks at compile time that [`StartStopper`] can move to another task.
+const _: () = {
+    const fn is_send<T: Send>() {}
+    is_send::<StartStopper>();
+};
+
 impl StartStopper {
     /// Does what [`Started::stop`] does.
     pub fn stop(&self) {

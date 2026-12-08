@@ -465,6 +465,29 @@ pub struct Info {
     pub absent: QuerySet,
 }
 
+/// Checks that code outside the crate cannot build an [`Info`] with a struct
+/// literal.
+///
+/// ```compile_fail,E0639
+/// use denon_marantz::Info;
+///
+/// fn copy(info: Info) -> Info {
+///     Info { ..info }
+/// }
+/// ```
+///
+/// The same function without the struct literal compiles.
+///
+/// ```
+/// use denon_marantz::Info;
+///
+/// fn copy(info: Info) -> Info {
+///     info
+/// }
+/// ```
+#[cfg(doctest)]
+struct InfoLiteral;
+
 impl Info {
     /// Makes a value by hand, for example for [`AvrBuilder::known`] or for
     /// tests. Set the other fields after the call.

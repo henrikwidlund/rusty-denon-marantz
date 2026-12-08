@@ -40,11 +40,11 @@ pub async fn write_all<W: AsyncWrite + Unpin>(
     bytes: &[u8],
     timeout: Duration,
 ) -> io::Result<()> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the write and flush with a time limit"
+    )]
     let write = async {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "this is the write with a time limit"
-        )]
         writer.write_all(bytes).await?;
         writer.flush().await
     };

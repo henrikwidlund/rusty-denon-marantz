@@ -202,6 +202,29 @@ pub struct DiscoveredReceiver {
     pub type_proof: TypeProof,
 }
 
+/// Checks that code outside the crate cannot build a [`DiscoveredReceiver`]
+/// with a struct literal.
+///
+/// ```compile_fail,E0639
+/// use denon_marantz::DiscoveredReceiver;
+///
+/// fn copy(receiver: DiscoveredReceiver) -> DiscoveredReceiver {
+///     DiscoveredReceiver { ..receiver }
+/// }
+/// ```
+///
+/// The same function without the struct literal compiles.
+///
+/// ```
+/// use denon_marantz::DiscoveredReceiver;
+///
+/// fn copy(receiver: DiscoveredReceiver) -> DiscoveredReceiver {
+///     receiver
+/// }
+/// ```
+#[cfg(doctest)]
+struct DiscoveredReceiverLiteral;
+
 impl DiscoveredReceiver {
     /// Makes a value by hand, for example for tests. Set the other fields
     /// after the call.
