@@ -6,7 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-readme = "../../README.md"
+readme = "README.md"
 keywords = ["denon", "marantz", "avr", "home-automation"]
 categories = ["network-programming", "api-bindings"]
 # The tests use files of other crates in this workspace.

@@ -84,7 +84,7 @@
 
 // The code examples of the README, as doc tests. They need these features.
 #[cfg(all(doctest, feature = "telnet", feature = "heos"))]
-#[doc = include_str!("../../../README.md")]
+#[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
 #[cfg(feature = "http")]

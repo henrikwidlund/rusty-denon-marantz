@@ -101,8 +101,9 @@ flowchart LR
 ## Internals
 
 The README gives a short form of these parts:
-[Telnet queries](../README.md#telnet-queries),
-[Signal changes](../README.md#signal-changes) and [Close](../README.md#close).
+[Telnet queries](../crates/denon-marantz/README.md#telnet-queries),
+[Signal changes](../crates/denon-marantz/README.md#signal-changes) and
+[Close](../crates/denon-marantz/README.md#close).
 
 ### Subwoofer query
 
