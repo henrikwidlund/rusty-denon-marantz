@@ -138,11 +138,13 @@ async fn a_connection_to_a_receiver_with_one_zone_sends_no_zone_2_or_3_queries()
 }
 
 /// Waits until the queries that wait in the connection are written. A group
-/// that the start does not ask for goes last, so its last query shows the end.
+/// that the start does not ask for goes last, so a new send of its last query
+/// shows the end.
 async fn wait_for_the_queue(avr: &Avr, telnet: &FakeTelnet) {
-    avr.telnet_refresh_group(QueryGroup::Zones).await.unwrap();
     let last = fake_group_queries(QueryGroup::Zones).last().unwrap();
-    wait_until("the end of the queue", || telnet.was_sent(last)).await;
+    let before = telnet.count_sent(last);
+    avr.telnet_refresh_group(QueryGroup::Zones).await.unwrap();
+    wait_until("the end of the queue", || telnet.count_sent(last) > before).await;
 }
 
 /// Answers the queries that the client wrote since the last call, except the
