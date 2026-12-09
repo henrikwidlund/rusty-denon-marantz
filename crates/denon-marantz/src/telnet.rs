@@ -2196,7 +2196,9 @@ impl Queue {
             let mut open = std::mem::take(&mut waiter.missed);
             if let Some(asked) = waiter.asked.as_mut() {
                 let remaining = std::mem::take(&mut asked.remaining);
-                asked.quiet_missed.retain(|query| !remaining.contains(query));
+                asked
+                    .quiet_missed
+                    .retain(|query| !remaining.contains(query));
                 for query in remaining {
                     if !open.contains(&query) {
                         open.push(query);
