@@ -308,7 +308,7 @@ pub struct AskWait {
     /// the receiver does not answer it in the current sound mode, see
     /// [`SoundModeUse::answers`]. If no query of this list was answered,
     /// `unanswered` has all of them, except a `DC?` that counted as not
-    /// answered.
+    /// answered. [`AskWait::none_answered`] tells if none was answered.
     pub waited: Vec<Cow<'static, str>>,
     /// The queries that were not answered, each once. `DC?` (digital codec)
     /// is left out when it counts as not answered: many receivers that have
@@ -324,6 +324,24 @@ pub struct AskWait {
     /// lines of an answer. False if each query was answered or counted as not
     /// answered after [`TelnetConfig::answer_quiet`].
     pub timed_out: bool,
+    /// The waited queries that counted as not answered, of the kind that
+    /// `unanswered` leaves out.
+    quiet_missed: Vec<Cow<'static, str>>,
+}
+
+impl AskWait {
+    /// True if it waited for at least one query and none of them was
+    /// answered. A `DC?` that counted as not answered counts as such here,
+    /// although `unanswered` leaves it out. With `timed_out`, a query that
+    /// still waits for its write or its answer also counts as not answered.
+    #[must_use]
+    pub fn none_answered(&self) -> bool {
+        !self.waited.is_empty()
+            && self
+                .waited
+                .iter()
+                .all(|query| self.unanswered.contains(query) || self.quiet_missed.contains(query))
+    }
 }
 
 impl From<Query> for Ask<'_> {
@@ -470,6 +488,8 @@ impl AskTexts {
 struct AskReply {
     /// Gets the queries that the caller waits for, when the wait begins.
     waited: oneshot::Sender<Vec<Cow<'static, str>>>,
+    /// Gets [`Asked::quiet_missed`], before the end of the wait.
+    quiet_missed: oneshot::Sender<Vec<Cow<'static, str>>>,
     /// Gets the end of the wait.
     done: oneshot::Sender<Result<SyncResult, Error>>,
 }
@@ -1018,10 +1038,15 @@ impl Telnet {
         request: impl FnOnce(AskReply, Instant) -> Request,
     ) -> Result<AskWait, Error> {
         let (waited, waiting) = oneshot::channel();
+        let (quiet_missed, mut quiet) = oneshot::channel();
         let (done, answered) = oneshot::channel();
-        let reply = AskReply { waited, done };
+        let reply = AskReply {
+            waited,
+            quiet_missed,
+            done,
+        };
         self.request(request(reply, time::from_now(limit))).await?;
-        // The task drops both senders if it does not take the request.
+        // The task drops the senders if it does not take the request.
         let waited = waiting.await.map_err(|_| Error::NotConnected)?;
         let (unanswered, timed_out) = match answered.await.unwrap_or(Err(Error::NotConnected))? {
             SyncResult::Done(unanswered) => (unanswered, false),
@@ -1031,6 +1056,8 @@ impl Telnet {
             waited,
             unanswered,
             timed_out,
+            // Sent before the end of the wait.
+            quiet_missed: quiet.try_recv().unwrap_or_default(),
         })
     }
 
@@ -1295,6 +1322,29 @@ struct Asked {
     /// See [`OrderProof`]. The last query of `queries` is the one that
     /// proves the order.
     order_proof: Option<OrderProof>,
+    /// The asked queries of [`is_quiet_miss`] that counted as not answered
+    /// and got no late answer. Empty for the wait of a probe: it gets them
+    /// as misses.
+    quiet_missed: Vec<Cow<'static, str>>,
+    /// Gets `quiet_missed` when the wait ends.
+    quiet_reply: oneshot::Sender<Vec<Cow<'static, str>>>,
+}
+
+impl Waiter {
+    /// Ends the wait with its missed queries.
+    fn end_done(mut self) {
+        let missed = std::mem::take(&mut self.missed);
+        self.end(SyncResult::Done(missed));
+    }
+
+    /// Ends the wait. A wait for asked queries gets its quiet misses first,
+    /// see [`AskReply::quiet_missed`].
+    fn end(self, result: SyncResult) {
+        if let Some(asked) = self.asked {
+            let _ = asked.quiet_reply.send(asked.quiet_missed);
+        }
+        let _ = self.done.send(Ok(result));
+    }
 }
 
 /// When to ask the signal after a hint, see
@@ -1760,7 +1810,10 @@ impl Queue {
         let Some(len) = self
             .start_missed
             .iter()
-            .chain(self.waiters.iter().flat_map(|waiter| &waiter.missed))
+            .chain(self.waiters.iter().flat_map(|waiter| {
+                let quiet = waiter.asked.as_ref().map(|asked| &asked.quiet_missed);
+                waiter.missed.iter().chain(quiet.into_iter().flatten())
+            }))
             .filter(|query| answers.answers(query, line))
             .map(|query| answer_prefix(query).len())
             .max()
@@ -1770,6 +1823,9 @@ impl Queue {
         forget_late_answer(&mut self.answers, &mut self.start_missed, line, len);
         for waiter in &mut self.waiters {
             forget_late_answer(&mut self.answers, &mut waiter.missed, line, len);
+            if let Some(asked) = waiter.asked.as_mut() {
+                forget_late_answer(&mut self.answers, &mut asked.quiet_missed, line, len);
+            }
         }
         true
     }
@@ -1830,7 +1886,7 @@ impl Queue {
             return;
         }
         for waiter in self.waiters.extract_if(.., |waiter| waiter.asked.is_none()) {
-            let _ = waiter.done.send(Ok(SyncResult::Done(waiter.missed)));
+            waiter.end_done();
         }
     }
 
@@ -1838,7 +1894,8 @@ impl Queue {
     /// open query does. Counts the misses of the signal checks, and gives the
     /// missed queries that a caller asked to the callers that wait and to the
     /// wait of the start. A miss of [`is_quiet_miss`] is not logged, and only
-    /// the wait of a probe gets it. `follow_up` is asked as an own query after
+    /// the wait of a probe gets it. Another wait for asked queries keeps it
+    /// in [`Asked::quiet_missed`]. `follow_up` is asked as an own query after
     /// each miss of its query.
     fn record_misses(&mut self, now: Instant, quiet: Duration, follow_up: Option<MissFollowUp>) {
         let Some(oldest) = self.answers.oldest() else {
@@ -1910,6 +1967,13 @@ impl Queue {
                 .asked
                 .as_ref()
                 .is_some_and(|asked| asked.order_proof.is_some());
+            if let Some(asked) = waiter.asked.as_mut().filter(|_| !probe) {
+                for query in &missed[shown..] {
+                    if asked.remaining.contains(query) && !asked.quiet_missed.contains(query) {
+                        asked.quiet_missed.push(query.clone());
+                    }
+                }
+            }
             let missed = if probe { &missed[..] } else { &missed[..shown] };
             for query in missed {
                 let wanted = waiter
@@ -1942,7 +2006,7 @@ impl Queue {
             })
         };
         for waiter in self.waiters.extract_if(.., done) {
-            let _ = waiter.done.send(Ok(SyncResult::Done(waiter.missed)));
+            waiter.end_done();
         }
     }
 
@@ -2041,6 +2105,8 @@ impl Queue {
                 last_answer: now,
                 last_line: now,
                 order_proof,
+                quiet_missed: Vec::new(),
+                quiet_reply: reply.quiet_missed,
             }),
         });
     }
@@ -2124,10 +2190,10 @@ impl Queue {
     /// caller that waits for asked queries gets only its own: the missed ones
     /// and the ones it still waits for.
     fn end_late_waiters(&mut self, now: Instant) {
-        for waiter in self.waiters.extract_if(.., |waiter| waiter.deadline <= now) {
-            let mut open = waiter.missed;
-            if let Some(asked) = waiter.asked {
-                for query in asked.remaining {
+        for mut waiter in self.waiters.extract_if(.., |waiter| waiter.deadline <= now) {
+            let mut open = std::mem::take(&mut waiter.missed);
+            if let Some(asked) = waiter.asked.as_mut() {
+                for query in std::mem::take(&mut asked.remaining) {
                     if !open.contains(&query) {
                         open.push(query);
                     }
@@ -2139,7 +2205,7 @@ impl Queue {
                     }
                 }
             }
-            let _ = waiter.done.send(Ok(SyncResult::TimedOut(open)));
+            waiter.end(SyncResult::TimedOut(open));
         }
     }
 
@@ -3518,6 +3584,113 @@ mod tests {
         assert_eq!(of_start.try_recv().unwrap().unwrap(), done(&[]));
     }
 
+    /// Asks `DC?` and `MU?` with a wait. Writes `DC?` at once and `MU?`
+    /// after the quiet time, when `DC?` counts as not answered. Gives the
+    /// time of the second write, the quiet misses of the wait and its end.
+    fn asked_with_a_quiet_miss(queue: &mut Queue, quiet: Duration) -> QuietWait {
+        let start = Instant::now();
+        let (apart, end) = asked_waiter_apart(queue, &["DC?", "MU?"], start + quiet * 4);
+        write_next(queue);
+        queue.check_answers(start + quiet, quiet, None);
+        let query = queue.background.pop_front().unwrap();
+        queue.written(query, start + quiet);
+        (start + quiet, apart, end)
+    }
+
+    /// Gets the quiet misses of a wait for asked queries.
+    type QuietMisses = oneshot::Receiver<Vec<Cow<'static, str>>>;
+
+    /// Gets the end of a wait.
+    type WaitEnd = oneshot::Receiver<Result<SyncResult, Error>>;
+
+    /// See [`asked_with_a_quiet_miss`].
+    type QuietWait = (Instant, QuietMisses, WaitEnd);
+
+    /// As [`asked_waiter`]. Also gives the quiet misses of the wait, first.
+    fn asked_waiter_apart(
+        queue: &mut Queue,
+        queries: &[&'static str],
+        deadline: Instant,
+    ) -> (QuietMisses, WaitEnd) {
+        let (waited, _) = oneshot::channel();
+        let (quiet_missed, apart) = oneshot::channel();
+        let (done, end) = oneshot::channel();
+        let reply = AskReply {
+            waited,
+            quiet_missed,
+            done,
+        };
+        let texts = named_texts(queries);
+        let mode = SoundModeUse::of(None);
+        queue.ask_and_wait(&mut DuplicateFilter::new(), texts, mode, reply, deadline);
+        (apart, end)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_for_asked_queries_gives_its_digital_codec_miss_apart() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let (second, mut apart, mut end) = asked_with_a_quiet_miss(&mut queue, quiet);
+        assert!(apart.try_recv().is_err());
+        queue.check_answers(second + quiet, quiet, None);
+        queue.check_answers(second + quiet + ANSWER_SETTLE, quiet, None);
+        assert_eq!(apart.try_recv().unwrap(), ["DC?"]);
+        assert_eq!(end.try_recv().unwrap().unwrap(), done(&["MU?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_answer_removes_the_digital_codec_miss_of_a_wait() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let (second, mut apart, mut end) = asked_with_a_quiet_miss(&mut queue, quiet);
+        queue.answer_line("DCAUTO", second);
+        queue.check_answers(second + quiet, quiet, None);
+        queue.check_answers(second + quiet + ANSWER_SETTLE, quiet, None);
+        assert_eq!(apart.try_recv().unwrap(), Vec::<Cow<'static, str>>::new());
+        assert_eq!(end.try_recv().unwrap().unwrap(), done(&["MU?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_copies_of_a_missed_digital_codec_are_one_quiet_miss() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        let (mut apart, mut end) = asked_waiter_apart(&mut queue, &["DC?"], start + quiet * 4);
+        write_next(&mut queue);
+        queue.written(Cow::Borrowed("DC?"), start);
+        queue.check_answers(start + quiet, quiet, None);
+        queue.check_answers(start + quiet + ANSWER_SETTLE, quiet, None);
+        assert_eq!(apart.try_recv().unwrap(), ["DC?"]);
+        assert_eq!(end.try_recv().unwrap().unwrap(), done(&[]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_later_copy_of_a_missed_digital_codec_is_not_added() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let (second, mut apart, mut end) = asked_with_a_quiet_miss(&mut queue, quiet);
+        // Another copy of `DC?`, written with `MU?`.
+        queue.written(Cow::Borrowed("DC?"), second);
+        queue.check_answers(second + quiet, quiet, None);
+        queue.check_answers(second + quiet + ANSWER_SETTLE, quiet, None);
+        assert_eq!(apart.try_recv().unwrap(), ["DC?"]);
+        assert_eq!(end.try_recv().unwrap().unwrap(), done(&["MU?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_that_times_out_gives_its_digital_codec_miss_apart() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let (second, mut apart, mut end) = asked_with_a_quiet_miss(&mut queue, quiet);
+        queue.check_answers(second + quiet / 2, quiet, None);
+        assert!(end.try_recv().is_err());
+        // The deadline of the wait. `MU?` is still open.
+        queue.end_late_waiters(second + quiet * 3);
+        assert_eq!(apart.try_recv().unwrap(), ["DC?"]);
+        let open = SyncResult::TimedOut(vec![Cow::Borrowed("MU?")]);
+        assert_eq!(end.try_recv().unwrap().unwrap(), open);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_digital_codec_miss_is_left_out_when_an_own_query_is_missed_too() {
         let quiet = Duration::from_millis(2000);
@@ -3788,13 +3961,20 @@ mod tests {
         queries: &[&'static str],
         deadline: Instant,
     ) -> oneshot::Receiver<Result<SyncResult, Error>> {
-        let (waited, _) = oneshot::channel();
-        let (done, waiting) = oneshot::channel();
-        let reply = AskReply { waited, done };
-        let texts = named_texts(queries);
-        let mode = SoundModeUse::of(None);
-        queue.ask_and_wait(&mut DuplicateFilter::new(), texts, mode, reply, deadline);
-        waiting
+        asked_waiter_apart(queue, queries, deadline).1
+    }
+
+    /// A reply whose quiet misses nobody reads.
+    fn ask_reply(
+        waited: oneshot::Sender<Vec<Cow<'static, str>>>,
+        done: oneshot::Sender<Result<SyncResult, Error>>,
+    ) -> AskReply {
+        let (quiet_missed, _) = oneshot::channel();
+        AskReply {
+            waited,
+            quiet_missed,
+            done,
+        }
     }
 
     /// The queries as texts that the caller named.
@@ -3847,7 +4027,7 @@ mod tests {
         let request = Request::RefreshWait {
             extra: named_texts(&["MU?", "XC ?"]),
             mode: SoundModeUse::of(None),
-            reply: AskReply { waited, done },
+            reply: ask_reply(waited, done),
             deadline: Instant::now() + Duration::from_secs(9),
         };
         queue.handle(&mut filter, queries, request);
@@ -3885,7 +4065,7 @@ mod tests {
         let request = Request::RefreshWait {
             extra,
             mode: SoundModeUse::of(mode),
-            reply: AskReply { waited, done },
+            reply: ask_reply(waited, done),
             deadline: Instant::now() + Duration::from_secs(9),
         };
         queue.handle(&mut DuplicateFilter::new(), queries, request);
@@ -3923,7 +4103,7 @@ mod tests {
         let request = Request::AskWait {
             texts,
             mode: SoundModeUse::of(None),
-            reply: AskReply { waited, done },
+            reply: ask_reply(waited, done),
             deadline: Instant::now() + Duration::from_secs(9),
         };
         queue.handle(&mut DuplicateFilter::new(), queries, request);
@@ -4085,7 +4265,7 @@ mod tests {
             &mut DuplicateFilter::new(),
             texts,
             SoundModeUse::of(Some("MCH STEREO")),
-            AskReply { waited, done },
+            ask_reply(waited, done),
             Instant::now() + Duration::from_secs(9),
         );
         // Both are asked, only the named one is waited for.

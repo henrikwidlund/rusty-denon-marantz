@@ -943,6 +943,7 @@ async fn ask_wait_gives_the_queries_without_an_answer() {
     assert_eq!(missed.waited, ["MU?", "XYZ ?"]);
     assert_eq!(missed.unanswered, ["XYZ ?"]);
     assert!(!missed.timed_out);
+    assert!(!missed.none_answered());
     // The answer came before the wait ended.
     let event = events.try_recv().unwrap();
     assert_eq!((event.event, &*event.parameter), (Event::Mu, "OFF"));
@@ -960,6 +961,37 @@ async fn ask_wait_does_not_give_a_digital_codec_without_an_answer() {
     assert_eq!(missed.waited, ["DC?", "XYZ ?"]);
     assert_eq!(missed.unanswered, ["XYZ ?"]);
     assert!(!missed.timed_out);
+    assert!(missed.none_answered());
+}
+
+#[tokio::test]
+async fn ask_wait_for_only_a_silent_digital_codec_tells_that_none_answered() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, Duration::from_millis(300)).await;
+    let asks = [Query::DigitalCodec.into()];
+    let missed = avr
+        .telnet_ask_wait(&asks, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(missed.waited, ["DC?"]);
+    assert_eq!(missed.unanswered, [""; 0]);
+    assert!(!missed.timed_out);
+    assert!(missed.none_answered());
+}
+
+#[tokio::test]
+async fn ask_wait_tells_that_a_digital_codec_was_answered() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, Duration::from_secs(1)).await;
+    let answer = async {
+        wait_sent(&telnet, &["DC?", "XYZ ?"]).await;
+        telnet.send(b"DCAUTO\r");
+    };
+    let asks = [Query::DigitalCodec.into(), Ask::Raw("XYZ ?")];
+    let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::from_secs(5)), answer);
+    let missed = missed.unwrap();
+    assert_eq!(missed.unanswered, ["XYZ ?"]);
+    assert!(!missed.none_answered());
 }
 
 #[tokio::test]
@@ -991,6 +1023,7 @@ async fn ask_wait_with_a_zero_limit_gives_the_queries_and_still_asks_them() {
     assert_eq!(open.unanswered, ["MU?", "XYZ ?"]);
     assert_eq!(open.waited, open.unanswered);
     assert!(open.timed_out);
+    assert!(open.none_answered());
     wait_sent(&telnet, &["MU?", "XYZ ?"]).await;
     // The answer comes as an event.
     telnet.send(b"MUOFF\r");
@@ -1019,6 +1052,7 @@ async fn ask_wait_with_an_empty_list_needs_no_connection() {
         .unwrap();
     let none = avr.telnet_ask_wait(&[], Duration::ZERO).await.unwrap();
     assert_eq!(none, AskWait::default());
+    assert!(!none.none_answered());
 }
 
 #[tokio::test]
@@ -1259,6 +1293,7 @@ async fn ask_wait_gives_the_open_queries_at_its_limit() {
     assert_eq!(missed.waited, ["XYZ ?"]);
     assert_eq!(missed.unanswered, ["XYZ ?"]);
     assert!(missed.timed_out);
+    assert!(missed.none_answered());
 }
 
 #[tokio::test]

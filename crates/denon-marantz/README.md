@@ -1061,7 +1061,8 @@ does not know. `telnet_refresh_group` and `Ask::Group` ask a whole group.
 
 `telnet_ask_wait` asks like `telnet_ask` and waits until these queries are
 answered, up to a time limit. It gives the queries that it waited for and the
-ones without an answer, and tells if the time limit came first. Read the answer
+ones without an answer, and tells if the time limit came first.
+`AskWait::none_answered` tells if no query was answered. Read the answer
 lines with `telnet_events`: subscribe before the call. `telnet_refresh_wait`
 does the same for all queries of `telnet_refresh`, plus the queries that it is
 given.

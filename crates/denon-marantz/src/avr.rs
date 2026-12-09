@@ -2763,6 +2763,8 @@ impl Avr {
     /// some queries. `DC?` (digital codec) without an answer is not given as
     /// not answered: many receivers that have the value do not answer it. A
     /// `DC?` that is still open at `limit` is given.
+    /// [`AskWait::none_answered`] tells if no query was answered, `DC?`
+    /// included.
     ///
     /// It does not wait for the other queries in the queue. A line answers a
     /// query as [`answered_query`] finds it among all written queries, and a
