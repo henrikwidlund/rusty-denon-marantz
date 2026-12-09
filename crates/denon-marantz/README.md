@@ -1052,7 +1052,7 @@ does not need to. `Setting::quiet_changes` lists these values for a change. A
 busy receiver can leave such a query without an answer. `telnet_ask_wait` gives
 the queries that were not answered, to ask them once more. A receiver that does
 not have a value never answers its query. A `DC?` that counts as not answered
-is not given.
+is not given. `AskWait::quiet_missed` has it.
 `denon_marantz_proto::BLOCK_RULES` lists the settings that stop others from
 changing, for example a Dirac filter that blocks tone control.
 
