@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use denon_marantz_proto::telnet::{
-    AnswerLine, AnswerTracker, Query, answer_prefix, answered_query, is_list_end,
+    AnswerLine, AnswerTracker, Query, answer_prefix, answered_query, is_list_end, is_list_query,
     query_for_command, query_for_text,
 };
 use denon_marantz_proto::{Brand, DAB_QUERIES, STATION_NAME_QUERY, TUNER_QUERIES};
@@ -204,13 +204,24 @@ fuzz_target!(|data: &[u8]| {
                 assert_eq!(tracker.open().count(), open_before.len() - 1);
             }
             // An answer passes the open queries that are older than the
-            // answered one, and only those. Other lines keep the count.
+            // answered one, and only those. A line of a list also keeps the
+            // queries that were passed before. Other lines keep the count.
             if kind == AnswerLine::Answer {
                 let prefix = pick.as_deref().map(answer_prefix);
-                let oldest = open_before
+                let index = open_before
                     .iter()
-                    .position(|query| Some(answer_prefix(query)) == prefix);
-                assert_eq!(Some(tracker.passed()), oldest);
+                    .position(|query| Some(answer_prefix(query)) == prefix)
+                    .expect("a query with the prefix of the pick");
+                let mut expected = if is_list_query(&open_before[index]) {
+                    passed_before.max(index)
+                } else {
+                    index
+                };
+                // A closed query that was passed leaves the count.
+                if open_after.len() < open_before.len() && index < expected {
+                    expected -= 1;
+                }
+                assert_eq!(tracker.passed(), expected);
             } else {
                 assert_eq!(tracker.passed(), passed_before);
             }

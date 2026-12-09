@@ -11,7 +11,9 @@
 //! passed: the receiver has handled them and sent no answer. The receiver
 //! also sends lines by itself, and such a line can look like the answer to a
 //! query that the receiver has not handled yet. So after an answer to an
-//! older query, only the queries written before that query are passed.
+//! older query, only the queries written before that query are passed. A
+//! line of a list does not do that: a receiver sends the lines of a list
+//! between its answers to later queries.
 
 use std::borrow::Cow;
 use std::time::Instant;
@@ -50,9 +52,8 @@ pub struct AnswerTracker {
 pub struct Oldest {
     /// When it was written.
     pub written: Instant,
-    /// When it was passed: the time of the first line for an open query
-    /// that was written after it, with no answer to an older query since.
-    /// `None` if it is not passed.
+    /// When it was passed, see [`AnswerTracker::line`]: the time of the line
+    /// that passed it. `None` if it is not passed.
     pub passed: Option<Instant>,
 }
 
@@ -100,7 +101,8 @@ impl AnswerTracker {
     /// last [`AnswerTracker::forget_answered`] closes nothing. If several open
     /// queries have the same answer prefix, the line answers the oldest. The
     /// open queries that were written before the query that the line belongs
-    /// to are passed, and only those.
+    /// to are passed, and only those. After a line of a list, the queries
+    /// that were passed before stay passed too.
     pub fn line(&mut self, line: &str, at: Instant) -> AnswerLine {
         let open = self.open.iter().map(|open| open.query.as_ref());
         if let Some(index) = best_match(line, open, Some(self.brand)) {
@@ -122,10 +124,20 @@ impl AnswerTracker {
                 for open in &mut self.open[kept..index] {
                     open.passed_at = at;
                 }
-                self.passed = index;
                 let open = &self.open[index];
+                // A line of a list keeps the later queries passed: a
+                // receiver sends the lines of a list between its answers to
+                // later queries.
+                self.passed = if open.list {
+                    self.passed.max(index)
+                } else {
+                    index
+                };
                 if !open.list || is_end(&line[len..]) {
                     let open = self.open.remove(index);
+                    if index < self.passed {
+                        self.passed -= 1;
+                    }
                     self.note_answered(open.query);
                 }
                 return AnswerLine::Answer;
@@ -221,9 +233,8 @@ impl AnswerTracker {
         })
     }
 
-    /// The number of open queries, oldest first, that are passed: the last
-    /// line for an open query came for one that was written after them, and
-    /// no late answer came since.
+    /// The number of open queries, oldest first, that are passed, see
+    /// [`AnswerTracker::line`] and [`AnswerTracker::late_answer`].
     #[must_use]
     pub const fn passed(&self) -> usize {
         self.passed
@@ -579,10 +590,28 @@ mod tests {
         assert_eq!(tracker.passed(), 1);
         assert_eq!(tracker.line("ZMON", Instant::now()), AnswerLine::Answer);
         assert_eq!(tracker.passed(), 2);
-        // A line of a list that stays open does the same.
-        assert_eq!(tracker.line("CVFL 50", Instant::now()), AnswerLine::Answer);
-        assert_eq!(tracker.passed(), 0);
         assert_eq!(tracker.take_open().collect::<Vec<_>>(), ["CV?", "MU?"]);
+    }
+
+    #[test]
+    fn a_line_of_a_list_keeps_the_later_queries_passed() {
+        let mut tracker = tracker(&["MU?", "CV?", "SI?", "ZM?", "MV?"]);
+        assert_eq!(tracker.line("MV50", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.passed(), 4);
+        // The list is older than `SI?` and `ZM?`.
+        assert_eq!(tracker.line("CVFL 50", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.passed(), 4);
+        // The end line closes the list, which was passed.
+        assert_eq!(tracker.line("CVEND", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.passed(), 3);
+        assert_eq!(
+            tracker.take_open().collect::<Vec<_>>(),
+            ["MU?", "SI?", "ZM?"]
+        );
+        // A line of a list passes the queries before the list.
+        let mut tracker = self::tracker(&["MU?", "CV?", "SI?"]);
+        assert_eq!(tracker.line("CVFL 50", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.passed(), 1);
     }
 
     #[test]

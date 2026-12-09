@@ -124,9 +124,10 @@ impl Query {
 ///
 /// A miss is a query that the receiver handled and did not answer. A query
 /// counts as handled when the receiver answered a query that was written
-/// after it, and answered no older query after that. At
-/// [`SignalMisses::LIMIT`] misses in a row the receiver does not have the
-/// value. Any line of the value starts the count again.
+/// after it, and answered no older query after that. A line of a list does
+/// not count as an answer to an older query. At [`SignalMisses::LIMIT`]
+/// misses in a row the receiver does not have the value. Any line of the
+/// value starts the count again.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SignalMisses {
     counts: [u8; OPTIONAL_SIGNAL.len()],

@@ -1418,8 +1418,9 @@ impl Avr {
     /// queries in a row that the receiver handled without an answer, if the
     /// main zone is on when the miss is counted. A query counts as handled
     /// when the receiver answered a query that was written after it, and
-    /// answered no older query after that. Copies of one query that count as
-    /// not answered at the same time count once.
+    /// answered no older query after that. A line of a list does not count
+    /// as an answer to an older query. Copies of one query that count as not
+    /// answered at the same time count once.
     /// A line of the value removes it and starts the count again. The
     /// connection does not ask an absent value by itself;
     /// [`Avr::telnet_probe`], [`Ask::Query`] and [`Ask::Raw`] still ask it.

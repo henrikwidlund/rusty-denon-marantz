@@ -118,10 +118,10 @@ pub struct TelnetConfig {
     /// stays open until 1 s after that answer, or this time after it if this
     /// time is shorter. The receiver also sends lines by itself, and such a
     /// line can look like the answer to a later query. An answer to an older
-    /// query shows that: then the queries written after that older query
-    /// count as queries with no later answer. For those, the time counts
-    /// from the last answer if that is later than the write, because the
-    /// receiver can be slow. It must be below
+    /// query, but not a line of a list, shows that: then the queries written
+    /// after that older query count as queries with no later answer. For
+    /// those, the time counts from the last answer if that is later than the
+    /// write, because the receiver can be slow. It must be below
     /// [`TelnetConfig::signal_check`] when that is set.
     pub answer_quiet: Duration,
     /// Shortest wait before the video signal is asked after a hint. Some
@@ -1586,9 +1586,10 @@ const ANSWER_SETTLE: Duration = Duration::from_millis(300);
 /// Time that a query stays open after it was passed. A line that the
 /// receiver sent by itself can look like the answer to a query that the
 /// receiver has not handled yet. A slow receiver then still answers the
-/// older queries: such an answer within this time cancels the pass. A
-/// shorter [`TelnetConfig::answer_quiet`] is used in its place. The docs of
-/// [`TelnetConfig::answer_quiet`] give this value.
+/// older queries: such an answer within this time cancels the pass. A line
+/// of a list does not cancel it. A shorter [`TelnetConfig::answer_quiet`] is
+/// used in its place. The docs of [`TelnetConfig::answer_quiet`] give this
+/// value.
 const PASS_SETTLE: Duration = Duration::from_secs(1);
 
 impl Queue {
@@ -4076,6 +4077,26 @@ mod tests {
         queue.check_answers(start + ms(3599), quiet, None);
         assert!(!queue.answers.is_idle());
         queue.check_answers(start + ms(3600), quiet, None);
+        assert!(queue.answers.is_idle());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_of_a_list_does_not_cancel_a_pass() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("OPSMLALL ?"), start);
+        queue.written(Cow::Borrowed("SSQS ?"), start + ms(100));
+        queue.written(Cow::Borrowed("SI?"), start + ms(200));
+        queue.answer_line("OPSMLALL MOV010Stereo", start + ms(300));
+        queue.answer_line("SIGAME", start + ms(400));
+        // The receiver sends the lines of the list between other answers.
+        queue.answer_line("OPSMLALL MOV020Dolby Surround", start + ms(1900));
+        assert_eq!(queue.answer_time(quiet), Some(start + quiet));
+        queue.check_answers(start + ms(2099), quiet, None);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["SSQS ?"]);
+        queue.check_answers(start + ms(2100), quiet, None);
         assert!(queue.answers.is_idle());
     }
 
