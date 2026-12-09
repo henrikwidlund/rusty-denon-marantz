@@ -66,8 +66,9 @@ Describe breaking changes in the PR and explain why they are needed.
 6. Run these checks. CI runs them too, and more (other systems, the
    minimum Rust version, an embedded build, a publish dry run, coverage with
    at least 90 % of the lines, and a SonarQube scan for PRs that do not come
-   from a fork). CI stops a job that runs tests after 30 minutes (45 for
-   coverage), so a test that hangs fails. CI runs `cargo deny` and
+   from a fork). Each job of `ci.yml` stops after 30 minutes (45 for
+   coverage), so a test or a step that hangs fails. The fuzz run
+   (`fuzz.yml`) stops after 60 minutes. CI runs `cargo deny` and
    `cargo audit` when the dependencies change and once a day. The checks:
     ```
     export RUSTFLAGS="-D warnings"
