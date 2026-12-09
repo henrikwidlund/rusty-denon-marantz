@@ -949,6 +949,20 @@ async fn ask_wait_gives_the_queries_without_an_answer() {
 }
 
 #[tokio::test]
+async fn ask_wait_does_not_give_a_digital_codec_without_an_answer() {
+    let telnet = FakeTelnet::start().await;
+    let avr = connected_with_quiet(&telnet, Duration::from_secs(1)).await;
+    let asks = [Query::DigitalCodec.into(), Ask::Raw("XYZ ?")];
+    let missed = avr
+        .telnet_ask_wait(&asks, Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(missed.waited, ["DC?", "XYZ ?"]);
+    assert_eq!(missed.unanswered, ["XYZ ?"]);
+    assert!(!missed.timed_out);
+}
+
+#[tokio::test]
 async fn ask_wait_sends_nothing_if_one_entry_is_not_valid() {
     let telnet = FakeTelnet::start().await;
     let avr = connected_without_queries(&telnet).await;
@@ -5029,7 +5043,7 @@ async fn probe_needs_an_open_connection() {
 
 #[tokio::test]
 async fn probe_sorts_the_silent_queries_by_their_conditions() {
-    static SILENT: [&str; 6] = [
+    static SILENT: [&str; 7] = [
         "PSDELAY ?",
         "Z2PSBAS ?",
         "SSINFSIGRES ?",
@@ -5038,6 +5052,8 @@ async fn probe_sorts_the_silent_queries_by_their_conditions() {
         "SSINFSIGECI ?",
         "PSRSZ ?",
         "CV?",
+        // Other waits do not get a miss of it. The probe does.
+        "DC?",
     ];
     let telnet = FakeTelnet::start().await;
     let avr = stereo_probe_avr(&telnet).await;
@@ -5056,6 +5072,7 @@ async fn probe_sorts_the_silent_queries_by_their_conditions() {
         Query::ExtendedColorimetry,
         Query::RoomSize,
         Query::ChannelVolume,
+        Query::DigitalCodec,
         Query::Mute,
     ] {
         assert!(asked.contains(&query), "{query:?}");
@@ -5075,7 +5092,8 @@ async fn probe_sorts_the_silent_queries_by_their_conditions() {
         [
             Query::VideoResolution,
             Query::RoomSize,
-            Query::ChannelVolume
+            Query::ChannelVolume,
+            Query::DigitalCodec,
         ]
         .into_iter()
         .collect()

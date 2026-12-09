@@ -241,8 +241,11 @@ pub struct StartReport {
     /// as sent, without the carriage return, so it can be passed to
     /// [`Avr::telnet_ask`] as [`Ask::Raw`](crate::Ask::Raw). Queries that the
     /// connection asks by itself, for example for a signal check, are not in
-    /// it. A query whose answer comes late, but before the report, is not in
-    /// it. It can have queries of sound settings that the current sound mode
+    /// it. `DC?` (digital codec) that counts as not answered is not in it:
+    /// many receivers that have the value do not answer it. With
+    /// [`TelnetSync::NoAnswer`], a `DC?` that was still open is in it. A
+    /// query whose answer comes late, but before the report, is not in it.
+    /// It can have queries of sound settings that the current sound mode
     /// does not answer, see
     /// [`SoundModeUse`](denon_marantz_proto::SoundModeUse).
     pub telnet_not_answered: Vec<Cow<'static, str>>,

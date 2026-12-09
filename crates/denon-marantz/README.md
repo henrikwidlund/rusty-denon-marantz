@@ -246,6 +246,11 @@ The report lists the start queries that got no answer in
   were still open then.
 - Queries that the library asks by itself, for example for a signal check, are
   not listed.
+- `DC?` (digital codec) is not listed when it counts as not answered: many
+  receivers that have the value do not answer it. `telnet_sync`,
+  `telnet_ask_wait` and `telnet_refresh_wait` leave it out in the same way. A
+  `DC?` that is still open when a time limit ends the wait is listed.
+  `telnet_probe` gives it in `Probe::unknown`.
 
 ### Close
 
@@ -1046,7 +1051,8 @@ and asks for exactly those values with `telnet_ask`, for example
 does not need to. `Setting::quiet_changes` lists these values for a change. A
 busy receiver can leave such a query without an answer. `telnet_ask_wait` gives
 the queries that were not answered, to ask them once more. A receiver that does
-not have a value never answers its query.
+not have a value never answers its query. A `DC?` that counts as not answered
+is not given.
 `denon_marantz_proto::BLOCK_RULES` lists the settings that stop others from
 changing, for example a Dirac filter that blocks tone control.
 

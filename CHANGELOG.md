@@ -71,7 +71,8 @@ First release, version 0.1.0.
   `telnet_refresh_group` (`QueryGroup`) ask for values, and `telnet_ask`
   asks for chosen values (`Ask`).
 - `Avr::telnet_ask_wait`, `telnet_refresh_wait` and `telnet_sync` wait for
-  the answers (`AskWait`).
+  the answers (`AskWait`). A `DC?` that counts as not answered is not
+  reported.
 - Signal changes that the receiver does not send are found with queries
   (`TelnetConfig::signal_check`).
 

@@ -307,9 +307,13 @@ pub struct AskWait {
     /// A query of the refresh or of an [`Ask::Group`] is not waited for if
     /// the receiver does not answer it in the current sound mode, see
     /// [`SoundModeUse::answers`]. If no query of this list was answered,
-    /// `unanswered` has all of them.
+    /// `unanswered` has all of them, except a `DC?` that counted as not
+    /// answered.
     pub waited: Vec<Cow<'static, str>>,
-    /// The queries that were not answered, each once.
+    /// The queries that were not answered, each once. `DC?` (digital codec)
+    /// is left out when it counts as not answered: many receivers that have
+    /// the value do not answer it. A `DC?` that is still open at the time
+    /// limit is given.
     /// [`query_for_text`](denon_marantz_proto::telnet::query_for_text) gives
     /// the [`Query`](denon_marantz_proto::telnet::Query) of a known text.
     pub unanswered: Vec<Cow<'static, str>>,
@@ -484,7 +488,8 @@ impl Refuse for Request {
 pub(crate) enum SyncResult {
     /// No query waits for a write and none for its answer. For a wait for
     /// asked queries, only these queries count. Gives the queries that were
-    /// not answered.
+    /// not answered, without the ones of [`is_quiet_miss`], except for the
+    /// wait of a probe.
     Done(Vec<Cow<'static, str>>),
     /// The time limit came first. Gives the queries that were open then: not
     /// answered, written without an answer yet, lists without their `END`
@@ -920,8 +925,9 @@ impl Telnet {
     /// Waits until no query waits for a write and each written query is
     /// answered, or counts as not answered after
     /// [`TelnetConfig::answer_quiet`]. Gives the queries that were not
-    /// answered. It is an error if the connection ends first, or if this takes
-    /// longer than the keep-alive time.
+    /// answered, without the ones of [`is_quiet_miss`]. It is an error if the
+    /// connection ends first, or if this takes longer than the keep-alive
+    /// time.
     pub(crate) async fn sync(&self) -> Result<Vec<Cow<'static, str>>, Error> {
         let limit = self.config.keep_alive;
         match self.wait_for_answers(limit, false).await? {
@@ -972,7 +978,8 @@ impl Telnet {
     }
 
     /// As [`Telnet::ask_wait`] for named queries. Also tells if the last
-    /// query proves the order, see [`OrderProof`].
+    /// query proves the order, see [`OrderProof`]. Its wait also gets the
+    /// misses of [`is_quiet_miss`].
     pub(crate) async fn ask_wait_in_order(
         &self,
         mut texts: AskTexts,
@@ -1173,7 +1180,8 @@ struct Queue {
     /// Queries that were not answered while no wait of the start waited,
     /// since the connection opened or since the last such wait began. The
     /// start begins its wait after its pages, so a query can count as not
-    /// answered before. A late answer removes its query.
+    /// answered before. A late answer removes its query. The queries of
+    /// [`is_quiet_miss`] are not in it.
     start_missed: Vec<Cow<'static, str>>,
     /// For each query of [`SIGNAL_CHECK`], how often in a row it was not
     /// answered, up to [`SIGNAL_CHECK_MISSES`].
@@ -1251,6 +1259,13 @@ impl OrderProof {
     fn outcome(&self) -> std::sync::MutexGuard<'_, OrderOutcome> {
         self.outcome.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// True for the digital codec query. Many receivers that have the value do
+/// not answer it, so a miss of it is not logged, and only the wait of a
+/// probe gets it.
+fn is_quiet_miss(query: &str) -> bool {
+    query_for_text(query) == Some(Query::DigitalCodec)
 }
 
 /// A query that the connection asks by itself when another query counts as
@@ -1822,8 +1837,9 @@ impl Queue {
     /// Takes the queries that count as not answered at `now`, if the oldest
     /// open query does. Counts the misses of the signal checks, and gives the
     /// missed queries that a caller asked to the callers that wait and to the
-    /// wait of the start. `follow_up` is asked as an own query after each miss
-    /// of its query.
+    /// wait of the start. A miss of [`is_quiet_miss`] is not logged, and only
+    /// the wait of a probe gets it. `follow_up` is asked as an own query after
+    /// each miss of its query.
     fn record_misses(&mut self, now: Instant, quiet: Duration, follow_up: Option<MissFollowUp>) {
         let Some(oldest) = self.answers.oldest() else {
             return;
@@ -1843,7 +1859,6 @@ impl Queue {
         } else {
             self.answers.take_passed_until(until).collect()
         };
-        tracing::debug!(queries = ?missed, "telnet queries not answered");
         if let Some(counter) = &self.miss_counter {
             // Copies of one query count once.
             let counted: QuerySet = missed[..passed.min(missed.len())]
@@ -1860,6 +1875,12 @@ impl Queue {
                     .iter()
                     .for_each(|query| counter.absent.missed(query));
             }
+        }
+        // The quiet misses last, so the others are one slice.
+        missed.sort_by_key(|query| is_quiet_miss(query));
+        let shown = missed.partition_point(|query| !is_quiet_miss(query));
+        if shown > 0 {
+            tracing::debug!(queries = ?missed[..shown], "telnet queries not answered");
         }
         if let Some(follow_up) = follow_up
             && missed.iter().any(|query| query == follow_up.missed)
@@ -1880,10 +1901,17 @@ impl Queue {
         missed.retain(|query| !self.own.iter().any(|own| own == query));
         let (background, answers) = (&self.background, &self.answers);
         self.own.retain(|own| is_waiting(background, answers, own));
+        let shown = missed.partition_point(|query| !is_quiet_miss(query));
         // A query can be written twice: report it once. A wait for asked
         // queries gets only its own.
         for waiter in &mut self.waiters {
-            for query in &missed {
+            // A probe must know each query without an answer.
+            let probe = waiter
+                .asked
+                .as_ref()
+                .is_some_and(|asked| asked.order_proof.is_some());
+            let missed = if probe { &missed[..] } else { &missed[..shown] };
+            for query in missed {
                 let wanted = waiter
                     .asked
                     .as_ref()
@@ -1894,6 +1922,7 @@ impl Queue {
             }
         }
         if !self.waiters.iter().any(|waiter| waiter.start) {
+            missed.truncate(shown);
             for query in missed {
                 if !self.start_missed.contains(&query) {
                     self.start_missed.push(query);
@@ -3440,6 +3469,101 @@ mod tests {
         assert!(queue.answers.is_idle());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn a_digital_codec_miss_is_not_reported() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        // No wait of the start waits yet.
+        write_all(&mut queue, &["DC?", "PSIMAXSWM ?"], start);
+        queue.check_answers(start + quiet, quiet, None);
+        assert_eq!(queue.start_missed, ["PSIMAXSWM ?"]);
+        write_all(&mut queue, &["DC?", "PSIMAXSWM ?"], start + quiet);
+        let mut waiting = waiter(&mut queue);
+        queue.check_answers(start + quiet * 2, quiet, None);
+        queue.check_answers(start + quiet * 2 + ANSWER_SETTLE, quiet, None);
+        let missed = waiting.try_recv().unwrap().unwrap();
+        assert_eq!(missed, done(&["PSIMAXSWM ?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_the_wait_of_a_probe_gets_a_digital_codec_miss() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let (_outcome, mut probe) = probe_wait_for(&mut queue, &["DC?", "ZM?"]);
+        let mut plain = waiter(&mut queue);
+        let start = Instant::now();
+        write_next(&mut queue);
+        write_next(&mut queue);
+        queue.answer_line("ZMON", start);
+        queue.check_answers(start + quiet, quiet, None);
+        queue.check_answers(start + quiet + ANSWER_SETTLE, quiet, None);
+        assert_eq!(probe.try_recv().unwrap().unwrap(), done(&["DC?"]));
+        assert_eq!(plain.try_recv().unwrap().unwrap(), done(&[]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_for_an_asked_digital_codec_ends_without_a_miss() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        let mut asked = asked_waiter(&mut queue, &["DC?"], start + quiet * 4);
+        let mut of_start = start_waiter(&mut queue);
+        write_next(&mut queue);
+        queue.check_answers(start + quiet - Duration::from_millis(1), quiet, None);
+        assert!(asked.try_recv().is_err());
+        queue.check_answers(start + quiet, quiet, None);
+        queue.check_answers(start + quiet + ANSWER_SETTLE, quiet, None);
+        assert_eq!(asked.try_recv().unwrap().unwrap(), done(&[]));
+        assert_eq!(of_start.try_recv().unwrap().unwrap(), done(&[]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_digital_codec_miss_is_left_out_when_an_own_query_is_missed_too() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        // The connection asks `PSDEL ?` by itself. Its miss is removed after
+        // the digital codec miss is put last.
+        queue.add_own(["PSDEL ?"]);
+        write_next(&mut queue);
+        write_all(&mut queue, &["MU?", "DC?", "PSIMAXSWM ?"], start);
+        let mut waiting = waiter(&mut queue);
+        queue.check_answers(start + quiet, quiet, None);
+        queue.check_answers(start + quiet + ANSWER_SETTLE, quiet, None);
+        let missed = waiting.try_recv().unwrap().unwrap();
+        assert_eq!(missed, done(&["MU?", "PSIMAXSWM ?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_digital_codec_that_is_open_at_the_deadline_is_given() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        let mut asked = asked_waiter(&mut queue, &["DC?"], start + quiet / 2);
+        let mut plain = waiter_until(&mut queue, start + quiet / 2);
+        write_next(&mut queue);
+        queue.check_answers(start + quiet / 2, quiet, None);
+        let open = SyncResult::TimedOut(vec![Cow::Borrowed("DC?")]);
+        assert_eq!(asked.try_recv().unwrap().unwrap(), open);
+        assert_eq!(plain.try_recv().unwrap().unwrap(), open);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_probe_wait_that_times_out_keeps_a_digital_codec_miss() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        // The deadline of the probe wait is 9 s after its start.
+        let (_outcome, mut probe) = probe_wait_for(&mut queue, &["DC?", "ZM?"]);
+        let start = Instant::now();
+        write_next(&mut queue);
+        queue.check_answers(start + quiet, quiet, None);
+        assert!(probe.try_recv().is_err());
+        queue.check_answers(start + Duration::from_secs(9), quiet, None);
+        let open = SyncResult::TimedOut(vec![Cow::Borrowed("DC?"), Cow::Borrowed("ZM?")]);
+        assert_eq!(probe.try_recv().unwrap().unwrap(), open);
+    }
+
     #[test]
     fn the_subwoofer_follow_up_asks_for_channel_levels_the_groups_do_not_ask() {
         let info = test_info("0301", Brand::Denon, Some(3));
@@ -3781,11 +3905,17 @@ mod tests {
 
     /// Adds the probe wait of [`probe_queue`] to `queue`.
     fn probe_wait(queue: &mut Queue) -> (Outcome, oneshot::Receiver<Result<SyncResult, Error>>) {
+        probe_wait_for(queue, &["MU?", "PSDEL ?", "ZM?"])
+    }
+
+    /// Adds a probe wait for `asked` to `queue`. The last query proves the
+    /// order.
+    fn probe_wait_for(
+        queue: &mut Queue,
+        asked: &[&'static str],
+    ) -> (Outcome, oneshot::Receiver<Result<SyncResult, Error>>) {
         let queries = test_queries(Brand::Denon, Some(3), "");
-        let mut texts = AskTexts::default();
-        for query in ["MU?", "PSDEL ?", "ZM?"] {
-            texts.push(Cow::Borrowed(query), true);
-        }
+        let mut texts = named_texts(asked);
         let outcome = Outcome::default();
         texts.order_proof = Some(outcome.clone());
         let (waited, _waited_list) = oneshot::channel();

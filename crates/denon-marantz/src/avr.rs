@@ -2674,8 +2674,9 @@ impl Avr {
     /// a signal check, are not given; their answers still change the state
     /// and send events. The list can have queries of sound settings that the
     /// current sound mode does not answer, see
-    /// [`SoundModeUse`](denon_marantz_proto::SoundModeUse). See also
-    /// [`Started::all_synced`].
+    /// [`SoundModeUse`](denon_marantz_proto::SoundModeUse). `DC?` (digital
+    /// codec) without an answer is not given: many receivers that have the
+    /// value do not answer it. See also [`Started::all_synced`].
     ///
     /// The receiver sends each answer to every telnet connection, so an
     /// answer to a query of another client also counts. Its value is just as
@@ -2759,7 +2760,9 @@ impl Avr {
     /// [`TelnetConfig::answer_quiet`], or until `limit`. Gives the queries
     /// that it waited for and the ones that were not answered by then, each
     /// once, and tells if `limit` came first. Some receivers never answer
-    /// some queries.
+    /// some queries. `DC?` (digital codec) without an answer is not given as
+    /// not answered: many receivers that have the value do not answer it. A
+    /// `DC?` that is still open at `limit` is given.
     ///
     /// It does not wait for the other queries in the queue. A line answers a
     /// query as [`answered_query`] finds it among all written queries, and a
@@ -2906,7 +2909,7 @@ impl Avr {
     /// receiver can leave such a query without an answer.
     /// [`Avr::telnet_ask_wait`] gives the queries that were not answered, to
     /// ask them once more. A receiver that does not have a value never
-    /// answers its query.
+    /// answers its query. A `DC?` that counts as not answered is not given.
     ///
     /// # Errors
     ///
