@@ -162,7 +162,7 @@ never answer these queries.
 
 - Telnet counts each such query that the receiver handled without an answer,
   while the main zone is on. A query counts as handled when a query that was
-  written after it is answered.
+  written after it is answered, and no older query is answered after that.
 - After three such misses in a row, telnet adds the value to `Info::absent`
   and leaves its query out.
 - Any line of the value removes it from `Info::absent` and starts the count

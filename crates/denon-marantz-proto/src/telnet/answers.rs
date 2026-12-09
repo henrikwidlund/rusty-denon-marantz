@@ -8,7 +8,10 @@
 //!
 //! The receiver answers queries in the order that they were written. So when
 //! a query is answered, the open queries that were written before it are
-//! passed: the receiver has handled them and sent no answer.
+//! passed: the receiver has handled them and sent no answer. The receiver
+//! also sends lines by itself, and such a line can look like the answer to a
+//! query that the receiver has not handled yet. So after an answer to an
+//! older query, only the queries written before that query are passed.
 
 use std::borrow::Cow;
 use std::time::Instant;
@@ -47,8 +50,10 @@ pub struct AnswerTracker {
 pub struct Oldest {
     /// When it was written.
     pub written: Instant,
-    /// A line came for an open query that was written after it.
-    pub passed: bool,
+    /// When it was passed: the time of the first line for an open query
+    /// that was written after it, with no answer to an older query since.
+    /// `None` if it is not passed.
+    pub passed: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +61,8 @@ struct Open {
     query: Cow<'static, str>,
     list: bool,
     written: Instant,
+    /// When it was passed. Only valid for a passed query.
+    passed_at: Instant,
 }
 
 impl AnswerTracker {
@@ -83,16 +90,18 @@ impl AnswerTracker {
             query,
             list,
             written: at,
+            passed_at: at,
         });
     }
 
-    /// Checks a line from the receiver. It closes the open query that it
-    /// answers. A list closes on its `END` line. A line of a longer query
-    /// that was answered since the last [`AnswerTracker::forget_answered`]
-    /// closes nothing. If several open queries have the same answer prefix,
-    /// the line answers the oldest. The open queries that were written before
-    /// the query that the line belongs to are passed.
-    pub fn line(&mut self, line: &str) -> AnswerLine {
+    /// Checks a line from the receiver that came at `at`. Line times must not
+    /// go back. It closes the open query that it answers. A list closes on
+    /// its `END` line. A line of a longer query that was answered since the
+    /// last [`AnswerTracker::forget_answered`] closes nothing. If several open
+    /// queries have the same answer prefix, the line answers the oldest. The
+    /// open queries that were written before the query that the line belongs
+    /// to are passed, and only those.
+    pub fn line(&mut self, line: &str, at: Instant) -> AnswerLine {
         let open = self.open.iter().map(|open| open.query.as_ref());
         if let Some(index) = best_match(line, open, Some(self.brand)) {
             let prefix = answer_prefix(&self.open[index].query);
@@ -103,13 +112,20 @@ impl AnswerTracker {
                     .iter()
                     .position(|other| answer_prefix(&other.query) == prefix)
                     .unwrap_or(index);
+                // Queries that were passed before keep their time.
+                let kept = self.passed.min(index);
+                debug_assert!(
+                    self.open[..kept]
+                        .last()
+                        .is_none_or(|last| last.passed_at <= at)
+                );
+                for open in &mut self.open[kept..index] {
+                    open.passed_at = at;
+                }
+                self.passed = index;
                 let open = &self.open[index];
-                self.passed = self.passed.max(index);
                 if !open.list || is_end(&line[len..]) {
                     let open = self.open.remove(index);
-                    if index < self.passed {
-                        self.passed -= 1;
-                    }
                     self.note_answered(open.query);
                 }
                 return AnswerLine::Answer;
@@ -159,10 +175,12 @@ impl AnswerTracker {
     /// Notes that a line answered `query` after it stopped being open. Call
     /// it before [`AnswerTracker::line`] for the same line. Until
     /// [`AnswerTracker::forget_answered`], the lines of `query` are
-    /// [`AnswerLine::Related`] and do not answer a shorter query. A query that
-    /// is only `?` is not kept.
+    /// [`AnswerLine::Related`] and do not answer a shorter query. No open
+    /// query is passed then: `query` was written before them, and the
+    /// receiver answers in order. A query that is only `?` is not kept.
     pub fn late_answer(&mut self, query: Cow<'static, str>) {
         if !answer_prefix(&query).is_empty() {
+            self.passed = 0;
             self.note_answered(query);
         }
     }
@@ -199,12 +217,13 @@ impl AnswerTracker {
     pub fn oldest(&self) -> Option<Oldest> {
         self.open.first().map(|open| Oldest {
             written: open.written,
-            passed: self.passed > 0,
+            passed: (self.passed > 0).then_some(open.passed_at),
         })
     }
 
-    /// The number of open queries, oldest first, that are passed: a line
-    /// came for an open query that was written after them.
+    /// The number of open queries, oldest first, that are passed: the last
+    /// line for an open query came for one that was written after them, and
+    /// no late answer came since.
     #[must_use]
     pub const fn passed(&self) -> usize {
         self.passed
@@ -217,13 +236,19 @@ impl AnswerTracker {
         self.open.drain(..).map(|open| open.query)
     }
 
-    /// Removes the passed queries that were written at or before `until` and
-    /// gives them, oldest first. Use it when they are not answered.
+    /// Removes the passed queries that were written at or before `written`
+    /// and passed at or before `passed`, and gives them, oldest first. Use it
+    /// when they are not answered.
     pub fn take_passed_until(
         &mut self,
-        until: Instant,
+        written: Instant,
+        passed: Instant,
     ) -> impl Iterator<Item = Cow<'static, str>> + '_ {
-        self.take_until(until, self.passed)
+        let count = self.open[..self.passed]
+            .iter()
+            .take_while(|open| open.written <= written && open.passed_at <= passed)
+            .count();
+        self.take(count)
     }
 
     /// Removes the open queries that were written at or before `until` and
@@ -232,20 +257,16 @@ impl AnswerTracker {
         &mut self,
         until: Instant,
     ) -> impl Iterator<Item = Cow<'static, str>> + '_ {
-        self.take_until(until, self.open.len())
-    }
-
-    /// Removes the queries among the first `limit` open ones that were
-    /// written at or before `until`.
-    fn take_until(
-        &mut self,
-        until: Instant,
-        limit: usize,
-    ) -> impl Iterator<Item = Cow<'static, str>> + '_ {
-        let count = self.open[..limit]
+        let count = self
+            .open
             .iter()
             .take_while(|open| open.written <= until)
             .count();
+        self.take(count)
+    }
+
+    /// Removes the first `count` open queries.
+    fn take(&mut self, count: usize) -> impl Iterator<Item = Cow<'static, str>> + '_ {
         self.passed = self.passed.saturating_sub(count);
         self.open.drain(..count).map(|open| open.query)
     }
@@ -353,10 +374,16 @@ mod tests {
     #[test]
     fn a_line_answers_its_query() {
         let mut tracker = tracker(&["MNMEN?", "PSCINEMA EQ. ?"]);
-        assert_eq!(tracker.line("PSCINEMA EQ.OFF"), AnswerLine::Answer);
-        assert_eq!(tracker.line("MVMAX 98"), AnswerLine::Other);
+        assert_eq!(
+            tracker.line("PSCINEMA EQ.OFF", Instant::now()),
+            AnswerLine::Answer
+        );
+        assert_eq!(tracker.line("MVMAX 98", Instant::now()), AnswerLine::Other);
         assert!(!tracker.is_idle());
-        assert_eq!(tracker.line("MNMEN OFF"), AnswerLine::Answer);
+        assert_eq!(
+            tracker.line("MNMEN OFF", Instant::now()),
+            AnswerLine::Answer
+        );
         assert!(tracker.is_idle());
     }
 
@@ -365,11 +392,21 @@ mod tests {
         let mut tracker = tracker(&["MS?", "PSIMAX ?", "Z2?"]);
         // Lines of other known queries do not answer the short ones.
         for line in ["MSQUICK0", "PSIMAXSWM AUTO", "Z2MUOFF", "Z2CVFL 50"] {
-            assert_eq!(tracker.line(line), AnswerLine::Other, "{line}");
+            assert_eq!(
+                tracker.line(line, Instant::now()),
+                AnswerLine::Other,
+                "{line}"
+            );
         }
-        assert_eq!(tracker.line("MSDOLBY ATMOS"), AnswerLine::Answer);
-        assert_eq!(tracker.line("PSIMAX AUTO"), AnswerLine::Answer);
-        assert_eq!(tracker.line("Z2ON"), AnswerLine::Answer);
+        assert_eq!(
+            tracker.line("MSDOLBY ATMOS", Instant::now()),
+            AnswerLine::Answer
+        );
+        assert_eq!(
+            tracker.line("PSIMAX AUTO", Instant::now()),
+            AnswerLine::Answer
+        );
+        assert_eq!(tracker.line("Z2ON", Instant::now()), AnswerLine::Answer);
         assert!(tracker.is_idle());
     }
 
@@ -377,11 +414,18 @@ mod tests {
     fn a_tuner_line_with_a_longer_text_does_not_answer_the_short_query() {
         let mut tracker = tracker(&["TFAN?", "TPAN?", "DA ?"]);
         for line in ["TFANNAME BBC R4", "TPANNAME BBC R4", "DADRC HLF", "DAODR 1"] {
-            assert_eq!(tracker.line(line), AnswerLine::Other, "{line}");
+            assert_eq!(
+                tracker.line(line, Instant::now()),
+                AnswerLine::Other,
+                "{line}"
+            );
         }
-        assert_eq!(tracker.line("TFAN009040"), AnswerLine::Answer);
-        assert_eq!(tracker.line("TPAN01"), AnswerLine::Answer);
-        assert_eq!(tracker.line("DAST 1"), AnswerLine::Answer);
+        assert_eq!(
+            tracker.line("TFAN009040", Instant::now()),
+            AnswerLine::Answer
+        );
+        assert_eq!(tracker.line("TPAN01", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.line("DAST 1", Instant::now()), AnswerLine::Answer);
         assert!(tracker.is_idle());
     }
 
@@ -390,7 +434,7 @@ mod tests {
         let mut tracker = tracker(&[]);
         for _ in 0..3 {
             tracker.written(Cow::Borrowed("MV?"), Instant::now());
-            assert_eq!(tracker.line("MV50"), AnswerLine::Answer);
+            assert_eq!(tracker.line("MV50", Instant::now()), AnswerLine::Answer);
             tracker.late_answer(Cow::Borrowed("MU?"));
         }
         assert_eq!(tracker.answered, ["MV?", "MU?"]);
@@ -399,7 +443,10 @@ mod tests {
     #[test]
     fn the_longest_open_query_wins() {
         let mut tracker = tracker(&["PSDEL ?", "PSDELAY ?"]);
-        assert_eq!(tracker.line("PSDELAY 000"), AnswerLine::Answer);
+        assert_eq!(
+            tracker.line("PSDELAY 000", Instant::now()),
+            AnswerLine::Answer
+        );
         assert_eq!(tracker.take_open().collect::<Vec<_>>(), ["PSDEL ?"]);
     }
 
@@ -407,42 +454,57 @@ mod tests {
     fn a_list_is_open_until_its_end_line() {
         let mut tracker = tracker(&["OPSMLALL ?", "SSAEQLRS ?", "CV?", "Z2CV?"]);
         // `Z2CV?` has no end line.
-        assert_eq!(tracker.line("Z2CVFL 50"), AnswerLine::Answer);
-        assert_eq!(tracker.line("OPSMLALL MOV011Stereo"), AnswerLine::Answer);
-        assert_eq!(tracker.line("OPSMLALL MOV020LEGEND"), AnswerLine::Answer);
-        assert_eq!(tracker.line("CVFL 50"), AnswerLine::Answer);
-        assert_eq!(tracker.line("CVEND"), AnswerLine::Answer);
-        assert_eq!(tracker.line("SSAEQLRSEND"), AnswerLine::Answer);
+        assert_eq!(
+            tracker.line("Z2CVFL 50", Instant::now()),
+            AnswerLine::Answer
+        );
+        assert_eq!(
+            tracker.line("OPSMLALL MOV011Stereo", Instant::now()),
+            AnswerLine::Answer
+        );
+        assert_eq!(
+            tracker.line("OPSMLALL MOV020LEGEND", Instant::now()),
+            AnswerLine::Answer
+        );
+        assert_eq!(tracker.line("CVFL 50", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.line("CVEND", Instant::now()), AnswerLine::Answer);
+        assert_eq!(
+            tracker.line("SSAEQLRSEND", Instant::now()),
+            AnswerLine::Answer
+        );
         assert!(!tracker.is_idle());
-        assert_eq!(tracker.line("OPSMLALL END"), AnswerLine::Answer);
+        assert_eq!(
+            tracker.line("OPSMLALL END", Instant::now()),
+            AnswerLine::Answer
+        );
         assert!(tracker.is_idle());
     }
 
     #[test]
     fn later_lines_of_an_answer_are_related() {
         let mut tracker = tracker(&["TR?"]);
-        assert_eq!(tracker.line("TR3 ON"), AnswerLine::Answer);
-        assert_eq!(tracker.line("TR1 OFF"), AnswerLine::Related);
+        assert_eq!(tracker.line("TR3 ON", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.line("TR1 OFF", Instant::now()), AnswerLine::Related);
         tracker.forget_answered();
-        assert_eq!(tracker.line("TR2 ON"), AnswerLine::Other);
+        assert_eq!(tracker.line("TR2 ON", Instant::now()), AnswerLine::Other);
     }
 
     #[test]
     fn a_late_answer_keeps_its_lines_from_a_shorter_query() {
         let mut tracker = tracker(&["MS?"]);
         tracker.late_answer(Cow::Borrowed("MSABC ?"));
-        assert_eq!(tracker.line("MSABC 2"), AnswerLine::Related);
+        assert_eq!(tracker.line("MSABC 2", Instant::now()), AnswerLine::Related);
         assert!(!tracker.answers("MS?", "MSABC 2"));
         assert!(!tracker.is_idle());
         tracker.forget_answered();
-        assert_eq!(tracker.line("MSABC 3"), AnswerLine::Answer);
+        assert_eq!(tracker.line("MSABC 3", Instant::now()), AnswerLine::Answer);
         assert!(tracker.is_idle());
     }
 
     #[test]
     fn a_line_before_the_write_answers_nothing() {
         let mut tracker = tracker(&[]);
-        assert_eq!(tracker.line("MNMEN OFF"), AnswerLine::Other);
+        assert_eq!(tracker.line("MNMEN OFF", Instant::now()), AnswerLine::Other);
         tracker.written(Cow::Borrowed("MNMEN?"), Instant::now());
         assert!(!tracker.is_idle());
     }
@@ -450,9 +512,9 @@ mod tests {
     #[test]
     fn a_query_written_twice_needs_two_answers() {
         let mut tracker = tracker(&["SI?", "SI?"]);
-        assert_eq!(tracker.line("SIGAME"), AnswerLine::Answer);
+        assert_eq!(tracker.line("SIGAME", Instant::now()), AnswerLine::Answer);
         assert!(!tracker.is_idle());
-        assert_eq!(tracker.line("SIGAME"), AnswerLine::Answer);
+        assert_eq!(tracker.line("SIGAME", Instant::now()), AnswerLine::Answer);
         assert!(tracker.is_idle());
     }
 
@@ -470,35 +532,102 @@ mod tests {
             tracker.oldest(),
             Some(Oldest {
                 written: start,
-                passed: false
+                passed: None
             })
         );
         // Not passed: nothing is taken.
-        assert_eq!(tracker.take_passed_until(start + ms(40)).count(), 0);
+        let all = start + ms(40);
+        assert_eq!(tracker.take_passed_until(all, all).count(), 0);
         // The oldest `SI?` is answered: `CV?` is passed.
-        assert_eq!(tracker.line("SIGAME"), AnswerLine::Answer);
+        assert_eq!(tracker.line("SIGAME", start + ms(50)), AnswerLine::Answer);
         assert_eq!(
             tracker.oldest(),
             Some(Oldest {
                 written: start,
-                passed: true
+                passed: Some(start + ms(50))
             })
         );
         // `MV?` passes `MU?` and the second `SI?` too.
-        assert_eq!(tracker.line("MV50"), AnswerLine::Answer);
+        assert_eq!(tracker.line("MV50", start + ms(60)), AnswerLine::Answer);
         // Only the passed queries written until then are taken.
-        let taken: Vec<_> = tracker.take_passed_until(start + ms(20)).collect();
+        let taken: Vec<_> = tracker
+            .take_passed_until(start + ms(20), start + ms(60))
+            .collect();
         assert_eq!(taken, ["CV?", "MU?"]);
         assert_eq!(
             tracker.oldest(),
             Some(Oldest {
                 written: start + ms(30),
-                passed: true
+                passed: Some(start + ms(60))
             })
         );
-        assert_eq!(tracker.line("SIGAME"), AnswerLine::Answer);
+        assert_eq!(tracker.line("SIGAME", Instant::now()), AnswerLine::Answer);
         assert!(tracker.is_idle());
         assert_eq!(tracker.oldest(), None);
+    }
+
+    #[test]
+    fn an_answer_to_an_older_query_leaves_only_older_queries_passed() {
+        let mut tracker = tracker(&["CV?", "SI?", "MU?", "ZM?", "MV?"]);
+        // A line that the receiver sent by itself looks like the answer to
+        // `MV?`.
+        assert_eq!(tracker.line("MV50", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.passed(), 4);
+        // The receiver has handled the queries up to `SI?` only: `MU?` and
+        // `ZM?` are not passed.
+        assert_eq!(tracker.line("SIGAME", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.passed(), 1);
+        assert_eq!(tracker.line("ZMON", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.passed(), 2);
+        // A line of a list that stays open does the same.
+        assert_eq!(tracker.line("CVFL 50", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.passed(), 0);
+        assert_eq!(tracker.take_open().collect::<Vec<_>>(), ["CV?", "MU?"]);
+    }
+
+    #[test]
+    fn a_passed_query_is_taken_by_its_own_pass_time() {
+        let start = Instant::now();
+        let ms = std::time::Duration::from_millis;
+        let mut tracker = tracker(&[]);
+        for (query, at) in [("MU?", 0), ("SI?", 10), ("ZM?", 20), ("MV?", 30)] {
+            tracker.written(Cow::Borrowed(query), start + ms(at));
+        }
+        assert_eq!(tracker.line("SIGAME", start + ms(50)), AnswerLine::Answer);
+        // `MU?` keeps its time when `ZM?` is passed too.
+        assert_eq!(tracker.line("MV50", start + ms(60)), AnswerLine::Answer);
+        let taken: Vec<_> = tracker
+            .take_passed_until(start + ms(30), start + ms(50))
+            .collect();
+        assert_eq!(taken, ["MU?"]);
+        assert_eq!(
+            tracker.oldest(),
+            Some(Oldest {
+                written: start + ms(20),
+                passed: Some(start + ms(60))
+            })
+        );
+        let taken: Vec<_> = tracker
+            .take_passed_until(start + ms(30), start + ms(60))
+            .collect();
+        assert_eq!(taken, ["ZM?"]);
+    }
+
+    #[test]
+    fn a_late_answer_leaves_no_query_passed() {
+        let mut tracker = tracker(&["MU?", "ZM?", "MV?"]);
+        assert_eq!(tracker.line("MV50", Instant::now()), AnswerLine::Answer);
+        assert_eq!(tracker.passed(), 2);
+        // A query without text changes nothing.
+        tracker.late_answer(Cow::Borrowed("?"));
+        assert_eq!(tracker.passed(), 2);
+        tracker.late_answer(Cow::Borrowed("SI?"));
+        assert_eq!(tracker.passed(), 0);
+        assert!(
+            tracker
+                .oldest()
+                .is_some_and(|oldest| oldest.passed.is_none())
+        );
     }
 
     #[test]
@@ -506,8 +635,12 @@ mod tests {
         let mut tracker = tracker(&["MS?", "MS ?", "MU?"]);
         // `MS?` and `MS ?` have the same answer prefix: the oldest is
         // answered, and no query is passed.
-        assert_eq!(tracker.line("MSSTEREO"), AnswerLine::Answer);
-        assert!(tracker.oldest().is_some_and(|oldest| !oldest.passed));
+        assert_eq!(tracker.line("MSSTEREO", Instant::now()), AnswerLine::Answer);
+        assert!(
+            tracker
+                .oldest()
+                .is_some_and(|oldest| oldest.passed.is_none())
+        );
         assert_eq!(tracker.take_open().collect::<Vec<_>>(), ["MS ?", "MU?"]);
     }
 
@@ -519,7 +652,7 @@ mod tests {
         tracker.written(Cow::Borrowed("CV?"), start);
         tracker.written(Cow::Borrowed("MU?"), start + ms(10));
         tracker.written(Cow::Borrowed("MV?"), start + ms(20));
-        assert_eq!(tracker.line("MUOFF"), AnswerLine::Answer);
+        assert_eq!(tracker.line("MUOFF", Instant::now()), AnswerLine::Answer);
         let taken: Vec<_> = tracker.take_written_until(start + ms(20)).collect();
         assert_eq!(taken, ["CV?", "MV?"]);
         assert!(tracker.is_idle());
@@ -529,18 +662,18 @@ mod tests {
             tracker.oldest(),
             Some(Oldest {
                 written: start + ms(30),
-                passed: false
+                passed: None
             })
         );
         tracker.written(Cow::Borrowed("SI?"), start + ms(40));
-        assert_eq!(tracker.line("SIGAME"), AnswerLine::Answer);
+        assert_eq!(tracker.line("SIGAME", Instant::now()), AnswerLine::Answer);
         assert_eq!(tracker.take_open().collect::<Vec<_>>(), ["MU?"]);
         tracker.written(Cow::Borrowed("MU?"), start + ms(50));
         assert_eq!(
             tracker.oldest(),
             Some(Oldest {
                 written: start + ms(50),
-                passed: false
+                passed: None
             })
         );
     }
@@ -549,7 +682,10 @@ mod tests {
     fn an_unknown_query_uses_its_own_text() {
         let mut tracker = tracker(&[]);
         tracker.written(Cow::Owned("SSQSN1 ?".to_owned()), Instant::now());
-        assert_eq!(tracker.line("SSQSN1 Movie"), AnswerLine::Answer);
+        assert_eq!(
+            tracker.line("SSQSN1 Movie", Instant::now()),
+            AnswerLine::Answer
+        );
         assert!(tracker.is_idle());
     }
 
@@ -557,14 +693,17 @@ mod tests {
     fn a_query_without_text_is_not_kept() {
         let mut tracker = tracker(&["?", " ?"]);
         assert!(tracker.is_idle());
-        assert_eq!(tracker.line("XYZ"), AnswerLine::Other);
+        assert_eq!(tracker.line("XYZ", Instant::now()), AnswerLine::Other);
     }
 
     #[test]
     fn open_queries_can_be_read_taken_and_cleared() {
         let mut tracker = tracker(&["PSIMAXSWM ?", "MV?", "OPSMLALL ?"]);
-        assert_eq!(tracker.line("MV50"), AnswerLine::Answer);
-        assert_eq!(tracker.line("OPSMLALL MOV011Stereo"), AnswerLine::Answer);
+        assert_eq!(tracker.line("MV50", Instant::now()), AnswerLine::Answer);
+        assert_eq!(
+            tracker.line("OPSMLALL MOV011Stereo", Instant::now()),
+            AnswerLine::Answer
+        );
         let open = ["PSIMAXSWM ?", "OPSMLALL ?"];
         assert_eq!(tracker.open().collect::<Vec<_>>(), open);
         assert_eq!(tracker.take_open().collect::<Vec<_>>(), open);
@@ -572,7 +711,7 @@ mod tests {
         tracker.written(Cow::Borrowed("MU?"), Instant::now());
         tracker.clear();
         assert!(tracker.is_idle());
-        assert_eq!(tracker.line("MV51"), AnswerLine::Other);
+        assert_eq!(tracker.line("MV51", Instant::now()), AnswerLine::Other);
     }
 
     #[test]
@@ -606,7 +745,7 @@ mod tests {
         assert!(!raw.answers("MS?", "MSXYZ 1"));
         assert!(raw.answers("MS?", "MSDOLBY ATMOS"));
         // Also after it was answered, for its later lines.
-        assert_eq!(raw.line("MSXYZ 1"), AnswerLine::Answer);
+        assert_eq!(raw.line("MSXYZ 1", Instant::now()), AnswerLine::Answer);
         assert!(!raw.answers("MS?", "MSXYZ 2"));
     }
 
@@ -671,9 +810,17 @@ mod tests {
             let mut tracker = tracker(&["PVST ?", "PV?"]);
             assert!(tracker.answers("PV?", &line), "{line}");
             assert!(!tracker.answers("PVST ?", &line), "{line}");
-            assert_eq!(tracker.line(&line), AnswerLine::Answer, "{line}");
+            assert_eq!(
+                tracker.line(&line, Instant::now()),
+                AnswerLine::Answer,
+                "{line}"
+            );
             assert_eq!(tracker.open().collect::<Vec<_>>(), ["PVST ?"], "{line}");
-            assert_eq!(tracker.line(&line), AnswerLine::Related, "{line}");
+            assert_eq!(
+                tracker.line(&line, Instant::now()),
+                AnswerLine::Related,
+                "{line}"
+            );
         }
         assert_eq!(answered_query("PVST 50", &candidates, None), Some("PVST ?"));
         assert_eq!(answered_query("PVST 50", &["PV?"], None), None);

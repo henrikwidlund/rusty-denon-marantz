@@ -41,13 +41,15 @@ fuzz_target!(|data: &[u8]| {
     let mut last_query = String::new();
     // A line that starts with `>` is a written query, one that starts with `!`
     // a query with a late answer, others come from the receiver. Query `n` is
-    // written `n` ms after the start. A line that starts with `<` takes the
+    // written `n` ms after the start, and a line from the receiver comes at
+    // the time of the next write. A line that starts with `<` takes the
     // passed queries that were written in the first half of the time so far,
-    // one that starts with `<<` takes all open queries written in that time.
+    // with one of two limits for the pass time. One that starts with `<<`
+    // takes all open queries written in that time.
     for line in text.split(['\r', '\n']) {
+        let now = start + Duration::from_millis(written as u64);
         if let Some(query) = line.strip_prefix('>') {
-            let at = start + Duration::from_millis(written as u64);
-            tracker.written(Cow::Owned(query.to_owned()), at);
+            tracker.written(Cow::Owned(query.to_owned()), now);
             query.clone_into(&mut last_query);
             written += 1;
         } else if let Some(rest) = line.strip_prefix('<') {
@@ -56,7 +58,10 @@ fuzz_target!(|data: &[u8]| {
             let oldest = tracker.oldest();
             let passed = tracker.passed();
             assert!(passed <= before);
-            assert_eq!(oldest.is_some_and(|oldest| oldest.passed), passed > 0);
+            assert_eq!(
+                oldest.is_some_and(|oldest| oldest.passed.is_some()),
+                passed > 0
+            );
             if rest.starts_with('<') {
                 let taken = tracker.take_written_until(until).count();
                 assert!(taken <= before);
@@ -68,23 +73,39 @@ fuzz_target!(|data: &[u8]| {
                 // The rest is written after `until`.
                 assert!(tracker.oldest().is_none_or(|oldest| oldest.written > until));
             } else {
-                let taken = tracker.take_passed_until(until).count();
+                // Two limits for the pass time: one never stops a take.
+                let limit = if written.is_multiple_of(2) {
+                    now
+                } else {
+                    until
+                };
+                let taken = tracker.take_passed_until(until, limit).count();
                 // Only passed queries are taken, oldest first.
                 assert!(taken <= passed);
                 assert_eq!(tracker.passed(), passed - taken);
                 if taken > 0 {
-                    assert!(oldest.is_some_and(|oldest| oldest.passed && oldest.written <= until));
+                    assert!(oldest.is_some_and(|oldest| {
+                        oldest.passed.is_some_and(|passed| passed <= limit)
+                            && oldest.written <= until
+                    }));
                 }
-                // The rest is not passed, or written after `until`.
-                assert!(
-                    tracker
-                        .oldest()
-                        .is_none_or(|oldest| !oldest.passed || oldest.written > until)
-                );
+                // The rest is not passed, or written after `until`, or passed
+                // after `limit`.
+                assert!(tracker.oldest().is_none_or(|oldest| {
+                    oldest.passed.is_none_or(|passed| passed > limit) || oldest.written > until
+                }));
             }
         } else if let Some(query) = line.strip_prefix('!') {
+            let passed = tracker.passed();
             tracker.late_answer(Cow::Owned(query.to_owned()));
             assert!(tracker.has_answered() || answer_prefix(query).is_empty());
+            // A late answer leaves no query passed.
+            let kept = if answer_prefix(query).is_empty() {
+                passed
+            } else {
+                0
+            };
+            assert_eq!(tracker.passed(), kept);
         } else {
             // A query without text answers nothing.
             assert!(!tracker.answers("?", line));
@@ -147,8 +168,25 @@ fuzz_target!(|data: &[u8]| {
             let closes = tracker
                 .open()
                 .any(|query| is_list_end(query, line) && tracker.answers(query, line));
-            let was_passed = tracker.oldest().is_some_and(|oldest| oldest.passed);
-            let kind = tracker.line(line);
+            let passed_before = tracker.passed();
+            let oldest_before = tracker.oldest();
+            let kind = tracker.line(line, now);
+            // A passed query was passed at the time of a line, after its
+            // write.
+            let oldest = tracker.oldest();
+            assert!(oldest.is_none_or(|oldest| {
+                oldest
+                    .passed
+                    .is_none_or(|passed| oldest.written <= passed && passed <= now)
+            }));
+            // An oldest query that stays passed keeps its time. Each write
+            // has its own time.
+            if let (Some(before), Some(after)) = (oldest_before, oldest)
+                && before.written == after.written
+                && let (Some(before), Some(after)) = (before.passed, after.passed)
+            {
+                assert_eq!(before, after);
+            }
             // A closed query has the answer prefix of the stateless match.
             let open_after: Vec<&str> = tracker.open().map(AsRef::as_ref).collect();
             if open_after.len() < open_before.len() {
@@ -165,21 +203,16 @@ fuzz_target!(|data: &[u8]| {
             if closes {
                 assert_eq!(tracker.open().count(), open_before.len() - 1);
             }
-            // An answer to a query that is not the oldest one passes the
-            // oldest one.
-            let passed = tracker.oldest().is_some_and(|oldest| oldest.passed);
-            if kind == AnswerLine::Answer
-                && let Some(prefix) = pick.as_deref().map(answer_prefix)
-                && open_before
+            // An answer passes the open queries that are older than the
+            // answered one, and only those. Other lines keep the count.
+            if kind == AnswerLine::Answer {
+                let prefix = pick.as_deref().map(answer_prefix);
+                let oldest = open_before
                     .iter()
-                    .position(|query| answer_prefix(query) == prefix)
-                    .is_some_and(|at| at > 0)
-            {
-                assert!(passed);
-            }
-            // A passed oldest query stays passed while it stays open.
-            if was_passed && open_after.len() == open_before.len() {
-                assert!(passed);
+                    .position(|query| Some(answer_prefix(query)) == prefix);
+                assert_eq!(Some(tracker.passed()), oldest);
+            } else {
+                assert_eq!(tracker.passed(), passed_before);
             }
             if answered {
                 assert_eq!(kind, AnswerLine::Answer);

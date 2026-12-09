@@ -114,9 +114,14 @@ pub struct TelnetConfig {
     /// [`Avr::telnet_ask_wait`](crate::Avr::telnet_ask_wait). Some receivers
     /// never answer some queries. The time counts from the write of the query.
     /// The receiver answers in order, so when a query that was written later
-    /// is answered, the time does not wait for more answers. Otherwise it
-    /// counts from the last answer if that is later than the write, because
-    /// the receiver can be slow. It must be below
+    /// is answered, the time does not wait for more answers. But the query
+    /// stays open until 1 s after that answer, or this time after it if this
+    /// time is shorter. The receiver also sends lines by itself, and such a
+    /// line can look like the answer to a later query. An answer to an older
+    /// query shows that: then the queries written after that older query
+    /// count as queries with no later answer. For those, the time counts
+    /// from the last answer if that is later than the write, because the
+    /// receiver can be slow. It must be below
     /// [`TelnetConfig::signal_check`] when that is set.
     pub answer_quiet: Duration,
     /// Shortest wait before the video signal is asked after a hint. Some
@@ -1578,6 +1583,14 @@ fn random_wait(min: Duration, max: Duration) -> Duration {
 /// other clients, for example a volume ramp, cannot keep a wait going.
 const ANSWER_SETTLE: Duration = Duration::from_millis(300);
 
+/// Time that a query stays open after it was passed. A line that the
+/// receiver sent by itself can look like the answer to a query that the
+/// receiver has not handled yet. A slow receiver then still answers the
+/// older queries: such an answer within this time cancels the pass. A
+/// shorter [`TelnetConfig::answer_quiet`] is used in its place. The docs of
+/// [`TelnetConfig::answer_quiet`] give this value.
+const PASS_SETTLE: Duration = Duration::from_secs(1);
+
 impl Queue {
     fn new(background: VecDeque<Cow<'static, str>>, brand: Brand) -> Self {
         let now = Instant::now();
@@ -1737,7 +1750,7 @@ impl Queue {
         // First, so that `line` sees the late query as answered and does not
         // take its line as the answer of a shorter open query.
         let late = self.forget_late_answers(line);
-        let mut kind = self.answers.line(line);
+        let mut kind = self.answers.line(line, now.into_std());
         if late {
             self.last_answer = now;
             self.last_activity = now;
@@ -1833,15 +1846,17 @@ impl Queue {
 
     /// When the oldest open query counts as not answered, from
     /// [`AnswerTracker::oldest`]: `quiet` after its write if it is passed,
+    /// but not before [`PASS_SETTLE`] (at most `quiet`) after it was passed,
     /// else `quiet` after its write and after the last answer.
     fn miss_time(&self, oldest: Oldest, quiet: Duration) -> Instant {
         let written = Instant::from_std(oldest.written);
-        let since = if oldest.passed {
-            written
-        } else {
-            written.max(self.last_answer)
-        };
-        time::after(since, quiet)
+        oldest.passed.map_or_else(
+            || time::after(written.max(self.last_answer), quiet),
+            |passed| {
+                let settled = time::after(Instant::from_std(passed), PASS_SETTLE.min(quiet));
+                time::after(written, quiet).max(settled)
+            },
+        )
     }
 
     /// When [`Queue::check_answers`] has work. `None` if there is none. A
@@ -1915,7 +1930,11 @@ impl Queue {
         let mut missed: Vec<_> = if now >= time::after(self.last_answer, quiet) {
             self.answers.take_written_until(until).collect()
         } else {
-            self.answers.take_passed_until(until).collect()
+            // `quiet` could be taken from `now`, so the shorter time can too.
+            let settled = now - PASS_SETTLE.min(quiet);
+            self.answers
+                .take_passed_until(until, settled.into_std())
+                .collect()
         };
         if let Some(counter) = &self.miss_counter {
             // Copies of one query count once.
@@ -3320,6 +3339,38 @@ mod tests {
         assert_eq!(*telnet.watch_absent().borrow(), absent);
     }
 
+    #[test]
+    fn a_cancelled_pass_does_not_count_for_absent_values() {
+        let info = Arc::new(RwLock::new(Arc::new(test_info(
+            "0301",
+            Brand::Denon,
+            Some(3),
+        ))));
+        let telnet = Telnet::new(TelnetConfig::default(), Duration::ZERO, &info, Span::none());
+        let channels = Channels::new(State::new(false));
+        channels.apply_line("ZMON");
+        let mut queue = denon_queue(&[]);
+        queue.miss_counter = Some(MissCounter {
+            absent: Arc::clone(&telnet.absent),
+            channels,
+        });
+        let quiet = Duration::from_millis(100);
+        let mut now = Instant::now();
+        for _ in 0..=SignalMisses::LIMIT {
+            for query in ["MU?", "SSINFSIGHDR ?", "ZM?"] {
+                queue.written(Cow::Borrowed(query), now);
+            }
+            queue.answer_line("ZMON", now);
+            // The answer to the older `MU?` cancels the pass of
+            // `SSINFSIGHDR ?`.
+            queue.answer_line("MUOFF", now);
+            now += quiet * 2;
+            queue.check_answers(now, quiet, None);
+            assert!(queue.answers.is_idle());
+        }
+        assert!(info.read().unwrap().absent.is_empty());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn until_does_not_wait_for_a_time_that_has_come() {
         // Between two steps of the tokio timer, which waits for the next step.
@@ -3521,12 +3572,13 @@ mod tests {
         let mut waiting = waiter(&mut queue);
         // A line of the list answers a later query, so the receiver passed
         // `PSIMAXSWM ?`. It counts as not answered the quiet time after its
-        // write.
-        queue.answer_line("OPSMLALL MOV011Stereo", start + ms(1500));
-        assert_eq!(queue.answer_time(quiet), Some(start + quiet));
-        queue.check_answers(start + ms(1999), quiet, None);
-        assert!(!queue.answers.is_idle());
-        queue.check_answers(start + quiet, quiet, None);
+        // write, and not before `PASS_SETTLE` after the line.
+        let passed = start + ms(1500);
+        queue.answer_line("OPSMLALL MOV011Stereo", passed);
+        assert_eq!(queue.answer_time(quiet), Some(passed + PASS_SETTLE));
+        queue.check_answers(passed + PASS_SETTLE - ms(1), quiet, None);
+        assert_eq!(queue.answers.open().count(), 2);
+        queue.check_answers(passed + PASS_SETTLE, quiet, None);
         assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["OPSMLALL ?"]);
         // The list waits for its end line. Other lines do not count.
         queue.answer_line("MVMAX 98", start + ms(3000));
@@ -3864,7 +3916,7 @@ mod tests {
         // A line of a later query passes `PSSWR ?`, while `CV?` stays open.
         let line = start + quiet - Duration::from_millis(1);
         queue.answer_line("CVFL 50", line);
-        queue.check_answers(start + quiet, quiet, SUBWOOFER);
+        queue.check_answers(line + PASS_SETTLE, quiet, SUBWOOFER);
         assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["CV?"]);
         assert!(queue.background.is_empty() && queue.own.is_empty());
         queue.check_answers(line + quiet * 2, quiet, SUBWOOFER);
@@ -3929,6 +3981,171 @@ mod tests {
         queue.check_answers(start + ms(3500), quiet, None);
         assert!(queue.answers.is_idle());
         assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&["MU?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_to_an_older_query_cancels_the_pass() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("MU?"), start);
+        queue.written(Cow::Borrowed("ZM?"), start + ms(100));
+        queue.written(Cow::Borrowed("SI?"), start + ms(200));
+        let mut waiting = waiter(&mut queue);
+        // The receiver is slow and sends the source by itself. `MU?` and
+        // `ZM?` look passed, and stay open for `PASS_SETTLE`.
+        let passed = start + ms(2500);
+        queue.answer_line("SIGAME", passed);
+        assert_eq!(queue.answer_time(quiet), Some(passed + PASS_SETTLE));
+        queue.check_answers(start + ms(2700), quiet, None);
+        assert_eq!(queue.answers.open().count(), 2);
+        // The answer to `MU?` shows that the receiver did not handle `ZM?`
+        // yet: it waits the quiet time after the last answer.
+        queue.answer_line("MUOFF", start + ms(2700));
+        assert_eq!(queue.answer_time(quiet), Some(start + ms(4700)));
+        queue.check_answers(start + ms(2800), quiet, None);
+        assert!(waiting.try_recv().is_err());
+        queue.answer_line("ZMON", start + ms(2900));
+        queue.check_answers(start + ms(3200), quiet, None);
+        assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&[]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_passed_query_counts_as_not_answered_after_the_pass_settles() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("MU?"), start);
+        queue.written(Cow::Borrowed("ZM?"), start + ms(100));
+        queue.written(Cow::Borrowed("SI?"), start + ms(200));
+        let mut waiting = waiter(&mut queue);
+        let passed = start + ms(2500);
+        queue.answer_line("SIGAME", passed);
+        queue.check_answers(passed + PASS_SETTLE - ms(1), quiet, None);
+        assert!(waiting.try_recv().is_err());
+        queue.check_answers(passed + PASS_SETTLE, quiet, None);
+        assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&["MU?", "ZM?"]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_passes_no_more_queries_keeps_the_settle_time() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("MU?"), start);
+        queue.written(Cow::Borrowed("ZM?"), start + ms(100));
+        queue.written(Cow::Borrowed("SI?"), start + ms(200));
+        let passed = start + ms(2500);
+        queue.answer_line("ZMON", passed);
+        // `SI?` is answered later, and `MU?` was passed before.
+        queue.answer_line("SIGAME", passed + ms(200));
+        assert_eq!(queue.answer_time(quiet), Some(passed + PASS_SETTLE));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_settled_passed_query_waits_the_quiet_time_after_its_write() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("MU?"), start);
+        queue.written(Cow::Borrowed("ZM?"), start + ms(1600));
+        queue.written(Cow::Borrowed("SI?"), start + ms(1700));
+        queue.answer_line("SIGAME", start + ms(2500));
+        queue.check_answers(start + ms(3500), quiet, None);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["ZM?"]);
+        queue.check_answers(start + ms(3599), quiet, None);
+        assert!(!queue.answers.is_idle());
+        queue.check_answers(start + ms(3600), quiet, None);
+        assert!(queue.answers.is_idle());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_passed_query_has_its_own_settle_time() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("MU?"), start);
+        queue.written(Cow::Borrowed("SI?"), start + ms(100));
+        queue.written(Cow::Borrowed("ZM?"), start + ms(1000));
+        queue.written(Cow::Borrowed("MV?"), start + ms(1100));
+        queue.answer_line("SIGAME", start + ms(2500));
+        // `ZM?` is passed later than `MU?`.
+        queue.answer_line("MV50", start + ms(3000));
+        assert_eq!(queue.answer_time(quiet), Some(start + ms(3500)));
+        queue.check_answers(start + ms(3500), quiet, None);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["ZM?"]);
+        assert_eq!(queue.answer_time(quiet), Some(start + ms(4000)));
+        queue.check_answers(start + ms(4000), quiet, None);
+        assert!(queue.answers.is_idle());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_to_an_older_query_keeps_the_passes_before_it() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        for query in ["MU?", "ZM?", "SI?", "MV?"] {
+            queue.written(Cow::Borrowed(query), start);
+        }
+        let passed = start + ms(2500);
+        queue.answer_line("MV50", passed);
+        // `MU?` stays passed, with its time. `SI?` is not passed.
+        queue.answer_line("ZMON", passed + ms(200));
+        assert_eq!(queue.answer_time(quiet), Some(passed + PASS_SETTLE));
+        queue.check_answers(passed + PASS_SETTLE, quiet, None);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["SI?"]);
+        assert_eq!(queue.answer_time(quiet), Some(passed + ms(200) + quiet));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_short_quiet_time_limits_the_settle_time() {
+        let ms = Duration::from_millis;
+        let quiet = ms(100);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        for query in ["MU?", "SI?", "ZM?"] {
+            queue.written(Cow::Borrowed(query), start);
+        }
+        queue.answer_line("SIGAME", start + ms(150));
+        assert_eq!(queue.answer_time(quiet), Some(start + ms(250)));
+        // An answer within the quiet time before the check.
+        queue.answer_line("ZMON", start + ms(200));
+        queue.check_answers(start + ms(249), quiet, None);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["MU?"]);
+        queue.check_answers(start + ms(250), quiet, None);
+        assert!(queue.answers.is_idle());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_answer_cancels_the_pass() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        queue.written(Cow::Borrowed("MU?"), start);
+        queue.written(Cow::Borrowed("ZM?"), start + ms(1600));
+        queue.written(Cow::Borrowed("SI?"), start + ms(1700));
+        let mut waiting = waiter(&mut queue);
+        // `MU?` is passed and counts as not answered. `ZM?` is passed too.
+        let passed = start + ms(2500);
+        queue.answer_line("SIGAME", passed);
+        queue.check_answers(passed + PASS_SETTLE, quiet, None);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["ZM?"]);
+        assert_eq!(queue.answer_time(quiet), Some(start + ms(1600) + quiet));
+        // The late answer to `MU?` shows that the receiver did not handle
+        // `ZM?` yet: it waits the quiet time after this answer.
+        let late = passed + PASS_SETTLE + ms(10);
+        queue.answer_line("MUOFF", late);
+        assert_eq!(queue.answer_time(quiet), Some(late + quiet));
+        queue.answer_line("ZMON", late + ms(100));
+        queue.check_answers(late + ms(100) + ANSWER_SETTLE, quiet, None);
+        assert_eq!(waiting.try_recv().unwrap().unwrap(), done(&[]));
     }
 
     #[tokio::test(start_paused = true)]
@@ -4156,6 +4373,25 @@ mod tests {
         queue.answer_line("ZMON", now);
         assert!(proven(&outcome));
         assert_eq!(outcome.lock().unwrap().late, [""; 0]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_line_sent_by_the_receiver_does_not_break_the_order_proof() {
+        let ms = Duration::from_millis;
+        let quiet = ms(2000);
+        let (mut queue, outcome, _waiting) = probe_queue();
+        let now = Instant::now();
+        write_all(&mut queue, &["MU?", "PSDEL ?", "ZM?"], now);
+        // A query of a signal check, written after the last asked query.
+        queue.written(Cow::Borrowed("SI?"), now + ms(100));
+        // The receiver is slow and sends the source by itself: the asked
+        // queries look passed.
+        queue.answer_line("SIGAME", now + ms(2500));
+        queue.answer_line("MUOFF", now + ms(2600));
+        queue.check_answers(now + ms(2800), quiet, None);
+        assert_eq!(queue.answers.open().collect::<Vec<_>>(), ["PSDEL ?", "ZM?"]);
+        queue.answer_line("ZMON", now + ms(2900));
+        assert!(proven(&outcome));
     }
 
     #[tokio::test(start_paused = true)]
