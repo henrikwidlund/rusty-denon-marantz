@@ -656,8 +656,8 @@ from `RUST_LOG`:
 - `RUST_LOG=denon_marantz=debug` shows the connect steps and the pages that
   could not be read.
 - `RUST_LOG=denon_marantz_heos=debug` does the same for HEOS.
-- `trace` shows each message. The `sensitive-logs` feature adds the full
-  message text.
+- `trace` shows each message, and for telnet the state of the open queries
+  after each line. The `sensitive-logs` feature adds the full message text.
 
 [Log spans](#log-spans) explains which logs are in which span.
 

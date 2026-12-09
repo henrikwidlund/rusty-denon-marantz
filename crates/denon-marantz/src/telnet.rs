@@ -1812,6 +1812,22 @@ impl Queue {
         {
             self.check_misses[index] = 0;
         }
+        // A line can have personal data, for example a title. The oldest
+        // open query is a text that this connection wrote.
+        let text = if cfg!(feature = "sensitive-logs") {
+            line
+        } else {
+            ""
+        };
+        tracing::trace!(
+            line = text,
+            ?kind,
+            late,
+            passed = self.answers.passed(),
+            open = self.answers.open().count(),
+            oldest = self.answers.open().next().map(AsRef::as_ref),
+            "telnet answer state"
+        );
         kind
     }
 
