@@ -41,3 +41,6 @@ jobs:
       - name: Deny check
         if: ${{ !cancelled() }}
         run: cargo deny check
+      - name: Deny fuzz
+        if: ${{ !cancelled() }}
+        run: cargo deny --manifest-path fuzz/Cargo.toml check

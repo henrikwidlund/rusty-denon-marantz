@@ -83,6 +83,7 @@ Describe breaking changes in the PR and explain why they are needed.
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
     RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features telnet,heos
     cargo deny check
+    cargo deny --manifest-path fuzz/Cargo.toml check
     cargo audit
     cargo audit --file fuzz/Cargo.lock
     for f in "" telnet http https discovery mdns telnet,http serde http,serde heos telnet,heos; do
