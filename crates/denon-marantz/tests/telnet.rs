@@ -975,6 +975,7 @@ async fn ask_wait_for_only_a_silent_digital_codec_tells_that_none_answered() {
         .unwrap();
     assert_eq!(missed.waited, ["DC?"]);
     assert_eq!(missed.unanswered, [""; 0]);
+    assert_eq!(missed.quiet_missed, ["DC?"]);
     assert!(!missed.timed_out);
     assert!(missed.none_answered());
 }
@@ -991,6 +992,7 @@ async fn ask_wait_tells_that_a_digital_codec_was_answered() {
     let (missed, ()) = tokio::join!(avr.telnet_ask_wait(&asks, Duration::from_secs(5)), answer);
     let missed = missed.unwrap();
     assert_eq!(missed.unanswered, ["XYZ ?"]);
+    assert_eq!(missed.quiet_missed, [""; 0]);
     assert!(!missed.none_answered());
 }
 

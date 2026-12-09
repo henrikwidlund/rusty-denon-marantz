@@ -324,9 +324,9 @@ pub struct AskWait {
     /// lines of an answer. False if each query was answered or counted as not
     /// answered after [`TelnetConfig::answer_quiet`].
     pub timed_out: bool,
-    /// The waited queries that counted as not answered, of the kind that
-    /// `unanswered` leaves out.
-    quiet_missed: Vec<Cow<'static, str>>,
+    /// The waited queries that counted as not answered and that `unanswered`
+    /// leaves out, each once: a `DC?` without an answer.
+    pub quiet_missed: Vec<Cow<'static, str>>,
 }
 
 impl AskWait {
@@ -1324,7 +1324,8 @@ struct Asked {
     order_proof: Option<OrderProof>,
     /// The asked queries of [`is_quiet_miss`] that counted as not answered
     /// and got no late answer. Empty for the wait of a probe: it gets them
-    /// as misses.
+    /// as misses. At the deadline, a query that is still in `remaining` is
+    /// removed, see [`Queue::end_late_waiters`].
     quiet_missed: Vec<Cow<'static, str>>,
     /// Gets `quiet_missed` when the wait ends.
     quiet_reply: oneshot::Sender<Vec<Cow<'static, str>>>,
@@ -2188,12 +2189,15 @@ impl Queue {
     /// counted as not answered, written without an answer, and not written.
     /// The connection's own queries are left out, see [`Queue::own`]. A
     /// caller that waits for asked queries gets only its own: the missed ones
-    /// and the ones it still waits for.
+    /// and the ones it still waits for. A query that it still waits for is
+    /// not also a quiet miss.
     fn end_late_waiters(&mut self, now: Instant) {
         for mut waiter in self.waiters.extract_if(.., |waiter| waiter.deadline <= now) {
             let mut open = std::mem::take(&mut waiter.missed);
             if let Some(asked) = waiter.asked.as_mut() {
-                for query in std::mem::take(&mut asked.remaining) {
+                let remaining = std::mem::take(&mut asked.remaining);
+                asked.quiet_missed.retain(|query| !remaining.contains(query));
+                for query in remaining {
                     if !open.contains(&query) {
                         open.push(query);
                     }
@@ -3688,6 +3692,24 @@ mod tests {
         queue.end_late_waiters(second + quiet * 3);
         assert_eq!(apart.try_recv().unwrap(), ["DC?"]);
         let open = SyncResult::TimedOut(vec![Cow::Borrowed("MU?")]);
+        assert_eq!(end.try_recv().unwrap().unwrap(), open);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_digital_codec_copy_that_is_open_at_the_deadline_is_no_quiet_miss() {
+        let quiet = Duration::from_millis(2000);
+        let mut queue = denon_queue(&[]);
+        let start = Instant::now();
+        // A copy of `DC?` that was written before the wait.
+        queue.written(Cow::Borrowed("DC?"), start);
+        let (mut apart, mut end) = asked_waiter_apart(&mut queue, &["DC?"], start + quiet * 2);
+        // The first copy counts as not answered. The asked one is not written.
+        queue.check_answers(start + quiet, quiet, None);
+        queue.check_answers(start + quiet + ANSWER_SETTLE, quiet, None);
+        assert!(end.try_recv().is_err());
+        queue.end_late_waiters(start + quiet * 2);
+        assert_eq!(apart.try_recv().unwrap(), Vec::<Cow<'static, str>>::new());
+        let open = SyncResult::TimedOut(vec![Cow::Borrowed("DC?")]);
         assert_eq!(end.try_recv().unwrap().unwrap(), open);
     }
 
