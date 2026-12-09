@@ -48,8 +48,11 @@ pub struct PlayerState {
     pub now_playing: Option<Arc<NowPlaying<'static>>>,
     /// Position in what plays, from the last progress event, or from the
     /// time that the player started or ended playing. `None` until the first
-    /// event, after what plays changed, after a stop, and when the play state
-    /// becomes not known.
+    /// event, after an event that says that what plays changed, after a stop,
+    /// and when the play state becomes not known. The device sends the
+    /// position of a new item right after that event. New media that is found
+    /// after the connection was opened again also clears a position from the
+    /// connection before.
     ///
     /// In the first seconds after `AirPlay` starts, the position can jump.
     /// A progress event with a position or length that is not valid (a
@@ -321,18 +324,32 @@ impl Shared {
         });
     }
 
-    /// New media also clears the progress.
-    pub(crate) fn set_now_playing(&self, pid: PlayerId, media: Option<NowPlaying<'_>>) {
+    /// With `clear_progress`, new media also clears the progress. This is for
+    /// a progress from a connection before: it can be of the old item.
+    pub(crate) fn set_now_playing(
+        &self,
+        pid: PlayerId,
+        media: Option<NowPlaying<'_>>,
+        clear_progress: bool,
+    ) {
         self.update(pid, |state| {
             if state.now_playing.as_deref() == media.as_ref() {
                 return [None, None];
             }
             state.now_playing = media.map(|media| Arc::new(media.into_owned()));
-            let cleared = state.clear_progress();
+            let cleared = clear_progress && state.clear_progress();
             [
                 Some(Change::NowPlaying(pid)),
                 cleared.then_some(Change::Progress(pid)),
             ]
+        });
+    }
+
+    /// What plays changed: the progress is of the old item.
+    pub(crate) fn clear_progress(&self, pid: PlayerId) {
+        self.update(pid, |state| {
+            let cleared = state.clear_progress();
+            [cleared.then_some(Change::Progress(pid)), None]
         });
     }
 
@@ -578,8 +595,8 @@ mod tests {
         };
         shared.set_progress(pid, progress);
         shared.set_progress(pid, progress);
-        shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "A")));
-        shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "A")));
+        shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "A")), true);
+        shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "A")), true);
         // A player that is not known is ignored.
         shared.set_play_state(PlayerId(9), Some(PlayState::Play));
         // New media clears the progress.
@@ -672,8 +689,31 @@ mod tests {
         shared.set_play_state(pid, Some(PlayState::Stop));
         assert_eq!(time(), None);
         shared.set_progress(pid, at(0));
-        shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "B")));
+        shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "B")), true);
         assert_eq!(time(), None);
+    }
+
+    #[test]
+    fn new_media_keeps_the_progress_when_asked() {
+        let shared = Shared::new();
+        let pid = PlayerId(1);
+        shared.set_players(vec![player(1, "A")]);
+        let progress = Progress {
+            position_ms: 1000,
+            duration_ms: 5000,
+        };
+        shared.set_progress(pid, progress);
+        let mut receiver = shared.view().subscribe_changes();
+        shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "B")), false);
+        assert_eq!(changes(&mut receiver), [Change::NowPlaying(pid)]);
+        shared.read(|states| assert_eq!(states[0].progress, Some(progress)));
+        shared.clear_progress(pid);
+        shared.clear_progress(pid);
+        assert_eq!(changes(&mut receiver), [Change::Progress(pid)]);
+        shared.read(|states| {
+            assert_eq!(states[0].progress, None);
+            assert_eq!(states[0].progress_at, None);
+        });
     }
 
     #[tokio::test(start_paused = true)]
@@ -736,7 +776,7 @@ mod tests {
         let shared = Shared::new();
         let pid = PlayerId(1);
         shared.set_players(vec![player(1, "A")]);
-        shared.set_now_playing(pid, Some(media(SourceId::LOCAL_MUSIC, "A")));
+        shared.set_now_playing(pid, Some(media(SourceId::LOCAL_MUSIC, "A")), true);
         shared.set_play_state(pid, Some(PlayState::Stop));
         shared.read(|states| {
             assert!(states[0].now_playing.is_some());
@@ -753,7 +793,7 @@ mod tests {
         shared.set_players(vec![player(1, "A")]);
         // After AirPlay stops, the item is the last queue item.
         shared.set_play_state(pid, Some(PlayState::Stop));
-        shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "Radio")));
+        shared.set_now_playing(pid, Some(media(SourceId::TUNEIN, "Radio")), true);
         shared.read(|states| {
             assert_eq!(states[0].current_media(), None);
             assert_eq!(

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use common::{
     Fake, IP, LOOPBACK_V6, LogBuffer, PID, REGISTER, Reply, WAIT_LIMIT, answer, answer_lines,
-    connect, connect_with, counter, event, failure, from_data, name, next_change, now_playing,
-    test_heos_config, under_process, wait_for_registers, wait_until,
+    connect, connect_with, counter, echo, event, failure, from_data, name, next_change,
+    now_playing, test_heos_config, under_process, wait_for_registers, wait_until,
 };
 use denon_marantz_heos::{
     Change, Command, ConfigRule, Error, ErrorCode, Event, Heos, HeosStatus, PlayState, PlayerId,
@@ -196,20 +196,7 @@ async fn unknown_play_state_is_none_and_clears_the_progress() {
 
 #[tokio::test]
 async fn a_burst_of_now_playing_events_gives_one_read() {
-    let reads = counter();
-    let fake = Fake::start(move |line| {
-        if name(line) != "player/get_now_playing_media" {
-            return from_data(line);
-        }
-        // The first read gives the first item, later reads another one.
-        let song = if reads() == 0 {
-            "Track 2.wav"
-        } else {
-            "Song A"
-        };
-        Reply::Lines(vec![now_playing(song)])
-    })
-    .await;
+    let fake = fake_with_two_items().await;
     let heos = connect(&fake).await;
     let mut changes = heos.changes();
     // One write, so that a slow test machine does not spread the burst.
@@ -220,6 +207,108 @@ async fn a_burst_of_now_playing_events_gives_one_read() {
     assert_eq!(state.now_playing.unwrap().song, "Song A");
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(fake.count("player/get_now_playing_media"), 2);
+}
+
+/// Answers the first now playing read with one item and later reads with
+/// another one. The player plays.
+async fn fake_with_two_items() -> Fake {
+    let reads = counter();
+    Fake::start(move |line| {
+        match name(line) {
+            "player/get_now_playing_media" => {}
+            "player/get_play_state" => {
+                return Reply::Lines(vec![echo(
+                    "heos://player/get_play_state?pid=1234567&state=play",
+                )]);
+            }
+            _ => return from_data(line),
+        }
+        let song = if reads() == 0 {
+            "Track 2.wav"
+        } else {
+            "Song A"
+        };
+        Reply::Lines(vec![now_playing(song)])
+    })
+    .await
+}
+
+const fn progress_with(position_ms: u64) -> Progress {
+    Progress {
+        position_ms,
+        duration_ms: 413_000,
+    }
+}
+
+/// The progress event for [`progress_with`].
+fn progress_event(position_ms: u64) -> String {
+    event(
+        "player_now_playing_progress",
+        &format!("pid=1234567&cur_pos={position_ms}&duration=413000"),
+    )
+}
+
+#[tokio::test]
+async fn the_progress_after_a_now_playing_event_is_kept() {
+    let fake = fake_with_two_items().await;
+    let heos = connect(&fake).await;
+    let mut changes = heos.changes();
+    fake.push(progress_event(215_000));
+    assert_eq!(next_change(&mut changes).await, Change::Progress(PID));
+    // The progress of the new item comes right after the event. One write,
+    // so that on a slow test machine it still comes before the media is read.
+    let lines = [
+        event("player_now_playing_changed", "pid=1234567"),
+        progress_event(1_000),
+    ];
+    fake.push(lines.join("\r\n"));
+    // The event clears the progress of the old item.
+    assert_eq!(next_change(&mut changes).await, Change::Progress(PID));
+    assert_eq!(next_change(&mut changes).await, Change::Progress(PID));
+    assert_eq!(next_change(&mut changes).await, Change::NowPlaying(PID));
+    let state = heos.player(PID).unwrap();
+    assert_eq!(state.now_playing.unwrap().song, "Song A");
+    assert_eq!(state.progress, Some(progress_with(1_000)));
+}
+
+/// Waits until the second item of [`fake_with_two_items`] is read.
+async fn wait_for_the_second_item(heos: &Heos) {
+    wait_until("the song Song A", || {
+        heos.player(PID)
+            .and_then(|state| state.now_playing)
+            .is_some_and(|now| now.song == "Song A")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn new_media_keeps_the_progress_of_this_connection() {
+    let fake = fake_with_two_items().await;
+    let heos = connect(&fake).await;
+    let mut changes = heos.changes();
+    fake.push(progress_event(215_000));
+    assert_eq!(next_change(&mut changes).await, Change::Progress(PID));
+    // The players are read again, and with them what plays.
+    fake.push(event("players_changed", ""));
+    wait_for_the_second_item(&heos).await;
+    assert_eq!(next_change(&mut changes).await, Change::NowPlaying(PID));
+    assert_eq!(
+        heos.player(PID).unwrap().progress,
+        Some(progress_with(215_000))
+    );
+}
+
+#[tokio::test]
+async fn new_media_clears_the_progress_of_the_connection_before() {
+    let fake = fake_with_two_items().await;
+    let heos = connect(&fake).await;
+    let mut changes = heos.changes();
+    fake.push(progress_event(215_000));
+    assert_eq!(next_change(&mut changes).await, Change::Progress(PID));
+    // The new connection reads what plays.
+    fake.close_all();
+    wait_for_the_second_item(&heos).await;
+    assert_eq!(heos.player(PID).unwrap().progress, None);
 }
 
 #[tokio::test]
@@ -1087,26 +1176,22 @@ async fn a_negative_position_or_length_is_skipped() {
     let heos = connect(&fake).await;
     let mut changes = heos.changes();
     let mut events = heos.events();
-    let progress_of = |position: u64, duration: u64| {
-        event(
-            "player_now_playing_progress",
-            &format!("pid=1234567&cur_pos={position}&duration={duration}"),
-        )
-    };
-    let progress = |position| progress_of(position, 413_000);
     let position = || {
         heos.player(PID)
             .unwrap()
             .progress
             .map(|progress| progress.position_ms)
     };
-    fake.push(progress(2_000));
+    fake.push(progress_event(2_000));
     assert_eq!(next_change(&mut changes).await, Change::Progress(PID));
     // -30000 as the device sends it, as the position and as the length,
     // then a valid position.
-    fake.push(progress(4_294_937_296));
-    fake.push(progress_of(3_000, 4_294_937_296));
-    fake.push(progress(7_000));
+    fake.push(progress_event(4_294_937_296));
+    fake.push(event(
+        "player_now_playing_progress",
+        "pid=1234567&cur_pos=3000&duration=4294937296",
+    ));
+    fake.push(progress_event(7_000));
     wait_until("the position 7000", || position() == Some(7_000)).await;
     // Only the valid position changed the state.
     let received: Vec<_> = std::iter::from_fn(|| changes.try_recv().ok()).collect();

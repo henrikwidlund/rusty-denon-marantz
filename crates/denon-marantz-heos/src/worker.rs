@@ -353,6 +353,9 @@ struct Session<'a> {
     /// Players whose now playing is read at this time. A burst of events
     /// gives one read.
     now_playing_due: Vec<(PlayerId, Instant)>,
+    /// Players with a valid progress event on this connection. New media in
+    /// an answer clears only a progress that is from a connection before.
+    progress_fresh: Vec<PlayerId>,
     /// Last read or write on the command connection.
     command_active: Instant,
     /// Last read on the event connection.
@@ -388,6 +391,7 @@ impl<'a> Session<'a> {
             pending: None,
             held: None,
             now_playing_due: Vec::new(),
+            progress_fresh: Vec::new(),
             command_active: now,
             event_read: now,
             event_asked: false,
@@ -847,9 +851,14 @@ impl<'a> Session<'a> {
             GET_NOW_PLAYING => match (pid(), response.now_playing()) {
                 // An item without any text means that the title is not known
                 // yet, for example when AirPlay starts.
-                (Some(pid), Ok(media)) => self
-                    .shared()
-                    .set_now_playing(pid, media.filter(|media| !media.is_empty())),
+                (Some(pid), Ok(media)) => {
+                    let clear_progress = !self.progress_fresh.contains(&pid);
+                    self.shared().set_now_playing(
+                        pid,
+                        media.filter(|media| !media.is_empty()),
+                        clear_progress,
+                    );
+                }
                 (_, Err(error)) => {
                     tracing::debug!(error = %LogError(&error), "HEOS now playing not valid");
                 }
@@ -904,6 +913,9 @@ impl<'a> Session<'a> {
         match &event {
             Event::PlayerStateChanged { pid, state } => shared.set_play_state(*pid, *state),
             Event::NowPlayingChanged { pid } => {
+                // The device sends the position of the new item right after
+                // this event, before the media is read.
+                shared.clear_progress(*pid);
                 if !self.now_playing_due.iter().any(|(queued, _)| queued == pid) {
                     let due = time::from_now(self.config().now_playing_delay);
                     self.now_playing_due.push((*pid, due));
@@ -919,6 +931,9 @@ impl<'a> Session<'a> {
                     );
                 } else {
                     shared.set_progress(*pid, *progress);
+                    if !self.progress_fresh.contains(pid) {
+                        self.progress_fresh.push(*pid);
+                    }
                 }
             }
             Event::PlaybackError { pid, error } => shared.publish(Change::PlaybackError {
