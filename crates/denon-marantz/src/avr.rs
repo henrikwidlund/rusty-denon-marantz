@@ -2985,7 +2985,8 @@ impl Avr {
     /// call asks again. An item of the
     /// answer with an error leaves its values as they are. A busy receiver can
     /// leave items out of the answer: the items that are there are used, and
-    /// the values of the others stay as they are. A receiver that is
+    /// the values of the others stay as they are. An item of another
+    /// request in the answer is skipped. A receiver that is
     /// not calibrated with Audyssey answers with blank Audyssey values, which
     /// count as unknown. While telnet is open, a blank value does not clear
     /// a value that telnet reported.

@@ -43,7 +43,11 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(response) = Response::parse_at_most(body, expected) {
         for (index, item) in response.matched(&definitions[..expected]) {
             assert!(index < expected);
-            let _ = item.name();
+            // An item with a name gets a command with that name, or a
+            // command with no name.
+            if let (Some(asked), Some(name)) = (definitions[index].cmd.name, item.name()) {
+                assert_eq!(asked, name);
+            }
         }
         // Each settings line must parse as a telnet event. Its query must
         // exist for the brand. Applying it must not panic.

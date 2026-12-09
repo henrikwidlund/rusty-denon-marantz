@@ -1582,8 +1582,18 @@ async fn refresh_signal_pages_reads_the_channels_page_only_without_channels_from
 async fn refresh_signal_pages_keeps_the_channels_when_an_answer_leaves_them_out() {
     let web = web_interface().await;
     let full = common::appcommand0300_answer("");
-    let without_speakers = full.replace(&common::appcommand0300_item("GetActiveSpeaker"), "");
-    // 0: full answer, 1: without the speakers, 2: refused.
+    let speakers = common::appcommand0300_item("GetActiveSpeaker");
+    let without_speakers = full.replace(&speakers, "");
+    // The receiver can put an item of another request in the place of an
+    // asked one. The answer has as many items as asked commands.
+    let signal_twice = full
+        .replace(&speakers, &common::appcommand0300_item("GetInputSignal"))
+        .replace(
+            "</rx>",
+            &format!("{}</rx>", common::output_settings_item("2")),
+        );
+    // 0: full answer, 1: without the speakers, 2: the signal twice and no
+    // speakers, 3: refused.
     let mode = Arc::new(AtomicUsize::new(0));
     let answer_mode = Arc::clone(&mode);
     // The start calls `Avr::update`, which asks tone control.
@@ -1593,6 +1603,7 @@ async fn refresh_signal_pages_keeps_the_channels_when_an_answer_leaves_them_out(
         move |_| match answer_mode.load(Ordering::Relaxed) {
             0 => Reply::Body(full.clone().into_bytes()),
             1 => Reply::Body(without_speakers.clone().into_bytes()),
+            2 => Reply::Body(signal_twice.clone().into_bytes()),
             _ => Reply::Status(500),
         },
     )
@@ -1617,8 +1628,12 @@ async fn refresh_signal_pages_keeps_the_channels_when_an_answer_leaves_them_out(
     avr.refresh_signal_pages().await.unwrap();
     assert_eq!(asked(), 0);
     assert_eq!(avr.snapshot().device().signal.channels, channels);
-    // Without an answer of `AppCommand0300.xml`, the page is read.
     mode.store(2, Ordering::Relaxed);
+    avr.refresh_signal_pages().await.unwrap();
+    assert_eq!(asked(), 0);
+    assert_eq!(avr.snapshot().device().signal.channels, channels);
+    // Without an answer of `AppCommand0300.xml`, the page is read.
+    mode.store(3, Ordering::Relaxed);
     avr.refresh_signal_pages().await.unwrap();
     assert_eq!(asked(), 1);
 }

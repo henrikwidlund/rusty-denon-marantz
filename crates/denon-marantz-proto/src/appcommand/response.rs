@@ -81,21 +81,33 @@ impl<'a> Response<'a> {
     /// Each item with the index of its command in `definitions`, the
     /// commands of the request in their order.
     ///
-    /// If the answer has an item for each command, the order tells the
-    /// command, and items after the last command are skipped. If it has
-    /// fewer, the `name` element of the item tells it. Then
-    /// an item with no name, or with a name that no command has, is skipped.
-    /// An `error` element has no name.
+    /// The rules, in this order:
+    ///
+    /// 1. If the answer has at least as many items as commands, and the
+    ///    command at the place of the item has no name, the item gives that
+    ///    command.
+    /// 2. An item with a name gives the first command with that name. If no
+    ///    command has the name, the item is skipped.
+    /// 3. An item with no name gives the command at its place, if the answer
+    ///    has at least as many items as commands and the place has a command.
+    ///    Else it is skipped.
+    ///
+    /// A receiver that serves several clients at once can put an item of
+    /// another request into the answer. Two items with the same name both
+    /// give that command. An `error` element has no name.
     pub fn matched<'d>(
         &self,
         definitions: &'d [Definition],
     ) -> impl Iterator<Item = (usize, Item<'a>)> + use<'a, 'd> {
         let complete = self.count >= definitions.len();
         self.items().enumerate().filter_map(move |(index, item)| {
-            if complete {
-                return (index < definitions.len()).then_some((index, item));
+            let by_order = (complete && index < definitions.len()).then_some(index);
+            if by_order.is_some_and(|index| definitions[index].cmd.name.is_none()) {
+                return by_order.map(|index| (index, item));
             }
-            let name = item.name()?;
+            let Some(name) = item.name() else {
+                return by_order.map(|index| (index, item));
+            };
             definitions
                 .iter()
                 .position(|definition| definition.cmd.name == Some(name.as_ref()))
@@ -115,9 +127,8 @@ impl<'a> Response<'a> {
     ///
     /// `definitions` must be the commands of the request, or the first of
     /// them, in the same order. The items are matched to them as
-    /// [`Response::matched`] does, so a short answer is matched by name. An
-    /// item with an error is skipped. A value that is not in the answer is
-    /// skipped. An empty value gives `None`.
+    /// [`Response::matched`] does. An item with an error is skipped. A value
+    /// that is not in the answer is skipped. An empty value gives `None`.
     pub fn extract(
         &self,
         definitions: &[Definition],
@@ -235,15 +246,16 @@ mod tests {
     };
 
     #[test]
-    fn a_short_answer_is_matched_by_name() {
+    fn items_are_matched_by_name_then_by_order() {
         let definitions = [GET_AUDYSSEY, GET_VIDEO_INFO, GET_AUDIO_INFO];
         let body = b"<rx><cmd><name> GetAudioInfo </name></cmd><error>2</error></rx>";
         assert!(Response::parse(body, 3).is_err());
         let response = Response::parse_at_most(body, 3).unwrap();
         let matched: Vec<_> = response.matched(&definitions).map(|(i, _)| i).collect();
         assert_eq!(matched, [2]);
-        // An answer with all items is matched by order, errors too.
-        let body = b"<rx><error>2</error><cmd/><cmd><name>GetAudyssey</name></cmd></rx>";
+        // In an answer with at least as many items as commands, the order
+        // tells the command of an item with no name.
+        let body = b"<rx><error>2</error><cmd/><cmd><name>GetAudioInfo</name></cmd></rx>";
         let response = Response::parse_at_most(body, 3).unwrap();
         let matched: Vec<_> = response.matched(&definitions).map(|(i, _)| i).collect();
         assert_eq!(matched, [0, 1, 2]);
@@ -258,6 +270,40 @@ mod tests {
                 expected: 2,
                 actual: 3
             }
+        );
+        // The name is used before the order. An item of another request is
+        // skipped, and a second item of a command gives that command again.
+        let body = b"<rx><cmd><name>GetAudyssey</name></cmd>\
+            <cmd><name>GetSurroundParameter</name></cmd>\
+            <cmd><name>GetAudyssey</name></cmd></rx>";
+        let response = Response::parse_at_most(body, 3).unwrap();
+        let matched: Vec<_> = response.matched(&definitions).map(|(i, _)| i).collect();
+        assert_eq!(matched, [0, 0]);
+        // A command with no name is matched by order.
+        let body = b"<rx><cmd><name>Other</name></cmd><cmd><name>GetAudioInfo</name></cmd></rx>";
+        let response = Response::parse_at_most(body, 2).unwrap();
+        let matched: Vec<_> = response
+            .matched(&[GET_ALL_ZONE_POWER_STATUS, GET_AUDIO_INFO])
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(matched, [0, 1]);
+        // After the last command, an item with a name is matched by name and
+        // an item with no name is skipped.
+        let body = b"<rx><cmd/><cmd/><cmd><name>GetAudyssey</name></cmd><error>2</error></rx>";
+        let response = Response::parse_at_most(body, 4).unwrap();
+        let matched: Vec<_> = response
+            .matched(&definitions[..2])
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(matched, [0, 1, 0]);
+        // In a short answer, a command with no name gets no item.
+        let body = b"<rx><cmd/></rx>";
+        let response = Response::parse_at_most(body, 2).unwrap();
+        assert_eq!(
+            response
+                .matched(&[GET_ALL_ZONE_POWER_STATUS, GET_AUDIO_INFO])
+                .count(),
+            0
         );
         // `extract` matches in the same way.
         let body = b"<rx><cmd><name>GetVideoInfo</name><list>\
