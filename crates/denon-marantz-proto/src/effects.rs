@@ -25,8 +25,9 @@ const AFTER_DIRAC_FILTER: &[Query] = AFTER_SPEAKER_PRESET.split_at(2).1;
 
 impl Setting {
     /// The values that the receiver changes when this setting changes, but
-    /// does not send. Ask for them after a short wait. `zone` is the zone of
-    /// the [`Change`](crate::Change). Empty for most settings.
+    /// does not send. Ask for them after a short wait. A busy receiver can
+    /// leave such a query without an answer: ask once more then. `zone` is
+    /// the zone of the [`Change`](crate::Change). Empty for most settings.
     ///
     /// For example, a new Dirac filter changes tone control and the Audyssey
     /// values, and a new source of the main zone changes the digital input

@@ -2902,7 +2902,11 @@ impl Avr {
     /// The receiver does not send the values that depend on a changed value,
     /// for example the Dirac Live filters of another speaker preset. A caller
     /// that shows such values asks for them when the event arrives, with
-    /// [`Avr::telnet_ask`], which asks for exactly these values.
+    /// [`Avr::telnet_ask`], which asks for exactly these values. A busy
+    /// receiver can leave such a query without an answer.
+    /// [`Avr::telnet_ask_wait`] gives the queries that were not answered, to
+    /// ask them once more. A receiver that does not have a value never
+    /// answers its query.
     ///
     /// # Errors
     ///
@@ -3071,8 +3075,9 @@ impl Avr {
                 break;
             }
         }
-        // The start asks telnet again for what an error item left out. The
-        // values of the second request do not change what it asks.
+        // The start asks on telnet for what got no item or an error item: the
+        // audio values, and the channels if no page gives them. The values of
+        // the second request do not change what it asks.
         self.signal_answered
             .store(first_answered.0, Ordering::Relaxed);
         Ok(status.unwrap_or(PageStatus::NotFound))
