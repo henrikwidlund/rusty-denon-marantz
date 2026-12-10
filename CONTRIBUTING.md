@@ -114,10 +114,12 @@ Describe breaking changes in the PR and explain why they are needed.
 The fuzz targets for the parsers are in `fuzz/fuzz_targets`. `fuzz/` is its
 own workspace with its own `Cargo.lock`. `cargo update` in the repository root
 does not update `fuzz/Cargo.lock`. Use `scripts/update-locks.sh` to update
-both files. Arguments go to both `cargo update` calls, for example
-`scripts/update-locks.sh -p serde_json`. A crate given with `-p` must be in
-both files. For a crate in one file only, run `cargo update -p` for that
-file. The fuzz file also needs `--manifest-path fuzz/Cargo.toml`.
+both files. Each lock file gets only the crates it has, for example
+`scripts/update-locks.sh -p serde_json` or `scripts/update-locks.sh serde_json`.
+A lock file that has none of them is not updated. Each crate must be in at
+least one lock file, or the script fails. Without crates, the script updates
+all crates in both files. The script accepts only a few
+`cargo update` options; the comment at the top of the script lists them.
 
 If you change a parser, check that a fuzz target covers the change. If not,
 add or update a target. A new target needs a `[[bin]]` entry in
