@@ -593,7 +593,9 @@ async fn web_interface_pages_are_read_over_https_on_ports_that_end_in_443() {
 
 #[cfg(feature = "https")]
 #[tokio::test]
-async fn a_failed_tls_handshake_makes_the_page_unreadable() {
+async fn a_failed_tls_handshake_makes_the_pages_unreadable() {
+    use denon_marantz::SpeakerDetails;
+
     let receiver = avr_x_receiver().await;
     let web_interface = Fake::start_without_tls().await;
     let mut config = test_http_config();
@@ -605,10 +607,22 @@ async fn a_failed_tls_handshake_makes_the_page_unreadable() {
         .await
         .unwrap();
     let result = avr.update_speaker_details().await.unwrap();
-    assert_eq!(result.distances, PageStatus::Unreadable);
-    // Six pages with at most two requests each: a TLS error is not tried
-    // again within `connect_retry`.
-    assert!(web_interface.connection_count() <= 12);
+    let unreadable = PageStatus::Unreadable;
+    assert_eq!(
+        result,
+        SpeakerDetails {
+            distances: unreadable,
+            crossovers: unreadable,
+            channel_levels: unreadable,
+            bass: unreadable,
+            playback_2ch: unreadable,
+            xlr_assign: unreadable,
+        }
+    );
+    // One connection per request: a TLS error is not tried again within
+    // `connect_retry`. Five pages are asked for a second time after an
+    // unreadable answer, and the channel level page only once: 5 x 2 + 1.
+    assert_eq!(web_interface.connection_count(), 11);
 }
 
 #[cfg(not(feature = "https"))]
