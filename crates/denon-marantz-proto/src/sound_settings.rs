@@ -590,9 +590,9 @@ pub enum SoundSettingValue {
     /// take 0 to 200.
     AudioDelay(u16),
     /// Dialog Level Adjust on (`true`) or off (`false`). Receivers of about
-    /// 2014 to 2018 only.
+    /// 2014 to 2017 only.
     DialogLevelAdjust(bool),
-    /// Dialog level in dB, from -12 to +12. Receivers of about 2014 to 2018
+    /// Dialog level in dB, from -12 to +12. Receivers of about 2014 to 2017
     /// only.
     DialogLevel(i8),
     /// Audyssey DSX. Older receivers only.

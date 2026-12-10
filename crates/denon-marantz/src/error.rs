@@ -573,7 +573,7 @@ impl Error {
     /// wait. Sending it again cannot run a command twice. A reset, a closed
     /// connection or a timeout after the connection was open gives false. It
     /// is only for errors of the connection: others, for example invalid
-    /// input, give false. For HEOS, see
+    /// input, give false. A TLS error gives false. For HEOS, see
     /// [`heos::Error::is_not_sent`](denon_marantz_heos::Error::is_not_sent).
     #[must_use]
     pub const fn is_not_sent(&self) -> bool {

@@ -54,8 +54,8 @@ reads the state again.
   - Older receivers: Dialog Level Adjust, Audyssey DSX with its stage width
     and height, the Dolby Pro Logic IIz height gain, the Pro Logic mode, the
     surround back mode, dynamic compression, auto flag detect, center gain
-    and front height output. Dialog Level Adjust is also on some receivers
-    up to about 2018.
+    and front height output. Dialog Level Adjust is only in the protocol
+    specifications of 2014 to 2017.
 - Speakers: crossovers, distances, channel level dials, subwoofer output and
   bass settings, read from the web interface.
 - Sources: names (user, default and automatic), hidden sources and the
@@ -712,6 +712,10 @@ have not run on a receiver:
   as network audio for what plays. No specification or capture shows this.
   `USB`, `IPD`, `FVP`, `USB DIRECT` and `IPOD DIRECT` also count as network
   audio. This was not tested on a receiver.
+- HDR, the FRL rate and the extended colorimetry added to `Info::absent` by
+  the telnet connection after three queries in a row without an answer
+  (`Avr::watch_absent`). The AVC-A10H answers these queries, so this is
+  tested with fake receivers only.
 - The signal pages of the web interface with an FRL rate: the rate was only
   seen as no signal. Colorimetry texts other than `BT.2020` were not seen.
   `ALLM` and `QFT` (1 is on) were only seen as off.
@@ -1023,11 +1027,14 @@ reports a change.
 If the network of the caller can be down for a moment, for example after the
 device wakes up, set `HttpConfig::connect_retry`. A request whose connection
 cannot be built is then tried again within that time. It was not sent, so this
-is safe for commands too.
+is safe for commands too. With HTTPS, a failed TLS handshake is not tried
+again: it gives `Error::InvalidResponse`. The TLS handshake counts in
+`HttpConfig::request_timeout`, not in `HttpConfig::connect_timeout`.
 
 A short `HttpConfig::connect_timeout` makes a lost connect attempt end sooner.
 `Error::is_not_sent` tells if a failed request surely did not reach the
-receiver, so that sending it again cannot run a command twice.
+receiver, so that sending it again cannot run a command twice. It gives false
+for a TLS error.
 
 ### Telnet queries
 

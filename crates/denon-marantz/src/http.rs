@@ -669,4 +669,40 @@ mod tests {
             }
         }
     }
+
+    #[cfg(feature = "https")]
+    #[tokio::test]
+    async fn a_tls_error_is_an_invalid_response_and_is_not_tried_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use denon_marantz_shared::tcp;
+        use tokio::io::AsyncReadExt;
+
+        // Answers the TLS hello with plain HTTP, so the handshake fails.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&connections);
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                counter.fetch_add(1, Ordering::Relaxed);
+                let mut hello = [0_u8; 1024];
+                let _ = socket.read(&mut hello).await;
+                let answer = b"HTTP/1.1 400 Bad Request\r\n\r\n";
+                let _ = tcp::write_all(&mut socket, answer, Duration::from_secs(1)).await;
+                tcp::close(socket).await;
+            }
+        });
+        let config = HttpConfig {
+            connect_retry: Duration::from_millis(500),
+            ..HttpConfig::default()
+        };
+        let client = HttpClient::with_scheme("127.0.0.1", port, config, Scheme::HTTPS).unwrap();
+        let error = client.get("/x").await.unwrap_err();
+        server.abort();
+        assert!(matches!(error, Error::InvalidResponse { .. }), "{error:?}");
+        assert!(!error.is_not_sent());
+        assert_eq!(connections.load(Ordering::Relaxed), 1);
+    }
 }

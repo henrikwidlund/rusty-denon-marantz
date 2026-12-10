@@ -1424,11 +1424,12 @@ impl Avr {
     /// A line of the value removes it and starts the count again. The
     /// connection does not ask an absent value by itself;
     /// [`Avr::telnet_probe`], [`Ask::Query`] and [`Ask::Raw`] still ask it.
-    /// The count is kept over new connections of this [`Avr`]. [`Avr::set_absent`] does not change
-    /// the count: a value that it removes after the limit comes back with the
-    /// next such miss. Store the new set, as [`Info::absent`] says. A
-    /// `borrow()` blocks the changes, so drop it soon: do not keep it over an
-    /// `await`, and do not call methods of this [`Avr`] while it is held.
+    /// The count is kept over new connections of this [`Avr`].
+    /// [`Avr::set_absent`] does not change the count: a value that it
+    /// removes after the limit comes back with the next such miss. Store the
+    /// new set, as [`Info::absent`] says. A `borrow()` blocks the changes, so
+    /// drop it soon: do not keep it over an `await`, and do not call methods
+    /// of this [`Avr`] while it is held.
     #[cfg(feature = "telnet")]
     #[must_use]
     pub fn watch_absent(&self) -> watch::Receiver<QuerySet> {
