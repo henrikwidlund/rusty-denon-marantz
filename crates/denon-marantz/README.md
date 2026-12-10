@@ -548,6 +548,8 @@ With the `heos` feature, `Avr` opens HEOS too:
 - `Avr::watch_heos_status` says when the player of the receiver is found by
   its address or its serial number. `Avr::heos` then gives it for playback.
   `HeosPlayer::with_state` reads its state without a copy.
+  `PlayerState::position_at` gives a `Position` that moves forward by itself
+  while the player plays.
 - `HeosPlayer::play_pause`, `play_next` and `play_previous` check the controls
   of the item that plays. `set_repeat` and `set_shuffle` keep the other mode.
 - `Avr::heos_in_use` tells if HEOS plays in the main zone.

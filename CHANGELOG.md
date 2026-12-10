@@ -179,9 +179,11 @@ First release, version 0.1.0.
   `Location`) and `mdns` (`SERVICE_TYPE`, `Service`, `choose_address`).
 - `denon-marantz-heos`: `Heos::connect` and `Heos::connect_with`
   (`HeosConfig`). `Heos::players` and `Heos::with_player` read the
-  `PlayerState`, and `Heos::changes` gives the changes. Playback, queue,
-  HEOS Favorites and quick selects, `Heos::play_stream` and
-  `Heos::play_input`. `Heos::send` sends any `Command`.
+  `PlayerState`, and `Heos::changes` gives the changes.
+  `PlayerState::position_at` gives a `Position` that moves forward while the
+  player plays. Playback, queue, HEOS Favorites and quick selects,
+  `Heos::play_stream` and `Heos::play_input`. `Heos::send` sends any
+  `Command`.
 - `denon-marantz-heos-proto`, also as `denon_marantz_heos::proto`: `Command`
   builds the lines, `LineDecoder` splits the received bytes into lines, and
   `Response` and `Event` parse them. `PORT` is the TCP port.

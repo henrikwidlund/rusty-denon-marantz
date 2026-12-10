@@ -69,6 +69,60 @@ pub struct PlayerState {
     pub shuffle: Option<bool>,
 }
 
+/// The position of a player at one time, from
+/// [`PlayerState::position_at`]. It moves forward by itself while the
+/// player plays, so it can be kept without the state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Position {
+    /// Position in milliseconds at the time `at`.
+    pub position_ms: u64,
+    /// Length in milliseconds. It is 0 if it is not known, for example for a
+    /// live station.
+    pub duration_ms: u64,
+    /// The player plays: the position moves forward from `at`.
+    pub playing: bool,
+    /// The time of `position_ms`.
+    pub at: Instant,
+}
+
+impl Position {
+    /// The position in milliseconds at the time `now`: `position_ms`, plus
+    /// the time since `at` while the player plays. It is not more than the
+    /// length, if the length is known. A time before `at` adds nothing.
+    #[must_use]
+    pub fn ms_at(&self, now: Instant) -> u64 {
+        let elapsed = if self.playing {
+            u64::try_from(now.saturating_duration_since(self.at).as_millis()).unwrap_or(u64::MAX)
+        } else {
+            0
+        };
+        let position = self.position_ms.saturating_add(elapsed);
+        if self.duration_ms > 0 {
+            position.min(self.duration_ms)
+        } else {
+            position
+        }
+    }
+
+    /// [`Position::ms_at`] in seconds, rounded to the nearest second. It is
+    /// not more than [`Position::duration_secs`], if that is not 0.
+    #[must_use]
+    pub fn secs_at(&self, now: Instant) -> u64 {
+        let secs = self.ms_at(now).saturating_add(500) / 1000;
+        match self.duration_secs() {
+            0 => secs,
+            duration => secs.min(duration),
+        }
+    }
+
+    /// The length in whole seconds, rounded down. 0 if it is not known or
+    /// is under 1 second.
+    #[must_use]
+    pub const fn duration_secs(&self) -> u64 {
+        self.duration_ms / 1000
+    }
+}
+
 impl PlayerState {
     fn new(player: Player<'static>) -> Self {
         Self {
@@ -101,18 +155,27 @@ impl PlayerState {
     /// there is no position, see [`PlayerState::progress`].
     #[must_use]
     pub fn position_ms_at(&self, now: Instant) -> Option<u64> {
+        self.position_at(now).map(|position| position.position_ms)
+    }
+
+    /// The position at the time `now`, as [`PlayerState::position_ms_at`]
+    /// gives it, with the length and the play state. Keep it to read the
+    /// position later without the state. `None` while there is no position.
+    #[must_use]
+    pub fn position_at(&self, now: Instant) -> Option<Position> {
         let progress = self.progress?;
-        let elapsed = match (self.play_state, self.progress_at) {
-            (Some(PlayState::Play), Some(at)) => {
-                u64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(u64::MAX)
-            }
-            _ => 0,
+        let playing = self.play_state == Some(PlayState::Play);
+        let from = Position {
+            position_ms: progress.position_ms,
+            duration_ms: progress.duration_ms,
+            playing: playing && self.progress_at.is_some(),
+            at: self.progress_at.unwrap_or(now),
         };
-        let position = progress.position_ms.saturating_add(elapsed);
-        Some(if progress.duration_ms > 0 {
-            position.min(progress.duration_ms)
-        } else {
-            position
+        Some(Position {
+            position_ms: from.ms_at(now),
+            duration_ms: progress.duration_ms,
+            playing,
+            at: now,
         })
     }
 
@@ -522,6 +585,61 @@ mod tests {
         assert_eq!(state.position_ms_at(later), Some(13_000));
         // At the time of the event, nothing is added.
         assert_eq!(state.position_ms_at(start), Some(10_000));
+    }
+
+    #[test]
+    fn a_kept_position_moves_while_playing() {
+        let start = Instant::now();
+        let secs = |n| start + Duration::from_secs(n);
+        let mut state = PlayerState::new(player(1, "A"));
+        assert_eq!(state.position_at(start), None);
+        state.progress = Some(Progress {
+            position_ms: 10_000,
+            duration_ms: 12_700,
+        });
+        state.progress_at = Some(start);
+        state.play_state = Some(PlayState::Play);
+        let kept = state.position_at(secs(1)).expect("position");
+        assert_eq!(
+            kept,
+            Position {
+                position_ms: 11_000,
+                duration_ms: 12_700,
+                playing: true,
+                at: secs(1),
+            }
+        );
+        assert_eq!(kept.ms_at(secs(2)), 12_000);
+        assert_eq!(kept.ms_at(start + Duration::from_millis(2_499)), 12_499);
+        assert_eq!(kept.secs_at(start + Duration::from_millis(1_499)), 11);
+        assert_eq!(kept.secs_at(start + Duration::from_millis(1_500)), 12);
+        // Not past the length: in milliseconds, and in whole seconds.
+        assert_eq!(kept.ms_at(secs(9)), 12_700);
+        assert_eq!(kept.duration_secs(), 12);
+        assert_eq!(kept.secs_at(secs(9)), 12);
+        // A time before `at` adds nothing.
+        assert_eq!(kept.ms_at(start), 11_000);
+        // Paused: it stays.
+        state.play_state = Some(PlayState::Pause);
+        let paused = state.position_at(secs(1)).expect("position");
+        assert!(!paused.playing);
+        assert_eq!(paused.ms_at(secs(9)), 10_000);
+        // Playing without a time: it moves from the time it was taken.
+        state.play_state = Some(PlayState::Play);
+        state.progress_at = None;
+        let untimed = state.position_at(secs(1)).expect("position");
+        assert_eq!((untimed.position_ms, untimed.playing), (10_000, true));
+        assert_eq!(untimed.ms_at(secs(2)), 11_000);
+        // A live station has no length: no limit.
+        let live = Position {
+            position_ms: 10_000,
+            duration_ms: 0,
+            playing: true,
+            at: start,
+        };
+        assert_eq!(live.ms_at(secs(100)), 110_000);
+        assert_eq!(live.secs_at(secs(100)), 110);
+        assert_eq!(live.duration_secs(), 0);
     }
 
     fn player(pid: i64, name: &str) -> Player<'_> {

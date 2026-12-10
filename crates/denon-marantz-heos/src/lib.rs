@@ -81,4 +81,4 @@ pub use denon_marantz_heos_proto::{
     Response, SourceId, Status,
 };
 pub use error::{ConfigRule, Error};
-pub use state::{Change, HeosStatus, PlayerState};
+pub use state::{Change, HeosStatus, PlayerState, Position};
