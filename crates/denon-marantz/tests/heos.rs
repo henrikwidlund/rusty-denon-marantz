@@ -20,14 +20,15 @@ use denon_marantz::heos::{
 };
 use denon_marantz::proto::telnet::Message;
 use denon_marantz::{
-    Avr, ConfigRule, Error, HeosFailure, HeosPlayer, HeosPlayerStatus, HeosStart, ReceiverType,
-    StartOptions, State, heos_in_use,
+    Avr, ConfigRule, Error, HeosFailure, HeosPlayer, HeosPlayerStatus, HeosRetry, HeosStart,
+    ReceiverType, StartOptions, State, heos_in_use,
 };
 use heos_fake::{
     Fake, IP, PID, Reply, WAIT_LIMIT, answer_lines, counter, echo, event, from_data, name,
     now_playing, test_heos_config, wait_until,
 };
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 /// The receiver without HEOS.
 const NO_HEOS_INFO: &[u8] = b"<Device_Info><CommApiVers>0300</CommApiVers>\
@@ -86,7 +87,13 @@ const fn options() -> StartOptions {
 /// HEOS settings with no fake on the port, and a connect limit long enough
 /// for the refusal: Windows refuses only after about 2 s.
 fn refusing_heos() -> HeosConfig {
-    let mut config = no_heos();
+    refusing_heos_on(no_heos().port)
+}
+
+/// [`test_heos_config`] on `port`, with the connect limit of
+/// [`refusing_heos`].
+fn refusing_heos_on(port: u16) -> HeosConfig {
+    let mut config = test_heos_config(port);
     config.connect_timeout = Duration::from_secs(5);
     config
 }
@@ -94,9 +101,19 @@ fn refusing_heos() -> HeosConfig {
 /// Waits until the status is `wanted`. Fails the test after [`WAIT_LIMIT`],
 /// which leaves time for a refusal on Windows.
 async fn status_is(status: &mut watch::Receiver<HeosPlayerStatus>, wanted: HeosPlayerStatus) {
-    let wait = async { status.wait_for(|now| *now == wanted).await.is_ok() };
+    status_matches(status, &format!("{wanted:?}"), |now| *now == wanted).await;
+}
+
+/// Waits until `matches` is true for the status, see [`status_is`]. `what`
+/// names the wanted status in the failure.
+async fn status_matches(
+    status: &mut watch::Receiver<HeosPlayerStatus>,
+    what: &str,
+    matches: impl FnMut(&HeosPlayerStatus) -> bool,
+) {
+    let wait = async { status.wait_for(matches).await.is_ok() };
     let reached = tokio::time::timeout(WAIT_LIMIT, wait).await;
-    assert_eq!(reached, Ok(true), "{wanted:?}, now {:?}", *status.borrow());
+    assert_eq!(reached, Ok(true), "{what}, now {:?}", *status.borrow());
 }
 
 #[tokio::test]
@@ -649,6 +666,254 @@ async fn a_disconnect_clears_the_error_of_the_start() {
     avr.heos_disconnect().await;
     assert!(avr.heos_start_error().is_none());
     assert_eq!(*status.borrow(), HeosPlayerStatus::Disconnected);
+}
+
+/// Tries again after each wait of `waits`, without fast tries.
+fn retry_after(waits: &'static [Duration]) -> HeosRetry {
+    let mut retry = HeosRetry::default();
+    retry.waits = waits;
+    retry.fast_window = Duration::ZERO;
+    retry
+}
+
+/// A local port that refuses connections until a fake starts on it.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// An `Avr` whose HEOS is on `port`, with `retry`. The connect limit is long
+/// enough for a refusal on Windows.
+async fn avr_retrying(port: u16, retry: HeosRetry) -> (Arc<Avr>, FakeReceiver) {
+    let http = avr_x_receiver().await;
+    let avr = fake_builder(&http, ReceiverType::AvrX)
+        .heos_config(refusing_heos_on(port))
+        .heos_retry(Some(retry))
+        .connect()
+        .await
+        .unwrap();
+    (Arc::new(avr), http)
+}
+
+/// Waits until the status is `Failed`, for any reason.
+async fn status_failed(status: &mut watch::Receiver<HeosPlayerStatus>) {
+    status_matches(status, "Failed", |now| {
+        matches!(now, HeosPlayerStatus::Failed(_))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_start_tries_again_until_heos_answers() {
+    // Long enough to read the next try before it starts.
+    const WAITS: &[Duration] = &[Duration::from_millis(500)];
+    let port = free_port();
+    let (avr, _http) = avr_retrying(port, retry_after(WAITS)).await;
+    let mut status = avr.watch_heos_status();
+    // The next try is there as soon as the status says that it failed.
+    let watcher = {
+        let avr = Arc::clone(&avr);
+        let mut status = avr.watch_heos_status();
+        tokio::spawn(async move {
+            let _ = status
+                .wait_for(|now| matches!(now, HeosPlayerStatus::Failed(_)))
+                .await;
+            let error = avr.heos_start_error().is_some();
+            (Instant::now(), avr.heos_next_try(), error)
+        })
+    };
+    let mut started = avr.start_with(options()).await.unwrap();
+    assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
+    let (failed_at, next, error) = watcher.await.unwrap();
+    let next = next.expect("the next try");
+    assert!(next <= failed_at + WAITS[0], "{next:?}, {failed_at:?}");
+    assert!(error);
+    // The next try fails too and gives a new next try.
+    wait_until("the second try", || {
+        avr.heos_next_try().is_some_and(|later| later > next)
+    })
+    .await;
+    let heos = Fake::start_on(&format!("127.0.0.1:{port}"), player_here).await;
+    status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
+    assert_eq!(avr.heos_next_try(), None);
+    assert!(avr.heos_start_error().is_none());
+    // Two connections: commands and events.
+    assert_eq!(heos.connections(), 2);
+}
+
+#[tokio::test]
+async fn a_disconnect_stops_the_tries_of_the_start() {
+    const WAITS: &[Duration] = &[Duration::from_millis(100)];
+    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let mut status = avr.watch_heos_status();
+    let mut started = avr.start_with(options()).await.unwrap();
+    assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
+    status_failed(&mut status).await;
+    avr.heos_disconnect().await;
+    assert_eq!(avr.heos_next_try(), None);
+    assert_eq!(*status.borrow_and_update(), HeosPlayerStatus::Disconnected);
+    // Time for more tries that must not come.
+    tokio::time::sleep(WAITS[0] * 3).await;
+    assert!(!status.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn a_start_while_the_start_waits_to_try_again_does_not_connect() {
+    // Longer than the test.
+    const WAITS: &[Duration] = &[Duration::from_secs(600)];
+    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let mut status = avr.watch_heos_status();
+    let mut started = avr.start_with(options()).await.unwrap();
+    assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
+    status_failed(&mut status).await;
+    let next = avr.heos_next_try().expect("the next try");
+    drop(started);
+    let mut again = avr.start_with(options()).await.unwrap();
+    assert_eq!(again.basic_synced().await.heos, HeosStart::AlreadyRunning);
+    assert_eq!(avr.heos_next_try(), Some(next));
+    assert!(matches!(
+        *status.borrow_and_update(),
+        HeosPlayerStatus::Failed(_)
+    ));
+}
+
+#[tokio::test]
+async fn a_connect_while_the_start_waits_ends_the_tries() {
+    // Longer than a refusal on Windows, so the connect runs in the wait.
+    const WAITS: &[Duration] = &[Duration::from_secs(5)];
+    let port = free_port();
+    let (avr, _http) = avr_retrying(port, retry_after(WAITS)).await;
+    let mut status = avr.watch_heos_status();
+    let mut started = avr.start_with(options()).await.unwrap();
+    assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
+    status_failed(&mut status).await;
+    assert!(avr.heos_next_try().is_some());
+    let heos = Fake::start_on(&format!("127.0.0.1:{port}"), player_here).await;
+    avr.heos_connect().await.unwrap();
+    status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
+    assert_eq!(avr.heos_next_try(), None);
+    assert_eq!(heos.connections(), 2);
+    // The tries ended: after a shutdown, a new start opens HEOS.
+    avr.heos().unwrap().client().unwrap().shutdown();
+    status_is(&mut status, HeosPlayerStatus::Disconnected).await;
+    let mut again = avr.start_with(options()).await.unwrap();
+    assert_eq!(again.basic_synced().await.heos, HeosStart::Started);
+    status_is(&mut status, HeosPlayerStatus::Ready(PID)).await;
+    assert_eq!(heos.connections(), 4);
+}
+
+#[tokio::test]
+async fn a_failed_connect_while_the_start_waits_keeps_the_tries() {
+    // Longer than a refusal on Windows, so the connect runs in the wait.
+    const WAITS: &[Duration] = &[Duration::from_secs(5)];
+    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let mut status = avr.watch_heos_status();
+    let mut started = avr.start_with(options()).await.unwrap();
+    assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
+    status_failed(&mut status).await;
+    let next = avr.heos_next_try().expect("the next try");
+    avr.heos_connect().await.unwrap_err();
+    assert!(matches!(
+        *status.borrow_and_update(),
+        HeosPlayerStatus::Failed(_)
+    ));
+    // The error of the connect goes to the caller, the tries go on.
+    assert!(avr.heos_start_error().is_none());
+    assert_eq!(avr.heos_next_try(), Some(next));
+}
+
+#[tokio::test]
+async fn dropping_the_avr_stops_the_tries_of_the_start() {
+    const WAITS: &[Duration] = &[Duration::from_millis(100)];
+    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let mut status = avr.watch_heos_status();
+    let mut started = avr.start_with(options()).await.unwrap();
+    assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
+    status_failed(&mut status).await;
+    let weak = Arc::downgrade(&avr);
+    drop(started);
+    drop(avr);
+    // The tries do not keep the `Avr`.
+    assert!(weak.upgrade().is_none());
+    // The task of the start drops the link when it ends after the abort.
+    status_is(&mut status, HeosPlayerStatus::Disconnected).await;
+    // The link is gone, so no task can try again.
+    let gone = tokio::time::timeout(WAIT_LIMIT, status.changed()).await;
+    assert!(matches!(gone, Ok(Err(_))), "{gone:?}");
+}
+
+#[tokio::test]
+async fn a_failed_connect_does_not_try_again() {
+    const WAITS: &[Duration] = &[Duration::from_millis(100)];
+    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let mut status = avr.watch_heos_status();
+    avr.heos_connect().await.unwrap_err();
+    assert!(matches!(
+        *status.borrow_and_update(),
+        HeosPlayerStatus::Failed(_)
+    ));
+    assert_eq!(avr.heos_next_try(), None);
+    // Time for a try that must not come.
+    tokio::time::sleep(WAITS[0] * 3).await;
+    assert!(!status.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn a_start_without_retry_does_not_try_again() {
+    let http = avr_x_receiver().await;
+    let avr = Arc::new(
+        fake_builder(&http, ReceiverType::AvrX)
+            .heos_config(refusing_heos())
+            .heos_retry(None)
+            .connect()
+            .await
+            .unwrap(),
+    );
+    let mut status = avr.watch_heos_status();
+    let mut started = avr.start_with(options()).await.unwrap();
+    assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
+    status_failed(&mut status).await;
+    assert_eq!(avr.heos_next_try(), None);
+    status.borrow_and_update();
+    // Time for a try that must not come: the first wait of the default.
+    tokio::time::sleep(HeosRetry::default().waits[0] * 2).await;
+    assert!(!status.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn invalid_retry_settings_are_refused_by_the_builder() {
+    const ZERO_WAIT: &[Duration] = &[Duration::from_secs(1), Duration::ZERO];
+    let http = avr_x_receiver().await;
+    let mut empty = HeosRetry::default();
+    empty.waits = &[];
+    let mut zero_wait = HeosRetry::default();
+    zero_wait.waits = ZERO_WAIT;
+    let mut zero_interval = HeosRetry::default();
+    zero_interval.fast_interval = Duration::ZERO;
+    let cases = [
+        (empty, ConfigRule::HeosRetryNoWaits),
+        (zero_wait, ConfigRule::HeosRetryZeroTime),
+        (zero_interval, ConfigRule::HeosRetryZeroTime),
+    ];
+    for (retry, rule) in cases {
+        let error = fake_builder(&http, ReceiverType::AvrX)
+            .heos_retry(Some(retry))
+            .connect()
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidConfig(found) if found == rule),
+            "{error:?}"
+        );
+    }
+    assert_no_requests(&http);
+    // No fast tries is valid.
+    let mut no_fast = HeosRetry::default();
+    no_fast.fast_window = Duration::ZERO;
+    assert!(no_fast.check().is_ok());
 }
 
 #[tokio::test]

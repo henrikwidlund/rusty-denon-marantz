@@ -96,8 +96,10 @@ impl StartOptions {
 
     /// Opens the HEOS connection, as [`Avr::heos_connect`] does, if
     /// [`Info::has_heos`] is true. It runs in the background: neither the
-    /// start nor its waits wait for it. See [`Avr::watch_heos_status`] and
-    /// [`Avr::heos_start_error`]. The default is on.
+    /// start nor its waits wait for it. If the connect fails, the start tries
+    /// again, see [`AvrBuilder::heos_retry`](crate::AvrBuilder::heos_retry).
+    /// See [`Avr::watch_heos_status`] and [`Avr::heos_start_error`]. The
+    /// default is on.
     #[cfg(feature = "heos")]
     #[must_use]
     pub const fn heos(mut self, on: bool) -> Self {
@@ -158,13 +160,16 @@ pub enum HeosStart {
     Disabled,
     /// The receiver has no HEOS, see [`Info::has_heos`].
     NotSupported,
-    /// The start opens the connection in the background. See
-    /// `Avr::watch_heos_status` for the result and `Avr::heos_start_error`
-    /// for the error of a failed connect.
+    /// The start opens the connection in the background, and tries again
+    /// after a failed connect (`HeosRetry`) unless `AvrBuilder::heos_retry`
+    /// turned that off. See `Avr::watch_heos_status` for
+    /// the result and `Avr::heos_start_error` for the error of a failed
+    /// connect.
     Started,
     /// A connection was already open or being opened, for example by
-    /// `Avr::heos_connect`. It is also reported while `Avr::heos_disconnect`
-    /// runs: the start does not open HEOS then.
+    /// `Avr::heos_connect`, or an earlier start still tries to open it. It is
+    /// also reported while `Avr::heos_disconnect` runs: the start does not
+    /// open HEOS then.
     AlreadyRunning,
     /// The start was stopped before it finished, so this is not known. It
     /// happens after [`Started::stop`] before the report, or when the
@@ -371,9 +376,10 @@ impl Started {
     }
 
     /// Stops the start and the read of the slow settings, also when they
-    /// wait for an answer. It does not close telnet or HEOS, and does not
-    /// stop other calls on the receiver. A report that the task made before
-    /// the stop is kept, otherwise the report has [`Error::Stopped`].
+    /// wait for an answer. It does not close telnet or HEOS, does not stop
+    /// the HEOS tries of the start, and does not stop other calls on the
+    /// receiver. A report that the task made before the stop is kept,
+    /// otherwise the report has [`Error::Stopped`].
     ///
     /// The task ends at its next await, not in this call. If the task had
     /// not made the report yet, a new start of the same receiver gives

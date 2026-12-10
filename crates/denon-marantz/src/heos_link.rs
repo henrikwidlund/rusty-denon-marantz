@@ -4,6 +4,7 @@
 use std::net::IpAddr;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
 use denon_marantz_heos::{
     BrowseItem, Change, Command, Controls, Heos, HeosConfig, HeosStatus, NowPlaying, Page,
@@ -14,9 +15,10 @@ use denon_marantz_shared::task::set_if_changed;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{OwnedMutexGuard, broadcast, watch};
 use tokio::task::{AbortHandle, JoinHandle};
+use tokio::time::Instant;
 use tracing::{Instrument, Span};
 
-use crate::error::Error;
+use crate::error::{ConfigRule, Error};
 use crate::ids::same_serial;
 use crate::{PlayingKind, State, Zone};
 
@@ -37,11 +39,148 @@ pub enum HeosPlayerStatus {
     WaitingForPlayer,
     /// The player of the receiver, see [`Avr::heos`](crate::Avr::heos).
     Ready(PlayerId),
-    /// The first connection failed. Nothing keeps trying. The error is in
-    /// [`Avr::heos_start_error`](crate::Avr::heos_start_error) if the start
-    /// opened HEOS, else [`Avr::heos_connect`](crate::Avr::heos_connect)
-    /// returned it.
+    /// The first connection failed. If the start opened HEOS, the error is in
+    /// [`Avr::heos_start_error`](crate::Avr::heos_start_error), and the start
+    /// tries again with [`HeosRetry`], unless
+    /// [`AvrBuilder::heos_retry`](crate::AvrBuilder::heos_retry) turned that
+    /// off: [`Avr::heos_next_try`](crate::Avr::heos_next_try) gives the time
+    /// of the next try. Else [`Avr::heos_connect`](crate::Avr::heos_connect)
+    /// returned the error. It does not try again, but a start that waits
+    /// for its next try still tries then.
     Failed(HeosFailure),
+}
+
+/// The waits of [`HeosRetry::default`].
+const RETRY_WAITS: &[Duration] = &[
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
+
+/// How the start opens HEOS again after the connect failed, see
+/// [`AvrBuilder::heos_retry`](crate::AvrBuilder::heos_retry).
+///
+/// The start tries until a connect works, until another connect opened
+/// HEOS, or until [`Avr::heos_disconnect`](crate::Avr::heos_disconnect) or
+/// the drop of the `Avr`. After a connect, the HEOS client connects again
+/// by itself.
+///
+/// Start from `HeosRetry::default()` and set the fields you need:
+///
+/// ```
+/// use std::time::Duration;
+/// use denon_marantz::HeosRetry;
+///
+/// let mut retry = HeosRetry::default();
+/// retry.fast_window = Duration::ZERO;
+/// assert!(retry.check().is_ok());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HeosRetry {
+    /// Waits before the next connect after a failure: the first wait after
+    /// the first failure, the second wait after the second failure, and so
+    /// on. The last wait repeats. Fast tries (see
+    /// [`HeosRetry::fast_window`]) do not count. Default: 1, 2, 5, 10 and
+    /// 30 seconds. Must not be empty, and each wait must be above 0.
+    pub waits: &'static [Duration],
+    /// Wait before the next connect after a fast try. Default: 50 ms. Must be
+    /// above 0.
+    pub fast_interval: Duration,
+    /// Right after the start, for example after the receiver woke up, the
+    /// network is often not ready. During this time after the start, a
+    /// connect that fails with [`HeosFailure::Unreachable`] or
+    /// [`HeosFailure::NotResolved`] is a fast try: the next connect comes
+    /// after [`HeosRetry::fast_interval`]. Fast tries log at debug level.
+    /// The first other failure logs a warning, the later ones log at debug
+    /// level. Default: 3 seconds. [`Duration::ZERO`] turns fast tries off.
+    pub fast_window: Duration,
+}
+
+impl Default for HeosRetry {
+    fn default() -> Self {
+        Self {
+            waits: RETRY_WAITS,
+            fast_interval: Duration::from_millis(50),
+            fast_window: Duration::from_secs(3),
+        }
+    }
+}
+
+impl HeosRetry {
+    /// Checks the settings. [`AvrBuilder::connect`](crate::AvrBuilder::connect)
+    /// does this too.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidConfig`] with [`ConfigRule::HeosRetryNoWaits`] if
+    /// `waits` is empty, and with [`ConfigRule::HeosRetryZeroTime`] if a
+    /// wait or `fast_interval` is 0.
+    pub fn check(&self) -> Result<(), Error> {
+        if self.waits.is_empty() {
+            return Err(Error::InvalidConfig(ConfigRule::HeosRetryNoWaits));
+        }
+        if self.fast_interval.is_zero() || self.waits.iter().any(Duration::is_zero) {
+            return Err(Error::InvalidConfig(ConfigRule::HeosRetryZeroTime));
+        }
+        Ok(())
+    }
+}
+
+/// Far in the future, for a time that does not fit in an [`Instant`].
+const FAR: Duration = Duration::from_hours(30 * 365 * 24);
+
+/// `now` plus `wait`, or plus [`FAR`] if that does not fit.
+fn later(now: Instant, wait: Duration) -> Instant {
+    now.checked_add(wait).unwrap_or_else(|| now + FAR)
+}
+
+/// The tries of the start after failed connects, see [`HeosRetry`].
+#[derive(Debug)]
+struct Retries {
+    retry: HeosRetry,
+    /// The end of the fast tries.
+    fast_until: Instant,
+    /// Selects the wait in [`HeosRetry::waits`]. Fast tries do not count.
+    attempt: usize,
+    /// The warning for a failure that is not a fast try was logged.
+    warned: bool,
+}
+
+impl Retries {
+    /// The fast tries end [`HeosRetry::fast_window`] after now.
+    fn new(retry: HeosRetry) -> Self {
+        Self {
+            retry,
+            fast_until: later(Instant::now(), retry.fast_window),
+            attempt: 0,
+            warned: false,
+        }
+    }
+
+    /// The time of the next connect after `failure`. Logs `error`.
+    fn next(&mut self, failure: HeosFailure, error: &Error) -> Instant {
+        let now = Instant::now();
+        let fast = self.retry.fast_interval;
+        if matches!(failure, HeosFailure::Unreachable | HeosFailure::NotResolved)
+            && later(now, fast) < self.fast_until
+        {
+            tracing::debug!(%error, "HEOS connect failed, fast try again");
+            return later(now, fast);
+        }
+        let waits = self.retry.waits;
+        let wait = waits[self.attempt.min(waits.len() - 1)];
+        self.attempt = self.attempt.saturating_add(1);
+        if self.warned {
+            tracing::debug!(%error, ?wait, "HEOS connect failed, trying again");
+        } else {
+            self.warned = true;
+            tracing::warn!(%error, ?wait, "HEOS connect failed, trying again");
+        }
+        later(now, wait)
+    }
 }
 
 /// Why the first HEOS connection failed.
@@ -466,6 +605,8 @@ pub(crate) struct HeosLink {
     /// does not match.
     serial: Option<String>,
     config: HeosConfig,
+    /// See [`HeosOwner::connect_in_background`]. `None` does not try again.
+    retry: Option<HeosRetry>,
     supported: bool,
     status: Arc<watch::Sender<HeosPlayerStatus>>,
     /// The changes of all connections, see `Avr::heos_changes`.
@@ -475,6 +616,9 @@ pub(crate) struct HeosLink {
     running: Mutex<Option<Running>>,
     /// The error of the last connect that the start ran in the background.
     start_error: Mutex<Option<Arc<Error>>>,
+    /// The time of the next try of the start, see
+    /// [`HeosOwner::connect_in_background`].
+    next_try: Mutex<Option<Instant>>,
     /// Span of the connection and task logs.
     span: Span,
 }
@@ -501,6 +645,7 @@ impl HeosLink {
         host: String,
         serial: Option<String>,
         config: HeosConfig,
+        retry: Option<HeosRetry>,
         supported: bool,
         span: Span,
     ) -> Self {
@@ -513,12 +658,14 @@ impl HeosLink {
             host,
             serial,
             config,
+            retry,
             supported,
             status: Arc::new(watch::Sender::new(first)),
             changes: broadcast::Sender::new(CHANGE_CAPACITY),
             gate: Arc::new(tokio::sync::Mutex::new(())),
             running: Mutex::new(None),
             start_error: Mutex::new(None),
+            next_try: Mutex::new(None),
             span,
         }
     }
@@ -531,25 +678,31 @@ impl HeosLink {
             .clone()
     }
 
+    fn lock_next_try(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
+        self.next_try.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Opens the connection and starts the task that finds the player.
     /// Returns false if a connection is open already. A connection whose task
     /// ended counts as closed.
     pub(crate) async fn connect(&self) -> Result<bool, Error> {
         let gate = Arc::clone(&self.gate).lock_owned().await;
-        self.open(gate, |error| error)
+        self.open(gate, |error, _| error)
             .instrument(self.span.clone())
             .await
     }
 
     /// As [`HeosLink::connect`], with `gate` held. `failed` takes the error
-    /// before the status says that the connect failed.
+    /// and the kind of the failure before the status says that the connect
+    /// failed. The kind is `None` if the receiver has no HEOS: the status
+    /// does not change then.
     async fn open<E>(
         &self,
         _gate: OwnedMutexGuard<()>,
-        failed: impl FnOnce(Error) -> E,
+        failed: impl FnOnce(Error, Option<HeosFailure>) -> E,
     ) -> Result<bool, E> {
         if !self.supported {
-            return Err(failed(Error::HeosNotSupported));
+            return Err(failed(Error::HeosNotSupported, None));
         }
         let dead = {
             let mut running = self.lock();
@@ -585,7 +738,7 @@ impl HeosLink {
         let (addresses, heos) = match opened {
             Ok(opened) => opened,
             Err((failure, error)) => {
-                let error = failed(error);
+                let error = failed(error, Some(failure));
                 guard.0 = None;
                 set_if_changed(&self.status, HeosPlayerStatus::Failed(failure));
                 return Err(error);
@@ -594,6 +747,8 @@ impl HeosLink {
         // The lock is held until the connection is stored, so that
         // `player` finds it when the status is ready.
         let mut running = self.lock();
+        // Before the watcher can set the status to ready.
+        *self.lock_next_try() = None;
         let watcher = tokio::spawn(
             watch_player(
                 Watched {
@@ -625,6 +780,7 @@ impl HeosLink {
             .start_error
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+        *self.lock_next_try() = None;
         // Before the wait, so the status is right in most cases if this future
         // is dropped. A watcher that runs on another thread can still set it
         // once.
@@ -693,7 +849,7 @@ impl HeosLink {
 }
 
 /// The [`HeosLink`] of an `Avr`. Stops the connect of the start when it is
-/// dropped or when HEOS is closed.
+/// dropped, when HEOS is closed, or when a connect opens HEOS.
 #[derive(Debug)]
 pub(crate) struct HeosOwner {
     link: Arc<HeosLink>,
@@ -710,10 +866,21 @@ impl HeosOwner {
     }
 
     /// Opens the connection in a task, for the start. Returns false if a
-    /// connection is open or being opened already. A failure is kept for
-    /// [`HeosLink::start_error`]. The task does not keep the `Avr`.
+    /// connection is open or being opened already, or the task of an earlier
+    /// start still runs. A failure is kept for [`HeosLink::start_error`].
+    /// With [`HeosRetry`], the task then sets [`HeosOwner::next_try`] before
+    /// the status says that the connect failed, waits until that time and
+    /// connects again. It ends when a connect works or finds an open
+    /// connection. [`HeosOwner::connect`] stops it when it opens HEOS. The
+    /// task does not keep the `Avr`.
     pub(crate) fn connect_in_background(&self) -> bool {
-        // The task keeps the gate, so that a disconnect cannot run before it.
+        // Held until the handle is stored, so that `disconnect` finds it.
+        let mut start_task = self.start_task();
+        if start_task.as_ref().is_some_and(|task| !task.is_finished()) {
+            return false;
+        }
+        // Each try keeps the gate, so that a disconnect cannot run during it.
+        // The waits between the tries do not keep it.
         let Ok(gate) = Arc::clone(&self.link.gate).try_lock_owned() else {
             return false;
         };
@@ -727,25 +894,66 @@ impl HeosOwner {
         // again.
         set_if_changed(&self.link.status, HeosPlayerStatus::Connecting);
         let link = Arc::clone(&self.link);
-        // Held until the handle is stored, so that `disconnect` finds it.
-        let mut start_task = self.start_task();
         let span = link.span.clone();
+        // A task that was stopped during its try can have set it.
+        *link.lock_next_try() = None;
+        let mut retries = link.retry.map(Retries::new);
         let task = tokio::spawn(
             async move {
-                // The error is kept before the status says that it failed.
-                let _ = link
-                    .open(gate, |error| {
-                        *link
-                            .start_error
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(error));
-                    })
-                    .await;
+                let mut gate = Some(gate);
+                loop {
+                    let gate = match gate.take() {
+                        Some(gate) => gate,
+                        None => Arc::clone(&link.gate).lock_owned().await,
+                    };
+                    *link.lock_next_try() = None;
+                    // The error and the next try are kept before the status
+                    // says that it failed.
+                    let opened = link
+                        .open(gate, |error, failure| {
+                            let next = failure
+                                .zip(retries.as_mut())
+                                .map(|(failure, retries)| retries.next(failure, &error));
+                            *link
+                                .start_error
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(error));
+                            *link.lock_next_try() = next;
+                            next
+                        })
+                        .await;
+                    let Err(Some(next)) = opened else {
+                        return;
+                    };
+                    tokio::time::sleep_until(next).await;
+                }
             }
             .instrument(span),
         );
         *start_task = Some(task.abort_handle());
         true
+    }
+
+    /// Opens the connection, see [`HeosLink::connect`]. If it opens HEOS,
+    /// it stops the task of the start, which has nothing more to do. The
+    /// task does not hold the gate then: it waits for its next try or for
+    /// the gate. A task that a later start stored is not stopped.
+    pub(crate) async fn connect(&self) -> Result<bool, Error> {
+        let id = self.start_task().as_ref().map(AbortHandle::id);
+        let opened = self.link.connect().await?;
+        if opened {
+            self.stop_start_when(|task| Some(task.id()) == id);
+        }
+        Ok(opened)
+    }
+
+    /// The time of the next try of the start, while its task runs.
+    pub(crate) fn next_try(&self) -> Option<Instant> {
+        let task = self.start_task();
+        if task.as_ref().is_none_or(AbortHandle::is_finished) {
+            return None;
+        }
+        *self.link.lock_next_try()
     }
 
     /// Stops the connect of the start, then closes the connection.
@@ -754,11 +962,25 @@ impl HeosOwner {
         self.link.close().await;
     }
 
+    /// Stops the task of the start. Its next try is cleared too.
     fn stop_start(&self) {
-        let task = self.start_task().take();
+        self.stop_start_when(|_| true);
+    }
+
+    /// As [`HeosOwner::stop_start`], if there is a task and `stop` is true
+    /// for it.
+    fn stop_start_when(&self, stop: impl FnOnce(&AbortHandle) -> bool) {
+        let task = {
+            let mut start_task = self.start_task();
+            if !start_task.as_ref().is_some_and(stop) {
+                return;
+            }
+            start_task.take()
+        };
         if let Some(task) = task {
             task.abort();
         }
+        *self.link.lock_next_try() = None;
     }
 
     fn start_task(&self) -> std::sync::MutexGuard<'_, Option<AbortHandle>> {
@@ -988,6 +1210,63 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn only_a_network_that_is_not_ready_is_tried_again_soon() {
+        // Each wait is different.
+        const WAITS: &[Duration] = &[
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+            Duration::from_secs(3),
+        ];
+        let retry = HeosRetry {
+            waits: WAITS,
+            fast_interval: Duration::from_millis(50),
+            fast_window: Duration::from_secs(3),
+        };
+        let error = Error::HeosNotSupported;
+        let mut retries = Retries::new(retry);
+        let after = |retries: &mut Retries, failure| retries.next(failure, &error) - Instant::now();
+        for failure in [HeosFailure::Unreachable, HeosFailure::NotResolved] {
+            assert_eq!(after(&mut retries, failure), retry.fast_interval);
+        }
+        assert_eq!((retries.attempt, retries.warned), (0, false));
+        assert_eq!(after(&mut retries, HeosFailure::Refused), WAITS[0]);
+        assert_eq!((retries.attempt, retries.warned), (1, true));
+        // A fast try must come before the end of the window.
+        tokio::time::advance(retry.fast_window.saturating_sub(retry.fast_interval)).await;
+        assert_eq!(after(&mut retries, HeosFailure::Unreachable), WAITS[1]);
+        assert_eq!(after(&mut retries, HeosFailure::NotResolved), WAITS[2]);
+        // The last wait repeats.
+        for failure in [HeosFailure::Timeout, HeosFailure::Other] {
+            assert_eq!(after(&mut retries, failure), WAITS[2]);
+        }
+        assert_eq!(retries.attempt, 5);
+        // A wait that does not fit in an `Instant` gives a far time.
+        let mut far = Retries::new(HeosRetry {
+            waits: &[Duration::MAX],
+            fast_interval: Duration::MAX,
+            fast_window: Duration::MAX,
+        });
+        assert_eq!(after(&mut far, HeosFailure::Unreachable), FAR);
+        assert_eq!(after(&mut far, HeosFailure::Refused), FAR);
+        // No window: no fast try.
+        let mut slow = Retries::new(HeosRetry {
+            fast_window: Duration::ZERO,
+            ..retry
+        });
+        assert_eq!(after(&mut slow, HeosFailure::Unreachable), WAITS[0]);
+    }
+
+    #[test]
+    fn the_default_retry_has_the_waits_of_the_rule() {
+        let retry = HeosRetry::default();
+        let secs: Vec<u64> = retry.waits.iter().map(Duration::as_secs).collect();
+        assert_eq!(secs, [1, 2, 5, 10, 30]);
+        assert_eq!(retry.fast_interval, Duration::from_millis(50));
+        assert_eq!(retry.fast_window, Duration::from_secs(3));
+        assert!(retry.check().is_ok());
+    }
+
     #[tokio::test]
     async fn a_mapped_ipv6_host_is_used_as_ipv4() {
         let link = |host: &str| {
@@ -995,6 +1274,7 @@ mod tests {
                 host.to_owned(),
                 None,
                 HeosConfig::default(),
+                None,
                 true,
                 Span::none(),
             )

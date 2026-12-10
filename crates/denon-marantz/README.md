@@ -542,7 +542,15 @@ With the `heos` feature, `Avr` opens HEOS too:
 - The start opens it in the background on receivers with HEOS
   (`Info::has_heos`). Neither the start nor its waits wait for it.
 - If the first connect fails, the status is `HeosPlayerStatus::Failed` with
-  the reason, and `Avr::heos_start_error` has the error.
+  the reason, and `Avr::heos_start_error` has the error. The start then tries
+  again after 1, 2, 5, 10 and 30 seconds, and then every 30 seconds, until a
+  connect works, `Avr::heos_connect` opens HEOS, `Avr::heos_disconnect` runs
+  or the `Avr` is dropped. In the first 3 seconds after the start, a receiver
+  that is not reachable or a host name that is not resolved is tried again
+  every 50 ms: the network is often not ready right after a wake-up.
+  `Avr::heos_next_try` gives the time of the next try. `AvrBuilder::heos_retry`
+  changes the waits or turns the tries off. A failed `Avr::heos_connect` does
+  not try again.
 - `StartOptions::heos(false)` turns off the HEOS start. `Avr::heos_connect`
   opens HEOS later, and `Avr::heos_disconnect` closes it.
 - `Avr::watch_heos_status` says when the player of the receiver is found by
@@ -847,9 +855,9 @@ how some parts work inside.
 
 ### Connection settings
 
-`TelnetConfig`, `HttpConfig`, `Adaptive`, `FollowUpRead`, `HeosConfig` and
-`DiscoveryConfig` can get new fields in later versions. Start from
-`Default::default()` and set the fields you need:
+`TelnetConfig`, `HttpConfig`, `Adaptive`, `FollowUpRead`, `HeosConfig`,
+`HeosRetry` and `DiscoveryConfig` can get new fields in later versions.
+Start from `Default::default()` and set the fields you need:
 
 ```rust,no_run
 use std::time::Duration;

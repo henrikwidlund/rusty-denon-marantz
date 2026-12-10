@@ -177,7 +177,9 @@ never answer these queries.
 Telnet and HEOS connect again by themselves after a lost connection. The wait
 grows after each failed try (`reconnect_min` to `reconnect_max` in
 `TelnetConfig` and `HeosConfig`). A lost connection is dropped at once,
-without `tcp::close`.
+without `tcp::close`. A failed first HEOS connect of the start is tried again
+by the start task (`HeosRetry`). During each wait, `Avr::heos_connect` and
+`Avr::heos_disconnect` do not wait for it.
 
 A stop closes the connection with `tcp::close`: it shuts down the write side
 and reads until the receiver closes its side, for at most `CLOSE_LIMIT` (1 s).

@@ -94,6 +94,12 @@ pub enum ConfigRule {
     /// A rule of the HEOS settings.
     #[cfg(feature = "heos")]
     Heos(denon_marantz_heos::ConfigRule),
+    /// `HeosRetry`: the list of waits is empty.
+    #[cfg(feature = "heos")]
+    HeosRetryNoWaits,
+    /// `HeosRetry`: a wait or `fast_interval` is 0.
+    #[cfg(feature = "heos")]
+    HeosRetryZeroTime,
 }
 
 impl ConfigRule {
@@ -128,6 +134,10 @@ impl ConfigRule {
             Self::NoWebInterfacePorts => "the list of web interface ports must not be empty",
             #[cfg(feature = "heos")]
             Self::Heos(rule) => rule.as_str(),
+            #[cfg(feature = "heos")]
+            Self::HeosRetryNoWaits => "the list of HEOS retry waits must not be empty",
+            #[cfg(feature = "heos")]
+            Self::HeosRetryZeroTime => "HEOS retry waits and fast_interval must be above 0",
         }
     }
 }
@@ -784,6 +794,16 @@ mod tests {
         assert_eq!(
             ConfigRule::Heos(denon_marantz_heos::ConfigRule::ReconnectMinAboveMax).to_string(),
             "reconnect_min must not be above reconnect_max"
+        );
+        #[cfg(feature = "heos")]
+        assert_eq!(
+            ConfigRule::HeosRetryZeroTime.to_string(),
+            "HEOS retry waits and fast_interval must be above 0"
+        );
+        #[cfg(feature = "heos")]
+        assert_eq!(
+            ConfigRule::HeosRetryNoWaits.to_string(),
+            "the list of HEOS retry waits must not be empty"
         );
     }
 

@@ -1014,14 +1014,14 @@ pub(crate) async fn refused_ports_builder(fake: &Fake, missing: MissingSources) 
 
 /// The settings for an `Avr` at the local address, with
 /// [`test_http_config`]. HEOS fails fast, see [`no_heos`], so that a start
-/// does not connect to the default HEOS port. The web interface probe tries
-/// [`CLOSED_PORT`] only.
+/// does not connect to the default HEOS port, and the start does not try
+/// HEOS again. The web interface probe tries [`CLOSED_PORT`] only.
 pub(crate) fn local_builder() -> AvrBuilder {
     let builder = Avr::builder("127.0.0.1")
         .http_config(test_http_config())
         .web_interface_probe_ports(&[CLOSED_PORT]);
     #[cfg(feature = "heos")]
-    let builder = builder.heos_config(no_heos());
+    let builder = builder.heos_config(no_heos()).heos_retry(None);
     builder
 }
 

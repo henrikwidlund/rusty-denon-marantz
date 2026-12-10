@@ -39,7 +39,7 @@ use crate::device_control::{DeviceControl, ResetKeys};
 use crate::dirac::Dirac;
 use crate::error::Error;
 #[cfg(feature = "heos")]
-use crate::heos_link::{HeosLink, HeosOwner, HeosPlayer, HeosPlayerStatus};
+use crate::heos_link::{HeosLink, HeosOwner, HeosPlayer, HeosPlayerStatus, HeosRetry};
 use crate::http::{HttpClient, HttpConfig};
 use crate::identify::{Identified, TypeProof, identify, identify_on};
 use crate::ids::{MacAddress, ReceiverIds, StableId, non_blank};
@@ -1181,6 +1181,8 @@ pub struct AvrBuilder {
     telnet: TelnetConfig,
     #[cfg(feature = "heos")]
     heos: denon_marantz_heos::HeosConfig,
+    #[cfg(feature = "heos")]
+    heos_retry: Option<HeosRetry>,
 }
 
 /// A receiver that is read over HTTP.
@@ -1369,6 +1371,8 @@ impl Avr {
             telnet: TelnetConfig::default(),
             #[cfg(feature = "heos")]
             heos: denon_marantz_heos::HeosConfig::default(),
+            #[cfg(feature = "heos")]
+            heos_retry: Some(HeosRetry::default()),
         }
     }
 
@@ -2262,16 +2266,19 @@ impl Avr {
     /// HEOS player of the receiver: see [`Avr::heos`]. Volume and mute stay on
     /// telnet and HTTP. If the connection is lost, a task connects again.
     /// Does nothing while the connection is open. Waits for a connect that
-    /// runs, also the one of the start. Dropping the `Avr` closes it. After a
-    /// shutdown through a kept [`HeosPlayer::client`], it opens a new one.
+    /// runs, also a try of the start, but not for the wait of the start
+    /// before its next try. A connect that opens HEOS ends the tries of the
+    /// start. Dropping the `Avr` closes it. After a shutdown through a kept
+    /// [`HeosPlayer::client`], it opens a new one.
     ///
     /// # Errors
     ///
     /// [`Error::HeosNotSupported`] if [`Info::has_heos`] is false. If the
     /// first connection fails, [`Error::Heos`], or [`Error::Network`] or
     /// [`Error::Timeout`] if the host name could not be resolved, and the
-    /// status is [`HeosPlayerStatus::Failed`]. Nothing keeps trying then. The
-    /// resolve and the connect each get
+    /// status is [`HeosPlayerStatus::Failed`]. This call does not try again,
+    /// but a start that tries again (see [`Avr::heos_next_try`]) keeps
+    /// trying. The resolve and the connect each get
     /// [`HeosConfig::connect_timeout`](denon_marantz_heos::HeosConfig::connect_timeout).
     #[cfg(feature = "heos")]
     pub async fn heos_connect(&self) -> Result<(), Error> {
@@ -2289,9 +2296,25 @@ impl Avr {
         self.heos.start_error()
     }
 
+    /// The time of the next HEOS connect of the start, while it waits for it
+    /// after a failed connect (see [`AvrBuilder::heos_retry`]). It is set
+    /// before the status becomes [`HeosPlayerStatus::Failed`], so read it when
+    /// the status changes. `None` while a try of the start runs, after a
+    /// connect worked, after [`Avr::heos_disconnect`], and if the start does
+    /// not try again. An [`Avr::heos_connect`] during the wait does not
+    /// change it unless it works. A dropped [`Avr::heos_connect`] sets the
+    /// status to [`HeosPlayerStatus::Disconnected`], and the start still
+    /// tries. The time can be in the past when the try waits for a connect
+    /// that runs.
+    #[cfg(feature = "heos")]
+    #[must_use]
+    pub fn heos_next_try(&self) -> Option<tokio::time::Instant> {
+        self.heos.next_try()
+    }
+
     /// Closes the HEOS connection, also for a client from
-    /// [`HeosPlayer::client`] that is kept. Stops a connect that the start
-    /// runs in the background. Waits up to one second for the receiver to
+    /// [`HeosPlayer::client`] that is kept. Stops the connect and the tries
+    /// of the start. Waits up to one second for the receiver to
     /// close its side, so that it does not lose the last command. With a kept
     /// client, the connection closes in the background and this does not
     /// wait.
@@ -3589,6 +3612,18 @@ impl AvrBuilder {
         self
     }
 
+    /// How the start opens HEOS again after the connect failed, see
+    /// [`StartOptions::heos`](crate::StartOptions::heos). `None` does not try
+    /// again. The default is [`HeosRetry::default`]. A failed
+    /// [`Avr::heos_connect`] does not try again. [`AvrBuilder::connect`]
+    /// checks the settings, see [`HeosRetry::check`].
+    #[cfg(feature = "heos")]
+    #[must_use]
+    pub const fn heos_retry(mut self, retry: Option<HeosRetry>) -> Self {
+        self.heos_retry = retry;
+        self
+    }
+
     /// Identifies the receiver and reads what it tells about itself. With
     /// [`AvrBuilder::known`], it uses the values given there and sends no
     /// request.
@@ -3598,12 +3633,13 @@ impl AvrBuilder {
     /// # Errors
     ///
     /// Returns an error if the receiver cannot be reached, and
-    /// [`Error::InvalidConfig`] if the telnet, HTTP, HEOS or follow-up read
-    /// settings are not valid, if the list of [`AvrBuilder::probes`] is
-    /// empty, or if the web interface port uses HTTPS and the `https` feature
-    /// is off. A missing or unusable device description is
-    /// not an error: the brand is then the one from the device information,
-    /// [`AvrBuilder::brand`] or [`Brand::Denon`], and the model is not known.
+    /// [`Error::InvalidConfig`] if the telnet, HTTP, HEOS, HEOS retry or
+    /// follow-up read settings are not valid, if the list of
+    /// [`AvrBuilder::probes`] is empty, or if the web interface port uses
+    /// HTTPS and the `https` feature is off. A missing or unusable device
+    /// description is not an error: the brand is then the one from the
+    /// device information, [`AvrBuilder::brand`] or [`Brand::Denon`], and the
+    /// model is not known.
     pub async fn connect(self) -> Result<Avr, Error> {
         let span = crate::log::session(&self.host);
         self.connect_in(span.clone()).instrument(span).await
@@ -3634,6 +3670,10 @@ impl AvrBuilder {
             }
             other => Error::Heos(other),
         })?;
+        #[cfg(feature = "heos")]
+        if let Some(retry) = &self.heos_retry {
+            retry.check()?;
+        }
         let priority = Arc::new(Priority::new(self.background_pause));
         if self.known.is_none() && self.missing != MissingSources::default() {
             tracing::debug!(host = %self.host, "missing sources are not used without known values");
@@ -3678,6 +3718,19 @@ impl AvrBuilder {
         info.reported_quick_selects = self.quick_selects.unwrap_or_default();
         tracing::info!(host = %info.host, name = %info.friendly_name, method = ?info.update_method, "connected");
         self.assemble(info, http, priority, web_interface_ports, false)
+    }
+
+    /// The HEOS connection of the receiver of `info`. It logs in `span`.
+    #[cfg(feature = "heos")]
+    fn heos_owner(&self, info: &Info, span: &Span) -> HeosOwner {
+        HeosOwner::new(HeosLink::new(
+            info.host.clone(),
+            info.serial_number.clone(),
+            self.heos,
+            self.heos_retry,
+            info.has_heos(),
+            span.clone(),
+        ))
     }
 
     /// Builds the receiver from what is known about it. `web_interface_ports`
@@ -3748,13 +3801,7 @@ impl AvrBuilder {
             &telnet,
         )?;
         #[cfg(feature = "heos")]
-        let heos = HeosOwner::new(HeosLink::new(
-            info.host.clone(),
-            info.serial_number.clone(),
-            self.heos,
-            info.has_heos(),
-            http.span().clone(),
-        ));
+        let heos = self.heos_owner(&info, http.span());
         let web_interface = WebInterface::new(
             &info.host,
             info.web_interface_port,

@@ -119,6 +119,9 @@ First release, version 0.1.0.
 - `Avr::watch_heos_status` gives the `HeosPlayerStatus`. `Avr::heos` gives
   the `HeosPlayer` for playback, the queue, HEOS Favorites and quick
   selects. `Avr::heos_changes` gives the changes of the players.
+- The start tries HEOS again after a failed connect (`HeosRetry`,
+  `AvrBuilder::heos_retry`). `Avr::heos_next_try` gives the time of the next
+  try.
 - `denon_marantz::heos` is the `denon-marantz-heos` crate.
 
 **Discovery, identification and probes**

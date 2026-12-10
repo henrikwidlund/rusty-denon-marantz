@@ -148,7 +148,7 @@ pub use denon_marantz_proto::{
 };
 pub use error::{ConfigRule, Error, ToneBlocker};
 #[cfg(feature = "heos")]
-pub use heos_link::{HeosFailure, HeosPlayer, HeosPlayerStatus, heos_in_use};
+pub use heos_link::{HeosFailure, HeosPlayer, HeosPlayerStatus, HeosRetry, heos_in_use};
 pub use ids::{InvalidMacAddress, MacAddress, ReceiverIds, StableId};
 #[cfg(feature = "http")]
 pub use pacer::{Adaptive, Pacer, Pacing};
