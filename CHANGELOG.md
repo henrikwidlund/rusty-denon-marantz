@@ -171,6 +171,8 @@ First release, version 0.1.0.
   the types of their fields.
 - Logs with `tracing`. The logs of one `Avr` are in an `avr` span. The full
   message text is in the trace logs only with feature `sensitive-logs`.
+- A warning when two telnet connections in a row get no answer to the
+  keep-alive query and no data in between: the receiver may need a restart.
 
 **Other crates**
 

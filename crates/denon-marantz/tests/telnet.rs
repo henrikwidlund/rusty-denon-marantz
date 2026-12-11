@@ -613,6 +613,58 @@ async fn a_silent_connection_is_replaced() {
     wait_until("the client to close", || telnet.closed_by_client() >= 1).await;
 }
 
+const NO_ANSWER_WARNING: &str = "the receiver does not answer on telnet; it may need a restart";
+
+#[tokio::test]
+async fn two_silent_connections_in_a_row_log_one_warning() {
+    let (logs, _guard) = LogBuffer::capture("denon_marantz=warn");
+    let telnet = FakeTelnet::start().await;
+    telnet.allow_plain_close();
+    let mut config = telnet_config(telnet.port);
+    config.keep_alive = Duration::from_millis(100);
+    let (_avr, _http) = connected(config).await;
+    wait_until("the second connection", || telnet.connections() >= 2).await;
+    assert!(!logs.text().contains(NO_ANSWER_WARNING), "{}", logs.text());
+    // The second silent end logs the warning, the ones after it do not.
+    wait_until("the fourth connection", || telnet.connections() >= 4).await;
+    assert_eq!(
+        logs.text().matches(NO_ANSWER_WARNING).count(),
+        1,
+        "{}",
+        logs.text()
+    );
+}
+
+#[tokio::test]
+async fn data_between_silent_connections_resets_the_warning_count() {
+    let (logs, _guard) = LogBuffer::capture("denon_marantz=warn");
+    let telnet = FakeTelnet::start().await;
+    telnet.allow_plain_close();
+    let mut config = telnet_config(telnet.port);
+    config.keep_alive = Duration::from_millis(100);
+    let (_avr, _http) = connected(config).await;
+    wait_until("the second connection", || telnet.connections() >= 2).await;
+    telnet.send(b"PWON\r");
+    wait_until("the third connection", || telnet.connections() >= 3).await;
+    assert!(!logs.text().contains(NO_ANSWER_WARNING), "{}", logs.text());
+    wait_until("the warning", || logs.text().contains(NO_ANSWER_WARNING)).await;
+}
+
+#[tokio::test]
+async fn a_closed_connection_resets_the_warning_count() {
+    let (logs, _guard) = LogBuffer::capture("denon_marantz=warn");
+    let telnet = FakeTelnet::start().await;
+    telnet.allow_plain_close();
+    let mut config = telnet_config(telnet.port);
+    config.keep_alive = Duration::from_millis(100);
+    let (_avr, _http) = connected(config).await;
+    wait_until("the second connection", || telnet.connections() >= 2).await;
+    telnet.close();
+    wait_until("the fourth connection", || telnet.connections() >= 4).await;
+    assert!(!logs.text().contains(NO_ANSWER_WARNING), "{}", logs.text());
+    wait_until("the warning", || logs.text().contains(NO_ANSWER_WARNING)).await;
+}
+
 #[tokio::test]
 async fn disconnect_stops_the_task() {
     let telnet = FakeTelnet::start().await;

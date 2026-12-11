@@ -668,6 +668,8 @@ from `RUST_LOG`:
 - `RUST_LOG=denon_marantz_heos=debug` does the same for HEOS.
 - `trace` shows each message, and for telnet the state of the open queries
   after each line. The `sensitive-logs` feature adds the full message text.
+- `warn` also shows when two telnet connections in a row get no answer to the
+  keep-alive query and no data in between. The receiver may need a restart.
 
 [Log spans](#log-spans) explains which logs are in which span.
 

@@ -82,7 +82,9 @@ pub struct TelnetConfig {
     /// is gone in about 25 s, before this. While sent data waits for an
     /// acknowledgement, keepalive may not run. On Linux and Android, a send
     /// time limit then finds it in about 25 s. On other systems, this timer
-    /// usually finds it first.
+    /// usually finds it first. When two connections in a row end by this
+    /// timer, with no data in between, a warning is logged: the receiver may
+    /// need a restart.
     pub keep_alive: Duration,
     /// Time to wait before the first try to connect again. It doubles with
     /// each failed try up to [`TelnetConfig::reconnect_max`].
@@ -2307,6 +2309,9 @@ impl Worker {
         _guard: StatusGuard,
     ) {
         let mut stream = Some(first);
+        // Connections in a row that ended with `End::Silent`. Data and other ends
+        // reset it.
+        let mut silent_ends = 0_u32;
         loop {
             let stream = if let Some(stream) = stream.take() {
                 stream
@@ -2323,7 +2328,13 @@ impl Worker {
             tracing::debug!(host = %self.host, "telnet connected");
             let background = self.first.take().unwrap_or_else(|| self.queries().all());
             let end = self
-                .session(stream, background, &mut requests, &mut shutdown)
+                .session(
+                    stream,
+                    background,
+                    &mut requests,
+                    &mut shutdown,
+                    &mut silent_ends,
+                )
                 .await;
             set_if_changed(&self.status, TelnetStatus::Disconnected);
             if matches!(end, End::Shutdown) {
@@ -2331,6 +2342,18 @@ impl Worker {
             }
             // Other tools read this text. Keep it as it is.
             tracing::debug!(host = %self.host, reason = %end, "telnet connection lost");
+            if matches!(end, End::Silent) {
+                silent_ends = silent_ends.saturating_add(1);
+                // Only at the second silent end in a row.
+                if silent_ends == 2 {
+                    tracing::warn!(
+                        host = %self.host,
+                        "the receiver does not answer on telnet; it may need a restart"
+                    );
+                }
+            } else {
+                silent_ends = 0;
+            }
         }
     }
 
@@ -2367,13 +2390,15 @@ impl Worker {
         }
     }
 
-    /// Reads events and writes lines until the connection ends.
+    /// Reads events and writes lines until the connection ends. Data from the
+    /// receiver sets `silent_ends` to 0.
     async fn session(
         &self,
         mut stream: TcpStream,
         background: VecDeque<Cow<'static, str>>,
         requests: &mut mpsc::Receiver<Request>,
         shutdown: &mut watch::Receiver<bool>,
+        silent_ends: &mut u32,
     ) -> End {
         let mut decoder = LineDecoder::new();
         let mut filter = DuplicateFilter::new();
@@ -2408,6 +2433,7 @@ impl Worker {
                         }
                         idle_since = Instant::now();
                         asked = false;
+                        *silent_ends = 0;
                         let mut tuner = false;
                         let mut hd_radio = false;
                         let unknown_before = self.colorimetry_unknown();
