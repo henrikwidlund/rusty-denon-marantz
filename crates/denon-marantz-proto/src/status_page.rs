@@ -7,6 +7,7 @@
 
 use crate::appcommand::{Field, Leaf, Step, find};
 use crate::error::Error;
+use crate::source::Source;
 use crate::xml::{Node, root};
 use crate::zone::Zone;
 
@@ -142,9 +143,9 @@ pub fn extract(
     }
 }
 
-/// Names in the source lists that are not inputs. `SOURCE` makes a zone play
-/// the source of the main zone.
-const NOT_SOURCES: [&str; 1] = ["SOURCE"];
+/// The name in the source lists that is not an input. `SOURCE` makes a zone
+/// play the source of the main zone.
+const NOT_SOURCE: Option<&str> = Source::MainSource.telnet_name();
 
 /// Calls `on_source` for each source in the lists of the main zone: its name
 /// in the XML, the name that the user gave, and if it is in use.
@@ -154,7 +155,8 @@ const NOT_SOURCES: [&str; 1] = ["SOURCE"];
 /// the lists on the status page, others on the zone page, and some status
 /// pages have no `SourceDelete`. The page with all three lists is used, else
 /// the first page with names. The name that the user gave is `None` if it is
-/// empty. In use is `None` if the page does not say.
+/// empty. In use is `None` if the page does not say. `SOURCE` is left out:
+/// it is not an input.
 pub fn sources(
     status: Option<&Page<'_>>,
     zone_page: Option<&Page<'_>>,
@@ -182,7 +184,7 @@ pub fn sources(
             continue;
         };
         let name = name.trim();
-        if name.is_empty() || NOT_SOURCES.contains(&name) {
+        if name.is_empty() || Some(name) == NOT_SOURCE {
             continue;
         }
         // The new name is the text of the entry, or of a `value` inside it.

@@ -5,11 +5,17 @@ use denon_marantz_proto::{SamplingRate, Source, State, Zone};
 /// Asserts that the sources of the zones, of video select and of the
 /// recording output have a name that is never empty and has no spaces at the
 /// end, and that the name gives the source back. The source list has no two
-/// entries for one input.
+/// entries for one input and has no `SOURCE`.
 pub fn check_sources(state: &State) {
     let device = state.device();
     let list = device.sources.as_slice();
     for (index, info) in list.iter().enumerate() {
+        assert_ne!(
+            info.source.select_text(),
+            Source::MainSource.telnet_name(),
+            "{:?}",
+            info.source
+        );
         let later = &list[index + 1..];
         assert!(
             !later.iter().any(|other| other.source.is_same(&info.source)),

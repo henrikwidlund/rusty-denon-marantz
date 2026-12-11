@@ -64,6 +64,7 @@ impl SourceInfo {
 }
 
 /// The sources of a receiver, in the order that the receiver reports them.
+/// `SOURCE` ([`Source::MainSource`]) is not an input and is left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceList {
     sources: Vec<SourceInfo>,
@@ -154,8 +155,9 @@ impl SourceList {
     }
 
     /// Stores the physical inputs of the sources of the input assign page.
-    /// A source that the list does not know is added. An assignment without a
-    /// known source is ignored. Returns true if the list changed.
+    /// A source that the list does not know is added, except `SOURCE`. An
+    /// assignment without a known source is ignored. Returns true if the list
+    /// changed.
     pub(crate) fn set_assignments(&mut self, assignments: &[InputAssignment]) -> bool {
         let mut changed = false;
         for assignment in assignments {
@@ -205,7 +207,7 @@ impl SourceList {
 
     /// Updates a source, and adds it first if the list does not have it.
     /// Returns true if the list changed. A new source is ignored when the list
-    /// is full.
+    /// is full or when it is `SOURCE`.
     fn source(&mut self, source: &Source, update: impl FnOnce(&mut SourceInfo) -> bool) -> bool {
         let found = self
             .sources
@@ -231,7 +233,8 @@ impl SourceList {
     }
 
     /// Updates the source at `found`, or adds the source that `make` gives.
-    /// Returns false if `make` gives none.
+    /// Returns false if `make` gives none or a source with the select text
+    /// `SOURCE`.
     fn update_at(
         &mut self,
         found: Option<usize>,
@@ -242,7 +245,9 @@ impl SourceList {
         let index = match found {
             Some(index) => index,
             None if self.sources.len() < MAX_SOURCES => {
-                let Some(source) = make() else {
+                let Some(source) = make()
+                    .filter(|source| source.select_text() != Source::MainSource.telnet_name())
+                else {
                     return false;
                 };
                 self.sources.push(SourceInfo::new(source));
@@ -412,6 +417,29 @@ mod tests {
             list.get(&src("MPLAY")).unwrap().hdmi_input.as_deref(),
             Some("3")
         );
+    }
+
+    #[test]
+    fn the_main_source_is_left_out() {
+        let mut list = SourceList::default();
+        assert_eq!(list.apply_ss("FUNSOURCE Source"), Some(false));
+        assert_eq!(list.apply_ss("SODSOURCE USE"), Some(false));
+        assert!(!list.set_name("SOURCE", Some("Source")));
+        assert!(!list.set_in_use("SOURCE", true));
+        assert!(!list.set_name("Source", Some("X")));
+        for source in [Source::MainSource, Source::Other("SOURCE".into())] {
+            let assignment = InputAssignment {
+                index: 0,
+                source: Some(source),
+                name: "Source".to_owned(),
+                hdmi: Some("1".to_owned()),
+                digital: None,
+                analog: None,
+                video: None,
+            };
+            assert!(!list.set_assignments(&[assignment]));
+        }
+        assert_eq!(list.as_slice(), []);
     }
 
     #[test]

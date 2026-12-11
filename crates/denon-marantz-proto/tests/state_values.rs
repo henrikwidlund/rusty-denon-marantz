@@ -103,6 +103,36 @@ fn answer_values_have_the_expected_state() {
 }
 
 #[test]
+fn the_source_lists_of_a_real_answer_leave_out_the_main_source() {
+    use denon_marantz_proto::appcommand::Response;
+
+    // The AVC-A10H lists `SOURCE` in `GetRenameSource` and
+    // `GetDeletedSource`.
+    let body = read_bytes("xml/AVC-A10H-AppCommand-update-8080.xml");
+    let response = Response::parse(&body, 11).unwrap();
+    let mut state = State::new(false);
+    let mut entries = 0;
+    for item in response.items() {
+        item.renamed_sources(|name, rename| {
+            entries += 1;
+            state.apply_renamed_source(name, rename);
+        });
+        item.source_use(|name, value| {
+            entries += 1;
+            state.apply_source_use(name, value);
+        });
+    }
+    let sources = state.device().sources.as_slice();
+    assert!(entries > 2 && !sources.is_empty(), "{entries}");
+    assert!(
+        sources
+            .iter()
+            .all(|info| info.source != Source::MainSource && info.shown_name() != "Source"),
+        "{sources:?}"
+    );
+}
+
+#[test]
 fn real_update_answer_fills_the_state() {
     use denon_marantz_proto::appcommand::{self as ac, Response};
     use denon_marantz_proto::{AutoStandby, DimmerMode, EcoMode, Power};

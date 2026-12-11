@@ -343,7 +343,8 @@ pub struct DeviceState {
     /// The video and audio signal. Telnet reports it.
     pub signal: SignalState,
     /// The input sources, with their names. Telnet, `AppCommand` answers,
-    /// status pages and web interface pages report them.
+    /// status pages and web interface pages report them. `SOURCE` is left
+    /// out, see [`SourceList`].
     pub sources: SourceList,
     /// The sound modes that the receiver offers. Telnet reports them.
     pub sound_modes: SoundModeList,
