@@ -744,6 +744,37 @@ async fn a_failed_start_tries_again_until_heos_answers() {
     assert_eq!(heos.connections(), 2);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_next_try_and_the_error_are_set_while_the_status_says_failed() {
+    // Short waits give many tries in the test time.
+    const WAITS: &[Duration] = &[Duration::from_millis(1)];
+    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let mut status = avr.watch_heos_status();
+    let mut started = avr.start_with(options()).await.unwrap();
+    assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
+    status_failed(&mut status).await;
+    // The tries run on another thread. A read counts only if the status did
+    // not change during it. A refusal takes about 2 s on Windows, so the
+    // loop ends after some changes or after a time limit.
+    let (mut reads, mut changes) = (0, 0);
+    let end = Instant::now() + Duration::from_secs(5);
+    while changes < 400 && Instant::now() < end {
+        let now = *status.borrow_and_update();
+        let next = avr.heos_next_try();
+        let error = avr.heos_start_error();
+        if status.has_changed().unwrap() {
+            changes += 1;
+            continue;
+        }
+        if matches!(now, HeosPlayerStatus::Failed(_)) {
+            reads += 1;
+            assert!(next.is_some(), "no next try while {now:?}");
+            assert!(error.is_some(), "no error while {now:?}");
+        }
+    }
+    assert!(reads > 0, "{reads} reads, {changes} changes");
+}
+
 #[tokio::test]
 async fn a_disconnect_stops_the_tries_of_the_start() {
     const WAITS: &[Duration] = &[Duration::from_millis(100)];

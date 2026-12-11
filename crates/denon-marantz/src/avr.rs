@@ -2298,14 +2298,16 @@ impl Avr {
 
     /// The time of the next HEOS connect of the start, while it waits for it
     /// after a failed connect (see [`AvrBuilder::heos_retry`]). It is set
-    /// before the status becomes [`HeosPlayerStatus::Failed`], so read it when
-    /// the status changes. `None` while a try of the start runs, after a
-    /// connect worked, after [`Avr::heos_disconnect`], and if the start does
-    /// not try again. An [`Avr::heos_connect`] during the wait does not
-    /// change it unless it works. A dropped [`Avr::heos_connect`] sets the
-    /// status to [`HeosPlayerStatus::Disconnected`], and the start still
-    /// tries. The time can be in the past when the try waits for a connect
-    /// that runs.
+    /// before the status becomes [`HeosPlayerStatus::Failed`], and a try of
+    /// the start clears it after the status becomes
+    /// [`HeosPlayerStatus::Connecting`], so it is set for as long as the
+    /// status is `Failed` and the start tries again. `None` while a
+    /// try of the start runs, after a connect worked, after
+    /// [`Avr::heos_disconnect`], and if the start does not try again. An
+    /// [`Avr::heos_connect`] during the wait does not change it unless it
+    /// works. A dropped [`Avr::heos_connect`] sets the status to
+    /// [`HeosPlayerStatus::Disconnected`], and the start still tries. The
+    /// time can be in the past when the try waits for a connect that runs.
     #[cfg(feature = "heos")]
     #[must_use]
     pub fn heos_next_try(&self) -> Option<tokio::time::Instant> {

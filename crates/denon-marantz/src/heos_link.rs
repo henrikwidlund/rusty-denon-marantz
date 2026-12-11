@@ -687,7 +687,8 @@ impl HeosLink {
     /// ended counts as closed.
     pub(crate) async fn connect(&self) -> Result<bool, Error> {
         let gate = Arc::clone(&self.gate).lock_owned().await;
-        self.open(gate, |error, _| error)
+        let start_try = false;
+        self.open(gate, start_try, |error, _| error)
             .instrument(self.span.clone())
             .await
     }
@@ -695,10 +696,15 @@ impl HeosLink {
     /// As [`HeosLink::connect`], with `gate` held. `failed` takes the error
     /// and the kind of the failure before the status says that the connect
     /// failed. The kind is `None` if the receiver has no HEOS: the status
-    /// does not change then.
+    /// does not change then. At its start, a try of the start (`start_try`)
+    /// clears the next try. A connect that works clears it for all callers.
+    /// The start error and the next try are cleared after the status is
+    /// `Connecting`, so that a reader does not see them cleared while the
+    /// status is still `Failed`.
     async fn open<E>(
         &self,
         _gate: OwnedMutexGuard<()>,
+        start_try: bool,
         failed: impl FnOnce(Error, Option<HeosFailure>) -> E,
     ) -> Result<bool, E> {
         if !self.supported {
@@ -711,11 +717,14 @@ impl HeosLink {
             }
             running.take()
         };
+        set_if_changed(&self.status, HeosPlayerStatus::Connecting);
         *self
             .start_error
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
-        set_if_changed(&self.status, HeosPlayerStatus::Connecting);
+        if start_try {
+            *self.lock_next_try() = None;
+        }
         // Sets the status back if the future is dropped.
         let mut guard = StatusGuard(Some(&self.status));
         // A connection whose task ended, for example after a shutdown through
@@ -776,17 +785,17 @@ impl HeosLink {
     async fn close(&self) {
         let _gate = self.gate.lock().await;
         let running = self.lock().take();
+        // Before the wait, so the status is right in most cases if this future
+        // is dropped. A watcher that runs on another thread can still set it
+        // once. Before the values below are cleared, as in `open`.
+        if self.supported {
+            set_if_changed(&self.status, HeosPlayerStatus::Disconnected);
+        }
         *self
             .start_error
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
         *self.lock_next_try() = None;
-        // Before the wait, so the status is right in most cases if this future
-        // is dropped. A watcher that runs on another thread can still set it
-        // once.
-        if self.supported {
-            set_if_changed(&self.status, HeosPlayerStatus::Disconnected);
-        }
         if let Some(Running { heos, watcher }) = running {
             watcher.abort();
             heos.shutdown();
@@ -906,11 +915,11 @@ impl HeosOwner {
                         Some(gate) => gate,
                         None => Arc::clone(&link.gate).lock_owned().await,
                     };
-                    *link.lock_next_try() = None;
                     // The error and the next try are kept before the status
                     // says that it failed.
+                    let start_try = true;
                     let opened = link
-                        .open(gate, |error, failure| {
+                        .open(gate, start_try, |error, failure| {
                             let next = failure
                                 .zip(retries.as_mut())
                                 .map(|(failure, retries)| retries.next(failure, &error));
