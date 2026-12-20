@@ -1,0 +1,140 @@
+schema: spec-driven-with-adr
+
+# Project context — injected into every artifact so authors (human or agent) share it.
+context: |
+  rusty-denon is a Rust library to monitor and control Denon and Marantz AV receivers over the
+  network. Crates: `denon-marantz-proto` (telnet lines, AppCommand XML, web interface pages,
+  status pages and the receiver state; no IO), `denon-marantz-discovery` (SSDP and mDNS
+  messages; no IO), `denon-marantz` (the tokio client `Avr`: identify, start, telnet, HTTP,
+  discovery, controls; features `telnet`, `http`, `discovery`, `https`, `mdns`, `heos`,
+  `sensitive-logs`, `serde`), `denon-marantz-heos-proto` (HEOS CLI messages; no IO),
+  `denon-marantz-heos` (the tokio HEOS client) and `denon-marantz-shared` (TCP and task helpers
+  of the IO crates; no stable API). License MIT only.
+
+  Users are programs that control a receiver (for example an integration driver for a remote)
+  and their developers, so the public API is the product: it must be typed, hard to misuse,
+  documented, and say what a receiver does and does not report. The crates are not on crates.io
+  yet; a breaking change is allowed, but the proposal names it. `CHANGELOG.md` gets an entry for
+  every user-visible change, in the same commit, under the topic of the API it touches.
+
+  The library runs on small devices (aarch64 Linux) and on servers, on Linux, macOS and Windows.
+  Low allocations matter on hot paths (telnet decode, command encode, state updates), but not at
+  the cost of code that is hard to maintain: maintained crates parse XML and HTTP, and there is
+  no own parser for a format with a security history. Every network operation has a time limit,
+  every queue and buffer is bounded, and nothing a receiver sends may panic the library or grow
+  memory without limit. Several clients can use one receiver at the same time; the default
+  pacing of telnet and HTTP must stay safe for that.
+
+  Stack: Rust edition 2024, minimum supported Rust version in `rust-version` of the root
+  Cargo.toml, Tokio, hyper for HTTP, rustls for HTTPS, quick-xml for XML, `tracing` for logs.
+  Protocol work with no IO goes into the proto and discovery crates; IO, timing and policy go
+  into `denon-marantz` or `denon-marantz-heos`. TCP connects, writes and closes go through
+  `denon_marantz_shared::tcp`, except HTTP, which keeps hyper's connector (ADR 0016); clippy.toml
+  blocks the direct calls.
+
+  New crates and dependencies are ask-first: name each with its license in the proposal; only
+  licenses that deny.toml accepts are allowed.
+
+  Verification, identical to what CI runs (with `RUSTFLAGS="-D warnings"`):
+  `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets --all-features`;
+  `cargo clippy --locked -p denon-marantz-heos --all-targets`; for each feature set `$f` of
+  `"" telnet http https discovery mdns telnet,http serde http,serde heos telnet,heos`:
+  `cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets`,
+  `cargo check --locked -p denon-marantz --no-default-features --features "$f"` and
+  `cargo test --locked -p denon-marantz --no-default-features --features "$f" --doc`;
+  `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features`;
+  `RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps
+  --no-default-features --features telnet,heos`;
+  `cargo test --locked --workspace --all-features --no-fail-fast`; the tests that apply only
+  without `sensitive-logs` or `https`, each of which must run at least one test:
+  `cargo test --locked -p denon-marantz --test telnet logs_hide`,
+  `cargo test --locked -p denon-marantz-heos --test client logs_hide`,
+  `cargo test --locked -p denon-marantz --lib https`,
+  `cargo test --locked -p denon-marantz --test avr https`; the minimum Rust version:
+  `cargo check --locked --workspace --all-targets --all-features` with the toolchain named in
+  `rust-version`; the fuzz targets, a separate workspace in fuzz/:
+  `cargo fmt --manifest-path fuzz/Cargo.toml --check` and
+  `cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets`; the OpenSpec checks:
+  `OPENSPEC_TELEMETRY=0 npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict
+  --no-interactive` and `OPENSPEC_TELEMETRY=0 npx --yes @fission-ai/openspec@2.4.1 validate
+  --specs --strict --no-interactive`. CI also runs an embedded build, coverage (at least 90 % of
+  the lines), a publish dry run, cargo deny and cargo audit (CONTRIBUTING.md lists them).
+
+  Tests use fake receivers and fake HEOS devices; no test may need a real receiver to pass.
+  Tests with a real receiver are manual. They prefer read-only queries. A command that writes
+  (a setting, a name, power, a source) needs the approval of the owner of the receiver before it
+  is sent. A query with a setting name in front of `?` can write a name on some receivers, so it
+  counts as a write. Never put IP addresses, device names, model names, serial numbers, MAC
+  addresses or other details of a test setup into a file that is committed. Examples use only
+  documentation addresses: IPv4 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 (RFC 5737),
+  IPv6 2001:db8::/32 (RFC 3849), link-local forms such as fe80::1, and protocol constants such
+  as the SSDP group 239.255.255.250.
+
+  Never log personal data (titles, account names, full message texts) without the
+  `sensitive-logs` feature.
+
+  Where things live: durable architecture decisions in docs/adr/ (immutable — supersede, never
+  edit); how the crates work together in docs/ARCHITECTURE.md; user docs in
+  crates/denon-marantz/README.md (the root README.md is a symbolic link to it) and the rustdoc;
+  behavior in openspec/. Commit messages as in CONTRIBUTING.md.
+
+# Per-artifact rules — appended to the matching artifact's instructions.
+rules:
+  proposal:
+    - Name the receiver protocols the change depends on (telnet lines, AppCommand requests, web
+      interface pages, status pages, HEOS CLI commands, SSDP or mDNS) and the proof for each
+      line (a protocol spec, a capture, or a confirmed command list), as ADR 0012 says. A command
+      or query with no proof is not added.
+    - Say which receivers it applies to (brand, protocol generation, `CommApiVers`) and what
+      happens on a receiver that does not have the value.
+    - Name every new dependency with its license and the feature flag that turns it on, if any.
+    - A work-around for a receiver fault needs proof from a real receiver (a log or a capture).
+      A guessed fault is documented, not coded.
+  design:
+    - Open with a Current State Analysis (CSA) measured against a named commit — concrete
+      counts and `file:line` references for what exists today, not estimates.
+    - If the change touches a risky surface (the telnet connection, its pacing and answer
+      tracking; HTTP, AppCommand and web interface reads; the HEOS connection; discovery
+      sockets; task lifecycle, drop and shutdown; parsers of receiver input), include a Failure
+      Mode Analysis under Risks / Trade-offs, one line per mode in `[Risk] → Mitigation` form.
+    - A change to a parser of receiver input names the fuzz targets that cover it and says
+      whether a target must be added or changed.
+    - Show the public API the change adds or alters as Rust signatures with a short usage
+      example, name the feature flags it needs, and say whether it is a breaking change.
+    - State every bound the change introduces (queue sizes, timeouts, retry counts, intervals)
+      and what happens when it is exceeded.
+    - Under Migration Plan, state the verification target (unit tests, tests with the fake
+      receiver or fake HEOS device, fuzz targets, or a manual test with a real receiver) and the
+      feature sets it is built with.
+  specs:
+    - Requirements describe behavior a library user can observe (public API results, state and
+      change events, lines and requests on the wire, timings, log output); no file paths or
+      internal names.
+    - For an internal refactor with no observable behavior, scenarios may assert a
+      developer-observable outcome. Keep them terse.
+    - Add new behavior as its own ADDED requirement instead of lengthening a MODIFIED one, so it
+      is checked against the 500-character limit the `specs` instruction of the schema describes.
+  tasks:
+    - Order phases by dependency and make them file-disjoint where possible, so independent
+      phases can run as parallel git-worktree agents. Call out cross-phase dependencies
+      explicitly.
+    - Every phase that adds or changes Rust code lists its unit tests; a bug fix lists a test
+      that fails without the fix.
+    - Include the rustdoc for new public items, the README and docs/ARCHITECTURE.md updates,
+      the fuzz target updates and the `CHANGELOG.md` entry as explicit checkboxes. A manual test
+      with a real receiver is its own checkbox and names each command in it that writes.
+
+operations:
+  apply:
+    guidance:
+      - Run the verification lines of the project context before marking a task done; report
+        failures verbatim rather than summarizing them.
+  archive:
+    guidance:
+      - Archive only after the implementing pull request has merged to `main`, and name the
+        pull request in the archive summary.
+
+# The skills are installed per project and not tracked (`openspec init --scope project`, see
+# openspec/README.md). With this setting `openspec init` and `openspec update` keep that choice
+# and leave this file as it is.
+skillsScope: project

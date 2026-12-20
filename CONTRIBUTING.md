@@ -58,6 +58,8 @@ Describe breaking changes in the PR and explain why they are needed.
     - Use a name that shows the purpose, for example
       `githubhandle/bug-description` or `githubhandle/feat-issue_id`.
 4. Make your changes on the branch.
+    - For a change that is not trivial, plan it as an OpenSpec change first,
+      see [docs/workflow.md](docs/workflow.md).
 5. Add tests for your change, if applicable.
     - In a test that waits for something that must come, use `wait_until`
       and `WAIT_LIMIT` from
@@ -67,7 +69,7 @@ Describe breaking changes in the PR and explain why they are needed.
    minimum Rust version, an embedded build, a publish dry run, coverage with
    at least 90 % of the lines, and a SonarQube scan for PRs that do not come
    from a fork). Each job of `ci.yml` stops after 30 minutes (45 for
-   coverage), so a test or a step that hangs fails. The fuzz run
+   coverage, 10 for OpenSpec), so a test or a step that hangs fails. The fuzz run
    (`fuzz.yml`) stops after 60 minutes. CI runs `cargo deny` and
    `cargo audit` when the dependencies change and once a day. The checks:
     ```
@@ -93,6 +95,8 @@ Describe breaking changes in the PR and explain why they are needed.
     done
     cargo fmt --manifest-path fuzz/Cargo.toml --check
     cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets
+    OPENSPEC_TELEMETRY=0 npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive
+    OPENSPEC_TELEMETRY=0 npx --yes @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive
     ```
     - All checks must pass.
     - The four `cargo test` lines with `https` and `logs_hide` run the tests
@@ -100,6 +104,8 @@ Describe breaking changes in the PR and explain why they are needed.
       feature. Each line must run at least one test.
     - `cargo deny` and `cargo audit` need
       `cargo install cargo-deny cargo-audit`.
+    - The two `openspec` lines need Node.js 22.20 or newer, see
+      [openspec/README.md](openspec/README.md#working-on-it).
 7. Commit your changes.
     - Follow [Commit Messages](#commit-messages).
 8. Create a PR against the **main** branch.
