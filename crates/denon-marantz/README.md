@@ -423,8 +423,8 @@ A program that does not want telnet never opens it: use
     which reports them),
   - the HDMI output after an HDMI output command (not while telnet is open,
     which reports it),
-  - the band and frequency after an analog tuner command while the tuner
-    plays,
+  - the band and frequency after an analog tuner command that tunes (band,
+    frequency or preset) while the tuner plays,
   - the [settings without telnet](#settings-without-telnet) (not while telnet
     is open): the part with the setting after a command for one of them, the
     fast ones after a sound mode command, and all after a source command or a

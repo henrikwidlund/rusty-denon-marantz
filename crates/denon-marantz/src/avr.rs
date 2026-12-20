@@ -2559,6 +2559,9 @@ impl Avr {
     /// [`Info::zones`]: the HTTP reads do not have that zone. A source
     /// command or a quick select of the main zone also reads the sound mode
     /// with the source, because the receiver keeps one for each source. A
+    /// command that tunes the analog tuner (band, frequency or preset, not
+    /// storing a preset) reads the band and frequency (the tuner page of
+    /// [`Avr::update_now_playing`]) while the main zone plays the tuner. A
     /// read also follows a command for one of the settings that the start
     /// reads over `AppCommand0300.xml`. A sound mode command reads the fast
     /// ones of these settings again, and a source command or a quick select

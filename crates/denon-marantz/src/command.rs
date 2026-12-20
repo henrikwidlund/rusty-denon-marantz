@@ -139,15 +139,17 @@ impl Reads {
             | Command::SetReferenceLevelOffset(_)
             | Command::SetDynamicVolume(_) => Self::Audyssey.bit(),
             // The tuner page has the band and frequency of the analog tuner
-            // only. Tuning mode, storing a preset and HD Radio leave them as
-            // they are.
+            // only. Tuning mode, leaving or storing a preset, DAB settings and
+            // HD Radio leave them as they are.
             Command::Tuner(
                 TunerCommand::FrequencyUp
                 | TunerCommand::FrequencyDown
+                | TunerCommand::Frequency(_)
                 | TunerCommand::Band(_)
                 | TunerCommand::PresetUp
                 | TunerCommand::PresetDown
-                | TunerCommand::Preset(_),
+                | TunerCommand::Preset(_)
+                | TunerCommand::LetteredPreset(_),
             ) => Self::Tuner.bit(),
             Command::SetVideoSetting(VideoSettingValue::HdmiOutput(_)) => Self::HdmiOutput.bit(),
             _ => 0,
@@ -176,7 +178,9 @@ impl Reads {
 
 #[cfg(test)]
 mod tests {
-    use denon_marantz_proto::{AutoStandby, DimmerMode, EcoMode, HdmiOutput, Source};
+    use denon_marantz_proto::{
+        AutoStandby, DimmerMode, EcoMode, HdmiOutput, Source, TunerFrequency,
+    };
 
     use super::*;
 
@@ -256,7 +260,39 @@ mod tests {
             main(Command::Tuner(TunerCommand::FrequencyUp)),
             Reads::Tuner.bit()
         );
+        let frequency = TunerFrequency::from_hundredths(10_550).expect("valid frequency");
+        assert_eq!(
+            main(Command::Tuner(TunerCommand::Frequency(frequency))),
+            Reads::Tuner.bit()
+        );
+        assert_eq!(
+            main(Command::Tuner(TunerCommand::LetteredPreset(9))),
+            Reads::Tuner.bit()
+        );
         assert_eq!(main(Command::Tuner(TunerCommand::StorePreset(1))), 0);
+        assert_eq!(
+            main(Command::Tuner(TunerCommand::Mode(
+                denon_marantz_proto::TunerMode::Manual
+            ))),
+            0
+        );
+        assert_eq!(main(Command::Tuner(TunerCommand::PresetOff)), 0);
+        assert_eq!(
+            main(Command::Tuner(TunerCommand::DabDrc(
+                denon_marantz_proto::DabDrc::Off
+            ))),
+            0
+        );
+        assert_eq!(
+            main(Command::Tuner(TunerCommand::DabStationOrder(
+                denon_marantz_proto::DabStationOrder::Multiplex
+            ))),
+            0
+        );
+        assert_eq!(
+            main(Command::Tuner(TunerCommand::StoreLetteredPreset(1))),
+            0
+        );
         assert_eq!(main(Command::Tuner(TunerCommand::HdStorePreset(1))), 0);
         assert_eq!(main(Command::Tuner(TunerCommand::HdFrequencyUp)), 0);
         assert_eq!(main(Command::Tuner(TunerCommand::HdPreset(1))), 0);
