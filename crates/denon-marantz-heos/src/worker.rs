@@ -971,15 +971,15 @@ fn log_line(line: &str) {
     }
 }
 
-/// The text of an error for the logs. Without `sensitive-logs`, a JSON error
-/// shows only its place: its text can quote a part of the line.
+/// The text of an error for the logs. With `sensitive-logs`, a JSON error
+/// shows what is wrong, which can quote a part of the line, and its place.
 struct LogError<'a>(&'a denon_marantz_heos_proto::Error);
 
 impl std::fmt::Display for LogError<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        #[cfg(not(feature = "sensitive-logs"))]
-        if let denon_marantz_heos_proto::Error::InvalidJson { line, column, .. } = self.0 {
-            return write!(f, "invalid JSON at line {line}, column {column}");
+        #[cfg(feature = "sensitive-logs")]
+        if let denon_marantz_heos_proto::Error::InvalidJson { what, .. } = self.0 {
+            return write!(f, "invalid JSON: {what}");
         }
         self.0.fmt(f)
     }

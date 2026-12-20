@@ -191,6 +191,8 @@ First release, version 0.1.0.
   `Command`.
 - `denon-marantz-heos-proto`, also as `denon_marantz_heos::proto`: `Command`
   builds the lines, `LineDecoder` splits the received bytes into lines, and
-  `Response` and `Event` parse them. `PORT` is the TCP port.
+  `Response` and `Event` parse them. `PORT` is the TCP port. The text of
+  `Error::InvalidJson` shows only its line and column; its `what` field has
+  the message of the JSON parser.
 
 [Unreleased]: https://github.com/henrikwidlund/rusty-denon-marantz/commits/main

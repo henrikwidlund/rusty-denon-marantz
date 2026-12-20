@@ -56,13 +56,19 @@ pub enum Error {
         what: Argument,
     },
     /// A line is not valid JSON or does not have the expected fields.
-    #[error("invalid JSON: {what}")]
+    ///
+    /// The text of the error shows only the line and column: `what` can
+    /// quote a part of the line, for example a title or a player name.
+    /// `Debug` shows `what`.
+    #[error("invalid JSON at line {line}, column {column}")]
     InvalidJson {
-        /// What is wrong.
+        /// What is wrong. It can quote a part of the line.
         what: String,
-        /// Line of the problem, starting at 1. It is 0 if not known.
+        /// Line of the problem, starting at 1. It is 0 if not known. For an
+        /// error in the payload, it counts from the start of the payload.
         line: usize,
-        /// Column of the problem, starting at 1. It is 0 if not known.
+        /// Column of the problem, starting at 1. It is 0 if not known. For an
+        /// error in the payload, it counts from the start of the payload.
         column: usize,
     },
     /// The message has no such field.
@@ -117,5 +123,17 @@ mod tests {
             .to_string(),
             "volume step is out of range"
         );
+    }
+
+    #[test]
+    fn a_json_error_hides_the_line() {
+        let error = Error::from(
+            serde_json::from_str::<Vec<u8>>(r#""Private Song""#).expect_err("not a list"),
+        );
+        let Error::InvalidJson { what, .. } = &error else {
+            panic!("not a JSON error: {error:?}");
+        };
+        assert!(what.contains("Private Song"), "{what}");
+        assert_eq!(error.to_string(), "invalid JSON at line 1, column 14");
     }
 }

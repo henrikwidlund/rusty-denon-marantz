@@ -1217,10 +1217,9 @@ async fn the_worker_logs_in_the_heos_span() {
     logs.assert_all_in(0, &[&span]);
 }
 
-#[cfg(not(feature = "sensitive-logs"))]
-#[tokio::test]
-async fn logs_hide_the_text_of_an_answer_that_is_not_valid() {
-    let (logs, _guard) = LogBuffer::capture("denon_marantz_heos=trace");
+/// The logs at `filter` after an answer with a text where a list must be.
+async fn logs_of_an_answer_that_is_not_valid(filter: &str) -> String {
+    let (logs, _guard) = LogBuffer::capture(filter);
     let reads = counter();
     let fake = Fake::start(move |line| {
         // The second read of the players has a text where a list must be.
@@ -1241,9 +1240,25 @@ async fn logs_hide_the_text_of_an_answer_that_is_not_valid() {
     })
     .await;
     heos.close().await;
-    let text = logs.text();
+    logs.text()
+}
+
+#[cfg(not(feature = "sensitive-logs"))]
+#[tokio::test]
+async fn logs_hide_the_text_of_an_answer_that_is_not_valid() {
+    let text = logs_of_an_answer_that_is_not_valid("denon_marantz_heos=trace").await;
     assert!(text.contains("invalid JSON at line"), "{text}");
     assert!(!text.contains("Private Song"), "{text}");
+}
+
+#[cfg(feature = "sensitive-logs")]
+#[tokio::test]
+async fn logs_show_the_text_of_an_answer_that_is_not_valid() {
+    // Debug level only: with sensitive-logs, the trace line of the answer has
+    // the text too.
+    let text = logs_of_an_answer_that_is_not_valid("denon_marantz_heos=debug").await;
+    assert!(text.contains("invalid JSON: "), "{text}");
+    assert!(text.contains("Private Song"), "{text}");
 }
 
 #[cfg(not(feature = "sensitive-logs"))]
