@@ -134,7 +134,9 @@ pub enum TelnetStart {
     /// This start opened the connection.
     Open,
     /// A connection was already open or being opened, for example by
-    /// `Avr::telnet_connect`. It keeps its own queries.
+    /// `Avr::telnet_connect`. It keeps its own queries. A task that waits to
+    /// connect again tries at once, but not sooner than
+    /// `TelnetConfig::reconnect_min` after the loss or the last try.
     AlreadyRunning,
     /// The first connection failed. Nothing keeps trying.
     Failed(Error),

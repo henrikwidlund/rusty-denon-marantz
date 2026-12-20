@@ -2242,12 +2242,21 @@ impl Avr {
     /// Opens the telnet connection and keeps it open.
     ///
     /// Events from the receiver then change the state at once. If the
-    /// connection is lost, a task connects again. Does nothing while the
-    /// task runs, also while it connects again. Waits first, up to one
-    /// second, for a task that is told to stop, for example by a
-    /// [`Avr::telnet_disconnect`] that was dropped. Older receivers allow one
-    /// telnet connection, so another client can take it away; the task takes
-    /// it back.
+    /// connection is lost, a task connects again. Opens nothing while the
+    /// task runs. While the task waits to connect again, a call ends the
+    /// wait, so the task tries at once, but not sooner than
+    /// [`TelnetConfig::reconnect_min`] after the loss or the last try. The
+    /// call does not wait for that try. A call while the task tries ends the
+    /// wait after that try. Use it, for example, when the device that runs
+    /// the program wakes from standby. [`Avr::start`] does the same. While
+    /// the status is connected, the call does nothing, also when the
+    /// connection died during a standby: the task finds such a loss as
+    /// [`TelnetConfig::keep_alive`] says.
+    ///
+    /// Waits first, up to one second, for a task that is told to stop, for
+    /// example by a [`Avr::telnet_disconnect`] that was dropped. Older
+    /// receivers allow one telnet connection, so another client can take it
+    /// away; the task takes it back.
     ///
     /// # Errors
     ///

@@ -183,6 +183,10 @@ async fn run() -> Result<(), denon_marantz::Error> {
 `Avr::with_state` reads the state without a copy, for example
 `avr.with_state(|state| state.zone(Zone::Main).power)`.
 `Avr::is_telnet_connected` tells if the telnet connection is open now.
+While telnet waits to connect again after a drop, `Avr::telnet_connect` ends
+the wait, so it tries at once, for example when the device that runs the
+program wakes from standby. It does not try sooner than
+`TelnetConfig::reconnect_min` after the drop or the last try.
 
 ### Start
 
@@ -845,7 +849,8 @@ have not run on a receiver:
 - A network restart of the receiver drops telnet after some time, and the
   receiver then accepts and resets the connection for a few seconds. The
   library tries again every `TelnetConfig::reconnect_min` (0.5 seconds by
-  default) until it stays connected.
+  default) until it stays connected. With `TelnetConfig::stable_after` above
+  zero, each such short connection makes the next wait longer.
 - A Dirac ART filter locks the channel levels, the dial page (HTTP status 500)
   and the crossovers.
 - The library only reads from the web interface. It never writes to it.

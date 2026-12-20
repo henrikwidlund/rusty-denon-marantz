@@ -31,7 +31,7 @@ use denon_marantz_shared::tcp::{self, ConnectError};
 use denon_marantz_shared::time;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Mutex, Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tracing::{Instrument, Span};
@@ -87,10 +87,25 @@ pub struct TelnetConfig {
     /// need a restart.
     pub keep_alive: Duration,
     /// Time to wait before the first try to connect again. It doubles with
-    /// each failed try up to [`TelnetConfig::reconnect_max`].
+    /// each failed try up to [`TelnetConfig::reconnect_max`]. After a
+    /// connection that the task opened again and that lasted less than
+    /// [`TelnetConfig::stable_after`], the first wait is twice the wait before
+    /// that connection. [`Avr::telnet_connect`](crate::Avr::telnet_connect)
+    /// does not end a wait sooner than this time after the loss or the last
+    /// try.
     pub reconnect_min: Duration,
     /// Longest time to wait between two tries to connect again.
     pub reconnect_max: Duration,
+    /// Time that a connection must last so that the wait before the next try
+    /// starts again at [`TelnetConfig::reconnect_min`]. After a network
+    /// restart, a receiver accepts and resets connections for a few seconds.
+    /// Above zero, the waits grow over such short connections up to
+    /// [`TelnetConfig::reconnect_max`], so a receiver that does this for a
+    /// long time does not get a new connection every `reconnect_min`. But
+    /// when a receiver does this for only a few seconds, the task then
+    /// connects later. The first connection of the task always counts as long
+    /// enough. The default is zero: every connection counts as long enough.
+    pub stable_after: Duration,
     /// Shortest time between a write and the next command from the caller.
     /// Receivers need at least 50 ms, and buffer commands that come faster.
     /// The query that keeps the connection alive waits behind the commands.
@@ -205,6 +220,7 @@ impl Default for TelnetConfig {
             keep_alive: Duration::from_secs(30),
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),
+            stable_after: Duration::ZERO,
             command_interval: Duration::from_millis(50),
             query_interval: Duration::from_millis(50),
             query_quiet: Duration::from_millis(50),
@@ -219,6 +235,12 @@ impl Default for TelnetConfig {
 }
 
 impl TelnetConfig {
+    /// The wait after `wait` to connect again: twice as long, up to
+    /// [`TelnetConfig::reconnect_max`].
+    fn doubled_wait(&self, wait: Duration) -> Duration {
+        wait.saturating_mul(2).min(self.reconnect_max)
+    }
+
     /// Checks the settings. [`AvrBuilder::connect`](crate::AvrBuilder::connect)
     /// does this too.
     ///
@@ -545,11 +567,41 @@ pub(crate) struct Telnet {
     /// Set when the next event with the last value is a real change. The task
     /// then forgets the last values before it reads on.
     forget: Arc<AtomicBool>,
+    /// See [`Retry`].
+    retry: Arc<Retry>,
     /// The task, also one that is stopping. The lock lets only one connect or
     /// disconnect run at a time.
     task: Mutex<Option<Task>>,
     /// Span of the task logs.
     span: Span,
+}
+
+/// A call that asks the task to end its wait to connect again, see
+/// [`Worker::reconnect`]. Only two points clear it: the loss of a connection,
+/// so a call while connected does not count, and the start of a try, which
+/// serves every call before it. So a call during a try counts for the wait
+/// after it.
+#[derive(Debug, Default)]
+struct Retry {
+    asked: AtomicBool,
+    wake: Notify,
+}
+
+impl Retry {
+    /// Asks for a try now, or after the try that runs.
+    fn ask(&self) {
+        self.asked.store(true, Ordering::Relaxed);
+        self.wake.notify_waiters();
+    }
+
+    /// True if a call came since the last clear.
+    fn is_asked(&self) -> bool {
+        self.asked.load(Ordering::Relaxed)
+    }
+
+    fn clear(&self) {
+        self.asked.store(false, Ordering::Relaxed);
+    }
 }
 
 /// Changes [`Info::absent`] and the telnet queries together. Changed by
@@ -799,6 +851,7 @@ impl Telnet {
             events: broadcast::Sender::new(EVENT_CAPACITY),
             status: watch::Sender::new(TelnetStatus::Disconnected),
             forget: Arc::new(AtomicBool::new(false)),
+            retry: Arc::default(),
             task: Mutex::new(None),
             span,
         }
@@ -851,9 +904,10 @@ impl Telnet {
         self.status.borrow().is_connected()
     }
 
-    /// Opens the connection and starts the task. Does nothing if the task
-    /// runs, also while it tries to connect again. Waits first for a task
-    /// that is told to stop, for example by a disconnect that was dropped.
+    /// Opens the connection and starts the task. Opens nothing if the task
+    /// runs. While the task waits to connect again, ends that wait, see
+    /// [`Worker::reconnect`]. Waits first for a task that is told to stop,
+    /// for example by a disconnect that was dropped.
     ///
     /// `first` replaces the queries of the first session: the groups of the
     /// settings are not asked then, unless the caller put them in `first`. A
@@ -870,6 +924,7 @@ impl Telnet {
         let mut task = self.task.lock().await;
         if let Some(old) = task.as_mut() {
             if old.is_running() {
+                self.retry.ask();
                 return Ok(false);
             }
             // A task that stops sets its status when it ends. The new status
@@ -890,6 +945,7 @@ impl Telnet {
             events: self.events.clone(),
             status: self.status.clone(),
             forget: self.forget.clone(),
+            retry: Arc::clone(&self.retry),
         };
         // The connection is open when this returns, so a command can follow.
         set_if_changed(&self.status, TelnetStatus::Connected);
@@ -1154,6 +1210,7 @@ struct Worker {
     events: broadcast::Sender<TelnetEvent>,
     status: watch::Sender<TelnetStatus>,
     forget: Arc<AtomicBool>,
+    retry: Arc<Retry>,
 }
 
 /// Removes the queries with an answer prefix of `len` that `line` answers
@@ -2319,17 +2376,28 @@ impl Worker {
         // Connections in a row that ended with `End::Silent`. Data and other ends
         // reset it.
         let mut silent_ends = 0_u32;
+        // The wait before the next try to connect again, see
+        // `TelnetConfig::stable_after`.
+        let mut next_wait = self.config.reconnect_min;
+        // The wait before the try that opened the current connection. The first
+        // connection had none.
+        let mut used_wait = None;
         loop {
             let stream = if let Some(stream) = stream.take() {
                 stream
             } else {
-                let Some(stream) = self.reconnect(&mut shutdown, &mut requests).await else {
+                let Some((stream, wait)) = self
+                    .reconnect(next_wait, &mut shutdown, &mut requests)
+                    .await
+                else {
                     return;
                 };
+                used_wait = Some(wait);
                 // Requests that came while there was no connection are late.
                 drop_requests(&mut requests);
                 stream
             };
+            let opened = Instant::now();
             set_if_changed(&self.status, TelnetStatus::Connected);
             // Other tools read this text. Keep it as it is.
             tracing::debug!(host = %self.host, "telnet connected");
@@ -2343,10 +2411,18 @@ impl Worker {
                     &mut silent_ends,
                 )
                 .await;
+            // Before the status, so a call that sees it counts.
+            self.retry.clear();
             set_if_changed(&self.status, TelnetStatus::Disconnected);
             if matches!(end, End::Shutdown) {
                 return;
             }
+            next_wait = match used_wait {
+                Some(wait) if opened.elapsed() < self.config.stable_after => {
+                    self.config.doubled_wait(wait)
+                }
+                _ => self.config.reconnect_min,
+            };
             // Other tools read this text. Keep it as it is.
             tracing::debug!(host = %self.host, reason = %end, "telnet connection lost");
             if matches!(end, End::Silent) {
@@ -2364,7 +2440,9 @@ impl Worker {
         }
     }
 
-    /// Tries to connect until it works. `None` if the task is stopped.
+    /// Tries to connect until it works, and gives the connection with the
+    /// wait before the try that opened it. The first wait is `wait`. `None`
+    /// if the task is stopped.
     ///
     /// It waits before the first try: an older receiver allows one telnet
     /// connection and needs a moment to free it, and a receiver that closes
@@ -2372,28 +2450,43 @@ impl Worker {
     ///
     /// A request that comes in the meantime is refused at once, so that its
     /// caller does not wait for a connection that may not come.
+    ///
+    /// [`Telnet::connect`] ends a wait, but not sooner than `reconnect_min`
+    /// after the loss or the last try, so that many calls cannot make a tight
+    /// loop. A call during a try ends the wait after that try, see [`Retry`].
     async fn reconnect(
         &self,
+        mut wait: Duration,
         shutdown: &mut watch::Receiver<bool>,
         requests: &mut mpsc::Receiver<Request>,
-    ) -> Option<TcpStream> {
-        let mut wait = self.config.reconnect_min;
+    ) -> Option<(TcpStream, Duration)> {
         loop {
-            until_stopped(
-                shutdown,
-                refusing_requests(requests, tokio::time::sleep(wait)),
-            )
-            .await?;
+            let earliest = time::from_now(self.config.reconnect_min);
+            // Made before the check, so it gets each call after the check.
+            let wake = self.retry.wake.notified();
+            let waited = async {
+                let asked = self.retry.is_asked()
+                    || tokio::select! {
+                        () = tokio::time::sleep(wait) => false,
+                        () = wake => true,
+                    };
+                if asked {
+                    tokio::time::sleep_until(earliest).await;
+                }
+            };
+            until_stopped(shutdown, refusing_requests(requests, waited)).await?;
+            // The try serves every call before it.
+            self.retry.clear();
             let opened = until_stopped(
                 shutdown,
                 refusing_requests(requests, open(&self.host, &self.config)),
             )
             .await?;
             match opened {
-                Ok(stream) => return Some(stream),
+                Ok(stream) => return Some((stream, wait)),
                 Err(error) => tracing::debug!(host = %self.host, %error, "telnet reconnect failed"),
             }
-            wait = wait.saturating_mul(2).min(self.config.reconnect_max);
+            wait = self.config.doubled_wait(wait);
         }
     }
 
@@ -2732,6 +2825,48 @@ mod tests {
     #[test]
     fn default_settings_are_valid() {
         assert!(TelnetConfig::default().check().is_ok());
+    }
+
+    #[test]
+    fn a_retry_call_stays_until_it_is_cleared() {
+        let retry = Retry::default();
+        assert!(!retry.is_asked());
+        retry.ask();
+        retry.ask();
+        assert!(retry.is_asked());
+        assert!(retry.is_asked());
+        retry.clear();
+        assert!(!retry.is_asked());
+    }
+
+    #[tokio::test]
+    async fn a_retry_call_wakes_a_wait() {
+        let retry = Retry::default();
+        let wake = retry.wake.notified();
+        retry.ask();
+        tokio::time::timeout(Duration::from_secs(1), wake)
+            .await
+            .unwrap();
+        assert!(retry.is_asked());
+    }
+
+    #[test]
+    fn every_connection_counts_as_stable_by_default() {
+        assert_eq!(TelnetConfig::default().stable_after, Duration::ZERO);
+    }
+
+    #[test]
+    fn the_wait_doubles_up_to_its_limit() {
+        let config = TelnetConfig::default();
+        assert_eq!(
+            config.doubled_wait(Duration::from_millis(500)),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            config.doubled_wait(Duration::from_secs(20)),
+            config.reconnect_max
+        );
+        assert_eq!(config.doubled_wait(Duration::MAX), config.reconnect_max);
     }
 
     #[test]
