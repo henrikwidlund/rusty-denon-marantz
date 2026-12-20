@@ -660,6 +660,105 @@ async fn telnet_connect_keeps_the_first_wait_to_connect_again() {
 }
 
 #[tokio::test]
+async fn a_call_while_connected_does_not_end_a_later_wait() {
+    let telnet = FakeTelnet::start().await;
+    let mut config = telnet_config(telnet.port);
+    config.reconnect_max = Duration::from_secs(2);
+    config.stable_after = Duration::from_secs(10);
+    let (avr, _http) = connected(config).await;
+    status_is(&avr, TelnetStatus::Connected).await;
+    // Waits of 50, 100, 200 and 400 ms.
+    for _ in 0..4 {
+        telnet.close();
+    }
+    wait_until("the fifth connection", || telnet.connections() == 5).await;
+
+    avr.telnet_connect().await.unwrap();
+    let start = tokio::time::Instant::now();
+    telnet.close();
+    wait_until("the sixth connection", || telnet.connections() == 6).await;
+    // The fifth connection was short, so the wait is 800 ms. A kept call
+    // would end it after 50 ms.
+    assert!(
+        start.elapsed() >= Duration::from_millis(750),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn short_connections_keep_the_shortest_wait_by_default() {
+    let telnet = FakeTelnet::start().await;
+    let mut config = telnet_config(telnet.port);
+    config.reconnect_max = Duration::from_secs(2);
+    let (avr, _http) = connected(config).await;
+    status_is(&avr, TelnetStatus::Connected).await;
+
+    let start = tokio::time::Instant::now();
+    for _ in 0..5 {
+        telnet.close();
+    }
+    wait_until("the sixth connection", || telnet.connections() == 6).await;
+    // Five waits of 50 ms. Growing waits would take 1.55 s.
+    assert!(
+        start.elapsed() < Duration::from_millis(1000),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn short_connections_make_the_wait_grow() {
+    let telnet = FakeTelnet::start().await;
+    let mut config = telnet_config(telnet.port);
+    config.reconnect_max = Duration::from_secs(1);
+    config.stable_after = Duration::from_secs(10);
+    let (avr, _http) = connected(config).await;
+    status_is(&avr, TelnetStatus::Connected).await;
+
+    // The first connection and the next three are closed at once.
+    let start = tokio::time::Instant::now();
+    for _ in 0..4 {
+        telnet.close();
+    }
+    wait_until("the fifth connection", || telnet.connections() == 5).await;
+    // Waits of 50, 100, 200 and 400 ms. With a reset after each short
+    // connection, the four waits would take 200 ms.
+    assert!(
+        start.elapsed() >= Duration::from_millis(750),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn a_connection_that_lasts_starts_the_wait_again() {
+    let telnet = FakeTelnet::start().await;
+    let mut config = telnet_config(telnet.port);
+    config.reconnect_max = Duration::from_secs(2);
+    config.stable_after = Duration::from_millis(300);
+    let (avr, _http) = connected(config).await;
+    status_is(&avr, TelnetStatus::Connected).await;
+    // Waits of 50, 100, 200, 400 and 800 ms.
+    for _ in 0..5 {
+        telnet.close();
+    }
+    wait_until("the sixth connection", || telnet.connections() == 6).await;
+
+    // The sixth connection lasts longer than `stable_after`.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let start = tokio::time::Instant::now();
+    telnet.close();
+    wait_until("the seventh connection", || telnet.connections() == 7).await;
+    // 50 ms, not the 1.6 s that would follow a short connection.
+    assert!(
+        start.elapsed() < Duration::from_millis(1200),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[tokio::test]
 async fn the_connection_is_kept_alive_with_a_query() {
     let telnet = FakeTelnet::start().await;
     let mut config = telnet_config(telnet.port);

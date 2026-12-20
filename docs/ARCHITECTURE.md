@@ -185,6 +185,10 @@ without `tcp::close`. A failed first HEOS connect of the start is tried again
 by the start task (`HeosRetry`). During each wait, `Avr::heos_connect` and
 `Avr::heos_disconnect` do not wait for it.
 
+For telnet, the worker keeps the wait over connections: a connection shorter
+than `TelnetConfig::stable_after` makes the next wait twice the wait before
+it, and a longer one starts again at `reconnect_min`. The first connection of
+a task had no wait before it, so the wait after it starts at `reconnect_min`.
 `Avr::telnet_connect` and `Avr::start` end a telnet wait through a `Notify`
 that the worker listens to only while it waits, never sooner than
 `reconnect_min` after the loss or the last try. A call during a try is kept

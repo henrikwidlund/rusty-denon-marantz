@@ -849,7 +849,8 @@ have not run on a receiver:
 - A network restart of the receiver drops telnet after some time, and the
   receiver then accepts and resets the connection for a few seconds. The
   library tries again every `TelnetConfig::reconnect_min` (0.5 seconds by
-  default) until it stays connected.
+  default) until it stays connected. With `TelnetConfig::stable_after` above
+  zero, each such short connection makes the next wait longer.
 - A Dirac ART filter locks the channel levels, the dial page (HTTP status 500)
   and the crossovers.
 - The library only reads from the web interface. It never writes to it.

@@ -66,7 +66,8 @@ First release, version 0.1.0.
   (`TelnetStatus`). `Avr::is_telnet_connected` needs no feature. Settings
   are in `TelnetConfig`. The connection opens again after a drop and reads
   the state again. While it waits to open again, `telnet_connect` ends the
-  wait.
+  wait. `TelnetConfig::stable_after` makes the waits grow over connections
+  that the receiver closes at once.
 - `Avr::telnet_events` gives each `TelnetEvent` as the receiver sent it.
 - `Avr::telnet_send` sends a `Command`. `telnet_refresh` and
   `telnet_refresh_group` (`QueryGroup`) ask for values, and `telnet_ask`
