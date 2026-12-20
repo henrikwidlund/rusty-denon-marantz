@@ -82,16 +82,6 @@ side effect (`Command::AllZoneStereo`) can stay unread. Other requirements add r
 - **WHEN** a program sends a main zone volume command over HTTP to an `AppCommand` receiver
 - **THEN** a request that reads the volume and mute of all zones follows
 
-### Requirement: A set frequency and a lettered preset are not read back
-With the `http` feature, `TunerCommand::Frequency` and `TunerCommand::LetteredPreset` sent over HTTP
-SHALL NOT cause a read of the tuner band and frequency, although they can change them. A read for
-another command can still show them.
-
-#### Scenario: A set frequency
-- **GIVEN** the main zone plays the tuner
-- **WHEN** a program sets a tuner frequency over HTTP
-- **THEN** no read of the tuner page follows the command
-
 ### Requirement: Other HTTP commands read only the settings that their line matches
 With the `http` feature, a typed command that changes none of the values of the requirement "A
 command is followed by a read of what it changes", `Command::Raw` and key commands SHALL cause no
@@ -247,3 +237,20 @@ errors-and-config-checks capability says.
 #### Scenario: A zero quiet time
 - **WHEN** a program connects with a `FollowUpRead` whose `quiet` is zero
 - **THEN** `connect` returns `Err(Error::InvalidConfig(ConfigRule::FollowUpZeroTime))`
+
+### Requirement: Analog tuner tuning commands read the tuner page
+With the `http` feature and the default `AvrBuilder::follow_up_read`, `TunerCommand::Frequency`,
+`FrequencyUp`, `FrequencyDown`, `Band`, `Preset`, `PresetUp`, `PresetDown` and `LetteredPreset`
+sent over HTTP SHALL cause a read of the tuner band and frequency while the main zone plays the
+tuner. The other tuner commands (tuning mode, leaving or storing a preset, DAB settings, HD Radio)
+SHALL NOT cause one.
+
+#### Scenario: A set frequency
+- **GIVEN** the main zone plays the tuner
+- **WHEN** a program sets a tuner frequency over HTTP
+- **THEN** a read of the tuner page follows the command
+
+#### Scenario: A stored preset
+- **GIVEN** the main zone plays the tuner
+- **WHEN** a program stores a tuner preset over HTTP
+- **THEN** no read of the tuner page follows the command

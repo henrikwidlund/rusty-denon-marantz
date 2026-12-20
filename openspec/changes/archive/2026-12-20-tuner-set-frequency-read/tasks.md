@@ -17,3 +17,7 @@
 - [x] 2.3 No fuzz target changes: no parser changes
 - [x] 2.4 No `CHANGELOG.md` entry: the first release is not out, and its entry says that after a
   command over HTTP the values it changed are read
+
+## Workflow follow-up
+
+- No pull request: the code is in commit `66d4620` on `main`; archived after it was pushed.

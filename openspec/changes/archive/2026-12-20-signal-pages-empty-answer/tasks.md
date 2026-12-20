@@ -17,3 +17,7 @@
 - [x] 2.3 No fuzz target changes: no parser changes
 - [x] 2.4 No `CHANGELOG.md` entry: the first release is not out, and its entries do not say when
   the method fails
+
+## Workflow follow-up
+
+- No pull request: the code is in commit `441f316` on `main`; archived after it was pushed.

@@ -20,3 +20,7 @@
 - [x] 3.2 No fuzz target changes: no parser changes
 - [x] 3.3 `CHANGELOG.md`: the `denon-marantz-heos-proto` entry says that the text of
   `Error::InvalidJson` shows only its line and column
+
+## Workflow follow-up
+
+- No pull request: the code is in commit `ed525f4` on `main`; archived after it was pushed.
