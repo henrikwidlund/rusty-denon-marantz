@@ -537,6 +537,17 @@ mod tests {
             line(Brand::Marantz, Zone::Main, Command::MarantzKeyCode("6012")).unwrap(),
             "RCRC56012\r"
         );
+        // The longest code fills the line, one more digit is too long.
+        let longest = "1".repeat(MAX_LINE_LEN - "RCRC5\r".len());
+        let code = Command::MarantzKeyCode(&longest);
+        let written = line(Brand::Marantz, Zone::Main, code).map(|text| text.len());
+        assert_eq!(written, Ok(MAX_LINE_LEN));
+        let too_long = format!("{longest}1");
+        let code = Command::MarantzKeyCode(&too_long);
+        assert_eq!(
+            line(Brand::Marantz, Zone::Main, code),
+            Err(Error::InvalidCommandText)
+        );
         assert_eq!(
             line(Brand::Marantz, Zone::Zone2, page_up),
             Err(Error::UnsupportedKey)

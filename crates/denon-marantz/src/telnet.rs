@@ -1428,6 +1428,7 @@ impl SignalHint {
                 self.read.video = false;
                 if !self.read.channels {
                     self.due = None;
+                    self.again_due = false;
                 }
                 self.may_ask_again = false;
             }
@@ -3104,6 +3105,120 @@ mod tests {
         dv.take_due();
         dv.line("SYSDVIN --- ", AnswerLine::Answer, now, wait);
         assert_eq!(dv.due, Some(now + SIGNAL_AGAIN));
+    }
+
+    #[test]
+    fn an_empty_resolution_asks_once_more() {
+        let now = Instant::now();
+        let wait = || Duration::from_millis(500);
+        let mut hint = SignalHint::default();
+        hint.line("MSDOLBY ATMOS", AnswerLine::Other, now, wait);
+        hint.take_due();
+        hint.line("SSINFSIGRES I", AnswerLine::Answer, now, wait);
+        assert_eq!(hint.due, Some(now + SIGNAL_AGAIN));
+        assert!(hint.read.video);
+    }
+
+    #[test]
+    fn a_hint_during_the_second_read_wait_joins_it() {
+        let now = Instant::now();
+        let wait = || Duration::from_millis(500);
+        let mut hint = SignalHint::default();
+        hint.line("MSDOLBY ATMOS", AnswerLine::Other, now, wait);
+        hint.take_due();
+        hint.line("SSINFSIGRES I--- ", AnswerLine::Answer, now, wait);
+        let later = now + Duration::from_millis(200);
+        hint.line("MSDOLBY ATMOS", AnswerLine::Other, later, wait);
+        // The hint keeps the time of the second read and adds the channels.
+        assert_eq!(hint.due, Some(now + SIGNAL_AGAIN));
+        assert_eq!(
+            hint.take_due(),
+            SignalRead {
+                video: true,
+                channels: true
+            }
+        );
+        // No third video read.
+        hint.line("SSINFSIGRES I--- ", AnswerLine::Answer, later, wait);
+        assert_eq!(hint.due, None);
+    }
+
+    #[test]
+    fn a_hint_during_the_read_of_a_changed_check_joins_it() {
+        let now = Instant::now();
+        let wait = || Duration::from_millis(500);
+        let mut hint = SignalHint {
+            checking: Some("SSINFSIGHDR I"),
+            ..SignalHint::default()
+        };
+        // The connection checks each line with `line` first.
+        hint.line("SSINFSIGRES I4K24", AnswerLine::Answer, now, wait);
+        hint.check_line("SSINFSIGRES I4K24", AnswerLine::Answer, true, now);
+        assert_eq!(hint.due, Some(now));
+        let later = now + Duration::from_millis(200);
+        hint.line("MSDOLBY ATMOS", AnswerLine::Other, later, wait);
+        // The hint keeps the time and adds the channels.
+        assert_eq!(hint.due, Some(now));
+        assert_eq!(
+            hint.take_due(),
+            SignalRead {
+                video: true,
+                channels: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_known_resolution_cancels_the_video_of_a_changed_check_read() {
+        let now = Instant::now();
+        let wait = || Duration::from_millis(500);
+        let mut hint = SignalHint {
+            checking: Some("SSINFSIGHDR I"),
+            ..SignalHint::default()
+        };
+        hint.line("SSINFSIGRES I4K24", AnswerLine::Answer, now, wait);
+        hint.check_line("SSINFSIGRES I4K24", AnswerLine::Answer, true, now);
+        assert_eq!(hint.due, Some(now));
+        // Another client asked: the line has the new values.
+        hint.line("SSINFSIGRES I4K60", AnswerLine::Other, now, wait);
+        assert!(!hint.read.video);
+        // The read had no channels, so nothing is asked.
+        assert_eq!(hint.due, None);
+    }
+
+    #[test]
+    fn a_dropped_second_read_does_not_block_a_later_one() {
+        let now = Instant::now();
+        let wait = || Duration::from_millis(500);
+        let mut hint = SignalHint::default();
+        hint.line("MSDOLBY ATMOS", AnswerLine::Other, now, wait);
+        hint.take_due();
+        hint.line("SSINFSIGRES I--- ", AnswerLine::Answer, now, wait);
+        assert_eq!(hint.due, Some(now + SIGNAL_AGAIN));
+        // Another client asked: the second read is dropped.
+        hint.line("SSINFSIGRES I4K60", AnswerLine::Other, now, wait);
+        assert_eq!(hint.due, None);
+        // A changed check answer starts a new first read.
+        hint.checking = Some("SSINFSIGHDR I");
+        hint.line("SSINFSIGRES I4K24", AnswerLine::Answer, now, wait);
+        hint.check_line("SSINFSIGRES I4K24", AnswerLine::Answer, true, now);
+        hint.take_due();
+        hint.line("SSINFSIGRES I--- ", AnswerLine::Answer, now, wait);
+        assert_eq!(hint.due, Some(now + SIGNAL_AGAIN));
+    }
+
+    #[test]
+    fn an_answer_without_values_while_a_read_is_due_sets_no_second_read() {
+        let now = Instant::now();
+        let wait = || Duration::from_millis(500);
+        let mut hint = SignalHint::default();
+        hint.line("MSDOLBY ATMOS", AnswerLine::Other, now, wait);
+        hint.take_due();
+        hint.line("MSDOLBY ATMOS", AnswerLine::Other, now, wait);
+        hint.line("SSINFSIGRES I--- ", AnswerLine::Answer, now, wait);
+        // The read of the second hint stays due and asks the video.
+        assert_eq!(hint.due, Some(now + wait()));
+        assert!(hint.read.video);
     }
 
     #[test]
