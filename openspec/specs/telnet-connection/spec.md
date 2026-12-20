@@ -27,7 +27,7 @@ return its error, and nothing SHALL keep trying.
 
 ### Requirement: A call while the task runs opens nothing
 With feature `telnet`, a call of `Avr::telnet_connect` while the task runs, also while it connects
-again, SHALL open nothing.
+again, SHALL open no second connection.
 
 #### Scenario: Two connects
 - **WHEN** a caller calls `telnet_connect` twice
@@ -116,8 +116,9 @@ in another way, SHALL start the count again.
 
 ### Requirement: A lost connection is opened again with growing waits
 After a lost connection the task SHALL wait `TelnetConfig::reconnect_min` (0.5 s), then try to
-connect. After each failed try it SHALL double the wait, up to `TelnetConfig::reconnect_max` (30 s),
-and try again until it works or the task is stopped.
+connect, except as the requirements "A short connection keeps the wait growing" and "telnet_connect
+ends a wait to connect again" say. After each failed try it SHALL double the wait, up to
+`TelnetConfig::reconnect_max` (30 s), and try again until it works or the task is stopped.
 
 #### Scenario: The receiver restarts
 - **WHEN** the receiver closes the connection and its port is closed for some seconds
@@ -214,3 +215,59 @@ error names the broken rule, as the errors-and-config-checks capability says.
 - **WHEN** a caller sets `signal_check` to 2 s and `answer_quiet` to 2 s
 - **THEN** `check` returns `Error::InvalidConfig` with
   `ConfigRule::TelnetSignalCheckNotAboveAnswerQuiet`
+
+### Requirement: telnet_connect ends a wait to connect again
+With feature `telnet`, a call of `Avr::telnet_connect` or `Avr::start` while the task waits to
+connect again SHALL end that wait, but not before `TelnetConfig::reconnect_min` has passed since
+the loss or the last try. `telnet_connect` SHALL return `Ok(())` without a wait for the try. If
+the try fails, the next wait SHALL be twice the ended wait, up to `TelnetConfig::reconnect_max`.
+
+#### Scenario: A remote wakes
+- **GIVEN** the receiver was unreachable and the task waits 2 s after a failed try
+- **WHEN** the receiver is reachable again and a caller calls `telnet_connect`
+- **THEN** the task connects at once, not after the 2 s
+
+#### Scenario: A call during the first wait
+- **WHEN** the receiver closes the connection and a caller calls `telnet_connect` at once
+- **THEN** the task still waits `reconnect_min` before it tries
+
+#### Scenario: Calls in a loop
+- **GIVEN** the port of the receiver is closed
+- **WHEN** a caller calls `telnet_connect` again and again
+- **THEN** the tries are at least `reconnect_min` apart
+
+### Requirement: A call during a try counts for the next wait
+With feature `telnet`, a call of `Avr::telnet_connect` or `Avr::start` while the task tries to
+connect again SHALL end the wait after that try, if it fails, by the same rule. A call while the
+task is connected SHALL change nothing, also not a later wait.
+
+#### Scenario: A remote wakes while a try runs
+- **GIVEN** the task tries to connect again and the try fails
+- **WHEN** a caller called `telnet_connect` during that try
+- **THEN** the next try comes `reconnect_min` after the failed try
+
+#### Scenario: A call while connected
+- **WHEN** a caller calls `telnet_connect` while connected, and the connection is then lost
+- **THEN** the call does not shorten any wait after the loss
+
+### Requirement: A short connection keeps the wait growing
+With feature `telnet`, when a connection that the task opened after a wait ends before
+`TelnetConfig::stable_after` has passed since it opened, the next wait SHALL be twice that wait,
+up to `TelnetConfig::reconnect_max`. A connection that lasted at least `stable_after`, or the
+first connection of the task, SHALL start the next wait at `reconnect_min`. The default
+`stable_after` is zero, so every connection counts as long enough.
+
+#### Scenario: A receiver that closes each connection at once
+- **GIVEN** `stable_after` is 10 s
+- **WHEN** the receiver accepts each connection and closes it at once
+- **THEN** the waits before the connections are 0.5 s, 1 s, 2 s and more, up to `reconnect_max`
+
+#### Scenario: A connection that lasts
+- **GIVEN** `stable_after` is 10 s and the waits have grown
+- **WHEN** a connection lasts 10 s or more and is then lost
+- **THEN** the next wait is `reconnect_min`
+
+#### Scenario: The default
+- **GIVEN** `stable_after` is zero
+- **WHEN** the receiver accepts each connection and closes it at once
+- **THEN** each wait is `reconnect_min`

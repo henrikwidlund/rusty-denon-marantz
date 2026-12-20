@@ -26,3 +26,7 @@ Depends on the change telnet-connect-ends-reconnect-wait: both change `Worker::r
 - [x] 2.3 `CHANGELOG.md`: the telnet entry names `TelnetConfig::stable_after`
 - [x] 2.4 No fuzz target changes: no parser changes
 - [x] 2.5 No manual test with a real receiver: no new line or request
+
+## Workflow follow-up
+
+- Pull request #26, merged to `main` as `8bbaec2`; archived after the merge.
