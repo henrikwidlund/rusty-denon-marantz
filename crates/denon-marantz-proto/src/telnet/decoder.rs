@@ -1,6 +1,7 @@
 //! Splits the telnet byte stream into lines.
 
-/// Longest line that is kept while its end is missing. A longer line is dropped.
+/// Longest line that is kept. A longer line is dropped, also when it comes
+/// whole in one call.
 const MAX_LINE: usize = 8192;
 
 /// Splits bytes from the receiver into lines that end with a carriage return.

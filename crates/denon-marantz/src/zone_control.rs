@@ -53,7 +53,9 @@ macro_rules! steps {
 /// a range that the receiver lists ([`Info::ranges`](crate::Info::ranges)),
 /// gives [`Error::NumberOutOfRange`], and nothing is sent. A listed step is
 /// checked too. Each volume (limit, power on, fixed) is checked against the
-/// highest volume of the zone.
+/// highest volume of the zone. A half step for the volume limit, the power-on
+/// volume or the fixed volume, and an auto standby value that the zone does
+/// not take, also give [`Error::NumberOutOfRange`], and nothing is sent.
 ///
 /// Each method returns when the command is sent, as [`Avr::send`] does.
 /// That does not mean that the receiver did it: the new value comes as an
@@ -288,7 +290,7 @@ impl<'a> ZoneControl<'a> {
         self.send(Command::SelectSoundMode(code)).await
     }
 
-    /// Presses a remote key that has no telnet command, for example
+    /// Presses a key of the infrared remote, see [`RemoteKey`], for example
     /// [`RemoteKey::NextTrack`].
     ///
     /// # Errors
@@ -313,13 +315,14 @@ impl<'a> ZoneControl<'a> {
     }
 
     /// Presses a Marantz key by the digits after `RCRC5`, for example
-    /// `2708105`.
+    /// `2708105`. The zone of this control does not change the line that is
+    /// sent.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidCommand`] if the text is empty or has a
-    /// character that is not a digit, and [`Error::Unsupported`] if the
-    /// receiver is a Denon. See also [`ZoneControl`].
+    /// Returns [`Error::InvalidCommand`] if the text is empty, has a character
+    /// that is not a digit, or makes the line too long, and
+    /// [`Error::Unsupported`] if the receiver is a Denon. See also [`ZoneControl`].
     pub async fn press_marantz_code(&self, digits: &str) -> Result<(), Error> {
         self.send(Command::MarantzKeyCode(digits)).await
     }

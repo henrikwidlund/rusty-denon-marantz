@@ -3,10 +3,11 @@
 //! It reads what plays, the play state, the position and the repeat and
 //! shuffle modes, and it controls the transport. It also reads and plays the
 //! queue, HEOS Favorites and quick selects, and plays streams and inputs.
-//! The client does not keep or control the volume and mute: on the AVC-A10H,
-//! the HEOS volume is shared by the zones, so use telnet or HTTP for them. For
-//! other HEOS devices, the protocol crate has the volume and mute commands of
-//! players and groups, and [`Heos::send`] sends them.
+//! The client does not keep or control the volume and mute: on an AV receiver
+//! with one player for all its zones, the HEOS volume is shared by the zones,
+//! so use telnet or HTTP for them. For other HEOS devices, the protocol crate
+//! has the volume and mute commands of players and groups, and [`Heos::send`]
+//! sends them.
 //!
 //! The protocol is in the `denon-marantz-heos-proto` crate, also as
 //! [`proto`].
@@ -18,10 +19,10 @@
 //! use tokio::sync::broadcast::error::RecvError;
 //!
 //! # async fn run() -> Result<(), denon_marantz_heos::Error> {
-//! let heos = Heos::connect("192.168.1.20").await?;
+//! let heos = Heos::connect("192.0.2.20").await?;
 //! let mut changes = heos.changes();
 //! let pid = heos
-//!     .player_by_ip("192.168.1.20".parse().unwrap())
+//!     .player_by_ip("192.0.2.20".parse().unwrap())
 //!     .expect("the receiver is a player");
 //!
 //! loop {
@@ -42,9 +43,9 @@
 //!
 //! # What the device does
 //!
-//! - The AVC-A10H has one player for all its zones. Its HEOS volume events
-//!   come from the main zone and from zone 2, and it sends no HEOS event for
-//!   mute.
+//! - An AV receiver can have one player for all its zones. Its HEOS volume
+//!   events can then come from more than one zone, and it might send no HEOS
+//!   event for mute.
 //! - A stopped player keeps its last item, also after the receiver changed to
 //!   a source that is not HEOS. [`PlayerState::current_media`] hides it.
 //! - The device can report the play state as not known. The state is then

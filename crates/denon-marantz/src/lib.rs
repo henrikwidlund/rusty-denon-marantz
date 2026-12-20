@@ -43,7 +43,7 @@
 //! use tokio::sync::broadcast::error::RecvError;
 //!
 //! # async fn run() -> Result<(), denon_marantz::Error> {
-//! let avr = Arc::new(Avr::builder("192.168.1.20").connect().await?);
+//! let avr = Arc::new(Avr::builder("192.0.2.20").connect().await?);
 //! // Subscribe before the start, so that no change is missed.
 //! let mut changes = avr.changes();
 //! let mut started = avr.start().await?;

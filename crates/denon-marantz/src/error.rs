@@ -158,7 +158,7 @@ pub enum Error {
     /// The receiver did not answer in time.
     #[error("{request}: no answer within {limit:?}")]
     Timeout {
-        /// The request, for example `GET http://10.0.0.5:80/goform/Deviceinfo.xml`.
+        /// The request, for example `GET http://192.0.2.5:80/goform/Deviceinfo.xml`.
         request: String,
         /// The time that was allowed.
         limit: Duration,
@@ -241,9 +241,9 @@ pub enum Error {
     /// ended after a stop.
     #[error("another start of this receiver is still running")]
     StartRunning,
-    /// The command asks for a value, and the receiver answers that on telnet
-    /// only, so nothing was sent over HTTP. Another try over HTTP gives the
-    /// same error.
+    /// The command asks for a value (its line ends with `?`), and the
+    /// receiver answers that on telnet only, so nothing was sent over HTTP.
+    /// Another try over HTTP gives the same error.
     #[error("the command asks for a value, which the receiver answers on telnet only")]
     QueryNeedsTelnet,
     /// The telnet connection is not open, so nothing was sent. A line whose

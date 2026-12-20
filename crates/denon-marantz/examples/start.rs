@@ -2,8 +2,8 @@
 //! the start read and the main values of the state.
 //!
 //! ```sh
-//! cargo run --release -p denon-marantz --example start -- 192.168.1.20
-//! cargo run --release -p denon-marantz --example start -- 192.168.1.20 --no-signal-pages --listen 5
+//! cargo run --release -p denon-marantz --example start -- 192.0.2.20
+//! cargo run --release -p denon-marantz --example start -- 192.0.2.20 --no-signal-pages --listen 5
 //! ```
 //!
 //! Options after the address:

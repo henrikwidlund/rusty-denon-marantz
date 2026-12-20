@@ -501,10 +501,10 @@ impl Info {
     /// [`UpdateMethod::StatusPages`] for [`ReceiverType::Avr`] and
     /// [`UpdateMethod::AppCommand`] for the other types, [`Brand::Denon`], an
     /// empty name, the main zone only, [`TunerInfo::Unknown`], default ranges,
-    /// no absent values and `None` or `false` for the rest. Set the zones
-    /// with [`Info::set_zone_count`]. [`ReceiverType::port`] gives the usual
-    /// port. [`Info::stable_id`] gives an error while the type proof is
-    /// [`TypeProof::Failed`].
+    /// no absent values, `0` for [`Info::reported_quick_selects`] and `None`
+    /// or `false` for the rest. Set the zones with [`Info::set_zone_count`].
+    /// [`ReceiverType::port`] gives the usual port. [`Info::stable_id`] gives
+    /// an error while the type proof is [`TypeProof::Failed`].
     #[must_use]
     pub fn new(host: impl Into<String>, receiver_type: ReceiverType, port: u16) -> Self {
         let update_method = if receiver_type == ReceiverType::Avr {
@@ -2172,12 +2172,13 @@ impl Avr {
             .store(false, Ordering::Relaxed);
     }
 
-    /// Reads one web interface page into the state. Returns an error only if
-    /// the receiver is not reachable, or if no port of the probe answered
-    /// with HTTP. A page that fails with a server error or an unreadable
-    /// answer is asked for once more: the receiver does this at random,
-    /// about once in 90 requests, and answers the second time. Adds the page
-    /// to the missing pages by the rules of [`MissingSources::web_pages`] and
+    /// Reads one web interface page into the state. Skips the page if it is
+    /// in the missing pages or if the receiver has no web interface. Returns
+    /// an error only if the receiver is not reachable, or if no port of the
+    /// probe answered with HTTP. A page that fails with a server error or an
+    /// unreadable answer is asked for once more: the receiver sometimes fails
+    /// at random and answers the second time. Adds the page to the missing
+    /// pages by the rules of [`MissingSources::web_pages`] and
     /// [`MissingSources::web_pages_failed`].
     async fn read_web_interface<T>(
         &self,
@@ -2481,10 +2482,10 @@ impl Avr {
     /// # Errors
     ///
     /// The errors of `Avr::telnet_send` if telnet is used, and of
-    /// [`Avr::http_send`] otherwise. A query (a command that asks for a value)
-    /// gives [`Error::QueryNeedsTelnet`] whenever telnet is not connected, also
-    /// while it connects again. Ask again when `Avr::telnet_status` is
-    /// connected.
+    /// [`Avr::http_send`] otherwise. A query (a command whose line ends with
+    /// `?`) gives [`Error::QueryNeedsTelnet`] whenever telnet is not
+    /// connected, also while it connects again. Ask again when
+    /// `Avr::telnet_status` is connected.
     pub async fn send(&self, zone: Zone, command: Command<'_>) -> Result<(), Error> {
         #[cfg(feature = "telnet")]
         if self.is_telnet_connected() {
@@ -2583,9 +2584,9 @@ impl Avr {
     /// Returns [`Error::InvalidCommand`] if the command has text that cannot be
     /// sent, and [`Error::NumberOutOfRange`] for a value outside a range in
     /// [`Info::ranges`] or between its steps. Returns
-    /// [`Error::QueryNeedsTelnet`] for a query (a command that asks for a
-    /// value): the receiver answers it on telnet only. Returns the errors of
-    /// an HTTP request if it fails.
+    /// [`Error::QueryNeedsTelnet`] for a query (a command whose line ends with
+    /// `?`): the receiver answers it on telnet only. Returns the errors of an
+    /// HTTP request if it fails.
     pub async fn http_send(&self, zone: Zone, command: Command<'_>) -> Result<(), Error> {
         let info = self.info();
         let line = command::encode_checked(info.brand, &info.ranges, zone, &command)?;
@@ -2704,12 +2705,11 @@ impl Avr {
     /// [`TelnetConfig::answer_quiet`] counts as not answered: some receivers
     /// never answer some queries. Gives the queries that were not answered,
     /// each once. A query whose answer comes late, but before this returns,
-    /// is not given.
-    /// Queries that are added while this waits are covered too. Queries that
-    /// the connection asks by itself, for example after a signal hint or for
-    /// a signal check, are not given; their answers still change the state
-    /// and send events. The list can have queries of sound settings that the
-    /// current sound mode does not answer, see
+    /// is not given. Queries that are added while this waits are covered too.
+    /// Queries that the connection asks by itself, for example after a signal
+    /// hint or for a signal check, are not given; their answers still change
+    /// the state and send events. The list can have queries of sound settings
+    /// that the current sound mode does not answer, see
     /// [`SoundModeUse`](denon_marantz_proto::SoundModeUse). `DC?` (digital
     /// codec) without an answer is not given: many receivers that have the
     /// value do not answer it. See also [`Started::all_synced`].

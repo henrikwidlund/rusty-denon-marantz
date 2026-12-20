@@ -1,7 +1,9 @@
-//! Remote keys that have no telnet command.
+//! Keys of the infrared remote, sent as their codes.
 //!
 //! The receiver accepts these keys as text on telnet, the same text as the
-//! infrared remote sends. Functions that have a telnet command are not here.
+//! infrared remote sends. Most of them have no other telnet command. A few,
+//! such as the keys that set the volume to 0, -20 or -40 dB, do the same as a
+//! telnet command.
 
 use core::fmt::Write as _;
 
@@ -9,7 +11,7 @@ use crate::brand::Brand;
 use crate::error::{Argument, Error};
 use crate::zone::Zone;
 
-/// A remote key that has no telnet command.
+/// A key of the infrared remote. Most keys have no other telnet command.
 ///
 /// A key that the receiver of a brand or a zone does not have gives
 /// [`Error::UnsupportedKey`] when it is sent. Marantz keys work on the main

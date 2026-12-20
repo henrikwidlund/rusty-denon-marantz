@@ -3,8 +3,8 @@
 //! ```sh
 //! cargo run -p denon-marantz --example discover
 //! cargo run -p denon-marantz --example discover -- --same-host
-//! cargo run -p denon-marantz --example discover -- --from 192.168.1.4
-//! cargo run -p denon-marantz --example discover -- --target 192.168.1.10:1900
+//! cargo run -p denon-marantz --example discover -- --from 192.0.2.4
+//! cargo run -p denon-marantz --example discover -- --target 192.0.2.10:1900
 //! cargo run -p denon-marantz --features mdns --example discover -- --mdns
 //! cargo run -p denon-marantz --features mdns --example discover -- --mdns-only
 //! RUST_LOG=denon_marantz=debug cargo run -p denon-marantz --example discover
@@ -18,7 +18,7 @@
 //! - `--from ADDRESS`: search from this local address only. The default is every
 //!   IPv4 address of the computer.
 //! - `--target ADDRESS:PORT`: send the searches to this address and not to the
-//!   multicast address, for example `192.168.1.10:1900`. A receiver answers a
+//!   multicast address, for example `192.0.2.10:1900`. A receiver answers a
 //!   search that is sent to it. This needs no multicast.
 //! - `--mdns`: search with mDNS too, and join the answers. Needs the `mdns`
 //!   feature.
@@ -68,7 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 config.target = args
                     .next()
                     .and_then(|value| value.parse().ok())
-                    .ok_or("--target needs an address and a port, for example 192.168.1.10:1900")?;
+                    .ok_or("--target needs an address and a port, for example 192.0.2.10:1900")?;
             }
             "--wait" => {
                 let seconds: f64 = args

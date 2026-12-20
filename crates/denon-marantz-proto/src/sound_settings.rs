@@ -201,8 +201,9 @@ pub struct SoundSettings {
     /// Height gain of Dolby `PLIIz`.
     pub height_gain: Option<PliizHeightGain>,
     /// Settings that have a name or a value that this library does not know.
-    /// The key is the name without `PS`, the value is the text that follows
-    /// it. A known value of a name removes its entry. For a name that has an
+    /// The key is the name without `PS`, or without `SS` for the tactile
+    /// transducer (`SSTTR`). The value is the text that follows it. A known
+    /// value of a name removes its entry. For a name that has an
     /// on/off value and a number (`EFF`, `SWL`, `DIL`), only a known number
     /// removes it.
     pub other: BTreeMap<String, String>,
@@ -214,10 +215,11 @@ pub struct SoundSettings {
 const ON_OFF_AND_NUMBER: [&str; 3] = ["EFF", "SWL", "DIL"];
 
 impl SoundSettings {
-    /// Applies a `PS` event. `name` is the name without `PS`, for example
-    /// `RSTR`, and `value` is the text that follows it. Returns true if
-    /// something changed. Events that the state keeps in other values, such
-    /// as the tone control, do not come here.
+    /// Applies a `PS` event or an `SSTTR` event. `name` is the name without
+    /// `PS` or `SS`, for example `RSTR` or `TTRLEV`, and `value` is the text
+    /// that follows it. Returns true if something changed. Events that the
+    /// state keeps in other values, such as the tone control, do not come
+    /// here.
     pub(crate) fn apply(&mut self, name: &str, value: &str) -> bool {
         let value = value.trim();
         match self.apply_known(name, value) {

@@ -122,7 +122,8 @@ gaps: hints and checks.
 
 **Hints.** When the signal changes, some receivers send one of these lines:
 
-- the sound mode (`MS`) or `SSINFAISSIG`, also with the same value,
+- a line that starts with `MS` (the sound mode, also a quick select) or
+  `SSINFAISSIG`, also with the same value,
 - a new audio sample rate (`SSINFAISFSV`).
 
 After the first such line, telnet waits a random time
@@ -130,11 +131,14 @@ After the first such line, telnet waits a random time
 asks for the video signal and the channels. Answers to queries of this
 connection are not hints.
 
-- A line with a known input resolution in the meantime cancels the video
-  queries. This can be the answer to another client's query: the receiver
-  sends answers to every telnet client. The channels are still asked.
-- When the answer has no input resolution yet (`---`), telnet asks for the
-  video signal once more after 1 s.
+- A line with a known input resolution in the meantime, for example the answer
+  to another client's query, leaves out the video queries. The receiver sends
+  answers to every telnet client.
+- When the answer has no input resolution yet (`---` or empty), telnet asks
+  for the video signal once more after 1 s.
+
+The exact rules, also for a hint while a read is already due, are in
+`openspec/specs/signal-tracking/spec.md`.
 
 **Checks.** Some changes come without any line, for example a PCM start
 without a sample rate, or SDR to Dolby Vision with the same audio. So on

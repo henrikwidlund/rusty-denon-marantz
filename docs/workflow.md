@@ -99,8 +99,8 @@ the library commits to, a boundary of the public API, a "we are deliberately _no
 
 In short: a **change** describes _work to build_; an **ADR** records _a decision and its
 rationale_. ADRs are **immutable** once accepted. To change a decision, write a _new_ ADR whose
-`Supersedes:` field names the old one; the schema's `adr` step follows those links to find the
-decisions that are in force.
+`Supersedes:` field names the old one; the design and `adr` steps of the schema follow those links
+to find the decisions that are in force.
 
 ## Tooling
 

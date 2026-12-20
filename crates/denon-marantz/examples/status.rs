@@ -4,8 +4,8 @@
 //! share the output.
 //!
 //! ```sh
-//! cargo run -p denon-marantz --example status -- 192.168.1.20
-//! RUST_LOG=denon_marantz=debug cargo run -p denon-marantz --example status -- 192.168.1.20
+//! cargo run -p denon-marantz --example status -- 192.0.2.20
+//! RUST_LOG=denon_marantz=debug cargo run -p denon-marantz --example status -- 192.0.2.20
 //! ```
 
 use denon_marantz::Avr;

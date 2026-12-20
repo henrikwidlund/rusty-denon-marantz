@@ -79,10 +79,11 @@ fn network_error(request: &str, source: mdns_sd::Error) -> Error {
 /// used. A service that is removed before the wait ends is left out. A device
 /// that is not an AV receiver is left out. A receiver whose description
 /// cannot be read is kept if the device information proves that it is an AV
-/// receiver, and then has only the model and no friendly name. The serial
-/// number is the one in the description, or the device identifier of the
-/// announcement if the description has none. The result is sorted by
-/// address.
+/// receiver. It then has no friendly name, and its other values are as
+/// described for a receiver without a device description in
+/// [`DiscoveredReceiver`]. The serial number is the one in the description,
+/// or the device identifier of the announcement if the description has none.
+/// The result is sorted by address.
 ///
 /// Only [`DiscoveryConfig::wait`], [`DiscoveryConfig::http`] and
 /// [`DiscoveryConfig::probes`] are used. [`DiscoveryConfig::interfaces`],
@@ -98,7 +99,7 @@ fn network_error(request: &str, source: mdns_sd::Error) -> Error {
 ///
 /// Returns [`Error::InvalidConfig`] if [`DiscoveryConfig::check`] fails;
 /// nothing is sent then. Returns [`Error::Network`] if the mDNS service
-/// cannot be created.
+/// cannot be created or cannot start to browse.
 pub async fn discover_mdns(config: &DiscoveryConfig) -> Result<Vec<DiscoveredReceiver>, Error> {
     config.check()?;
     let mut receivers = Vec::new();
@@ -471,9 +472,9 @@ mod tests {
 
     #[test]
     fn a_public_address_is_never_used() {
-        let public = ["93.184.216.34", "2001:db8::1"].map(|a| a.parse::<IpAddr>().unwrap());
+        let public = ["203.0.113.34", "2001:db8::1"].map(|a| a.parse::<IpAddr>().unwrap());
         assert_eq!(Announced::from_parts(public, |_| None), None);
-        let mixed = ["93.184.216.34", "192.168.1.9"].map(|a| a.parse::<IpAddr>().unwrap());
+        let mixed = ["203.0.113.34", "192.168.1.9"].map(|a| a.parse::<IpAddr>().unwrap());
         let announced = Announced::from_parts(mixed, |_| None).unwrap();
         assert_eq!(announced.address, "192.168.1.9".parse::<IpAddr>().unwrap());
     }

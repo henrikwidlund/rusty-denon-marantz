@@ -33,20 +33,24 @@ use crate::telnet::{Telnet, TelnetStatus};
 ///
 /// The read waits until no command came for `quiet`, so a key that is held
 /// down causes one read, not one for each command. It does not wait longer
-/// than `longest_wait` after the first command, so the state also changes
-/// while commands keep coming. The read has only the values that the command
-/// changed: for example the volume and mute for a volume command. The wait
-/// also ends when a late value is due; the values of the commands are read
-/// with it.
+/// than `longest_wait` after the first command that is taken for a read, so
+/// the state also changes while commands keep coming. The read has only the
+/// values that the command changed: for example the volume and mute for a
+/// volume command. The wait also ends when a late value is due; the values
+/// of the commands are read with it.
 ///
 /// The receiver shows a new power state, source or sound mode late in its
 /// answers, up to a few seconds. So these are read again every `retry_every`,
-/// until a read shows a change, but not more than `retries` times. Such a
-/// read is not held back by commands for other values.
+/// until a read shows a change, but not more than `retries` times after the
+/// read for the last command for that value. Such a read is not held back by
+/// commands for other values.
 ///
 /// A source command of the main zone also reads the sound mode, because the
 /// receiver keeps a sound mode for each source. That sound mode is read with
-/// the source, until a read shows the new source.
+/// the source, until a read shows the new source. The fast settings of
+/// `AppCommand0300.xml` that are read for a source or sound mode command are
+/// read again with it in the same way, because the receiver shows them late
+/// too.
 ///
 /// Start from `FollowUpRead::default()` and set the fields you need:
 ///
@@ -62,12 +66,15 @@ use crate::telnet::{Telnet, TelnetStatus};
 pub struct FollowUpRead {
     /// Time without a command before the read.
     pub quiet: Duration,
-    /// Longest time between the first command and the read.
+    /// Longest time between the first command and the read. The time starts
+    /// when the first command is taken for a read: a command that comes
+    /// during a read starts it when that read ends.
     pub longest_wait: Duration,
     /// Time between the reads of the power state, the source and the sound
     /// mode, until one shows a change.
     pub retry_every: Duration,
-    /// The most reads that follow the first read of these values.
+    /// The most reads of these values that follow the read for the last
+    /// command for that value.
     pub retries: u8,
 }
 

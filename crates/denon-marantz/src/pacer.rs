@@ -148,8 +148,11 @@ struct Inner {
 
 /// Makes callers wait so that requests keep the chosen spacing.
 ///
-/// One value is shared by all callers that talk to one receiver. A request
-/// that arrives after a pause is sent at once.
+/// Each [`HttpClient`](crate::HttpClient) has its own pacer, shared by the
+/// callers of that client. An [`Avr`](crate::Avr) has one client for the
+/// port it connected on (commands, `AppCommand` requests and status pages)
+/// and one for the web interface, so each of them has its own pacer.
+/// A request that arrives after a pause is sent at once.
 #[derive(Debug)]
 pub struct Pacer {
     adaptive: Option<Adaptive>,

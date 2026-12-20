@@ -37,8 +37,8 @@
 //! The URL of [`Command::PlayStream`] is sent as it is: the device does not
 //! decode it. `&`, `=` and `%` in the name of [`Command::PlayInput`] are
 //! encoded. Values in the `message` of answers and events are decoded by
-//! [`Message::get`]. Text in the payload is used as the device sends it: the
-//! AVC-A10H sends `&` in a song name as it is, not as `%26`.
+//! [`Message::get`]. Text in the payload is used as the device sends it: a
+//! device can send `&` in a song name as it is, not as `%26`.
 
 mod command;
 mod controls;

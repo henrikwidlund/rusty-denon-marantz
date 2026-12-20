@@ -128,18 +128,22 @@ pub struct TelnetConfig {
     pub answer_quiet: Duration,
     /// Shortest wait before the video signal is asked after a hint. Some
     /// receivers do not send video signal changes. When the signal changes,
-    /// they send the sound mode (`MS`) or `SSINFAISSIG`, also with the same
-    /// value, or a new audio sample rate (`SSINFAISFSV`). After the first such
-    /// line, the video signal and channel queries are sent after a random wait
-    /// between this and [`TelnetConfig::signal_wait_max`]. Answers to queries
-    /// of this connection are not hints. A line with a known input resolution
-    /// in the meantime cancels the video queries, for example when another
-    /// client asked. If that client asked only for the resolution, the other
-    /// values can stay old. The channel queries are still sent. The random wait
-    /// makes it less likely that several clients ask at the same time. When
-    /// the answer has no input resolution yet (`---`), the video queries are
-    /// sent once more after 1 s. Some changes send none of these lines, see
-    /// [`TelnetConfig::signal_check`].
+    /// they send a line that starts with `MS` (the sound mode, also a quick
+    /// select) or `SSINFAISSIG`, also with the same value, or a new audio
+    /// sample rate (`SSINFAISFSV`). After the first such line, the video
+    /// signal and channel queries are sent after a random wait between this
+    /// and [`TelnetConfig::signal_wait_max`]. The random wait makes it less
+    /// likely that several clients ask at the same time. Answers to queries of
+    /// this connection are not hints.
+    ///
+    /// A line with a known input resolution in the meantime, for example the
+    /// answer to a query of another client, leaves out the video queries. If
+    /// that client asked only for the resolution, the other values can stay
+    /// old. When the answer has no input resolution yet, the video queries
+    /// are sent once more after 1 s. The exact rules are in the
+    /// signal-tracking spec of the repository
+    /// (`openspec/specs/signal-tracking/spec.md`). Some changes send none of
+    /// these lines, see [`TelnetConfig::signal_check`].
     pub signal_wait_min: Duration,
     /// Longest wait before the signal is asked after a hint, see
     /// [`TelnetConfig::signal_wait_min`].
@@ -184,10 +188,11 @@ pub struct TelnetConfig {
     /// receiver that wakes up from standby ignores lines that come too soon.
     /// It applies to [`Command::DevicePowerOn`](crate::Command::DevicePowerOn)
     /// and [`Command::PowerOn`](crate::Command::PowerOn) when the state does
-    /// not say that a zone is on. HTTP requests and
-    /// [`Command::Raw`](crate::Command::Raw) are not held. The hold ends when
-    /// the connection ends. The protocol asks for 1 s. Zero turns it off. It
-    /// must not be above [`TelnetConfig::keep_alive`]. The default is 0.5 s.
+    /// not say that a zone is on. HTTP requests are not held.
+    /// [`Command::Raw`](crate::Command::Raw) does not start the hold, but its
+    /// line waits for a hold that runs. The hold ends when the connection
+    /// ends. The protocol asks for 1 s. Zero turns it off. It must not be
+    /// above [`TelnetConfig::keep_alive`]. The default is 0.5 s.
     pub power_on_hold: Duration,
 }
 
@@ -1366,8 +1371,8 @@ struct SignalHint {
     read: SignalRead,
     /// `due` is the second read after an answer without values.
     again_due: bool,
-    /// The last read was the first one after a hint, and asked the video
-    /// signal.
+    /// The last read was the first one after a hint or a changed check
+    /// answer, and asked the video signal.
     may_ask_again: bool,
     /// The last audio sample rate that the receiver sent by itself. It
     /// repeats it every few seconds.
@@ -1452,7 +1457,8 @@ impl SignalHint {
         }
     }
 
-    /// True for a sound mode, `SSINFAISSIG`, or a new audio sample rate.
+    /// True for a line that starts with `MS` or `SSINFAISSIG`, or for a new
+    /// audio sample rate.
     fn is_hint(&mut self, line: &str) -> bool {
         let Some(rate) = line.strip_prefix("SSINFAISFSV ") else {
             return line.starts_with("MS") || line.starts_with("SSINFAISSIG");

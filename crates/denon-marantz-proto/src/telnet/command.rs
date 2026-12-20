@@ -173,8 +173,8 @@ pub enum Command<'a> {
     SetVideoSetting(VideoSettingValue),
     /// Sets a sound setting, for example the room size or the audio delay.
     SetSoundSetting(SoundSettingValue),
-    /// Presses a remote key that has no telnet command. See [`RemoteKey`] for
-    /// the errors.
+    /// Presses a key of the infrared remote, see [`RemoteKey`], also for the
+    /// errors.
     RemoteKey(RemoteKey),
     /// Presses a Denon key by its number, for example `945`. The zone gives
     /// the category, so this cannot press a playback key: use
@@ -182,7 +182,10 @@ pub enum Command<'a> {
     /// for Marantz.
     DenonKeyCode(u16),
     /// Presses a Marantz key by the digits after `RCRC5`, for example
-    /// `2708105`. Returns [`Error::UnsupportedKey`] for Denon.
+    /// `2708105`. The zone does not change the line. Returns
+    /// [`Error::UnsupportedKey`] for Denon, and [`Error::InvalidCommandText`]
+    /// if the text is empty, has a character that is not a digit, or makes the
+    /// line too long.
     MarantzKeyCode(&'a str),
     /// Sends text as it is, for example a query like `PW?`.
     Raw(&'a str),

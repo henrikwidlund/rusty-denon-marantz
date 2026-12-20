@@ -7,8 +7,10 @@
 //! Telnet events change one value at a time. An event with text that cannot be
 //! read is ignored, so the last known value stays. Signal values are the
 //! exception: a signal text that cannot be read makes the value unknown, see
-//! [`SignalState`]. An `AppCommand` answer is a full snapshot. A value in it
-//! that cannot be read makes the value unknown.
+//! [`SignalState`]. Most `PS` and `SSTTR` settings that [`SoundSettings`] does
+//! not know, or whose value it cannot read, keep their text in
+//! [`SoundSettings::other`]. An `AppCommand` answer is a full snapshot. A value
+//! in it that cannot be read makes the value unknown.
 //!
 //! The web interface has values that telnet does not report. A page fills its
 //! values when it is read, and the receiver does not send changes of it.
@@ -1823,7 +1825,8 @@ impl State {
     /// entry has the name, the source stays. A zone whose source changes gets
     /// a follow-up change, see [`State::take_follow_ups`]. The search runs
     /// after each name, so while the names of two sources are swapped, a
-    /// zone can get the other source until the next answer.
+    /// zone can get the other source until the new names and the next answer
+    /// with the name of the zone's source have come.
     fn source_names_change(
         &mut self,
         update: impl FnOnce(&mut SourceList) -> bool,

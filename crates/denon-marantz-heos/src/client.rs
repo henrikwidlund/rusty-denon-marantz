@@ -302,7 +302,8 @@ impl Heos {
     }
 
     /// The player with this IP address. An IPv4-mapped IPv6 address matches
-    /// its IPv4 address. The AVC-A10H has one player for all its zones.
+    /// its IPv4 address. An AV receiver can have one player for all its
+    /// zones.
     ///
     /// After the device wakes up, it can take some time to find its players.
     /// A player that is not known yet comes later with

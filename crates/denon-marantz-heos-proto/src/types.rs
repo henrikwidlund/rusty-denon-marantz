@@ -198,14 +198,14 @@ pub struct Player<'a> {
     /// Firmware version.
     #[serde(default, borrow, deserialize_with = "de::option_text")]
     pub version: Option<Cow<'a, str>>,
-    /// IP address as text. Not in the protocol specification, but the
-    /// AVC-A10H sends it.
+    /// IP address as text. Not in the protocol specification, but some
+    /// devices send it.
     #[serde(default, borrow, deserialize_with = "de::option_text")]
     pub ip: Option<Cow<'a, str>>,
     /// Network type: `wired`, `wifi` or `unknown`.
     #[serde(default, borrow, deserialize_with = "de::option_text")]
     pub network: Option<Cow<'a, str>>,
-    /// Line out level type: 1 variable, 2 fixed. The AVC-A10H sends 0.
+    /// Line out level type: 1 variable, 2 fixed. Some devices send 0.
     #[serde(default, deserialize_with = "de::lenient_number")]
     pub lineout: Option<u8>,
     /// Line out control when the level is fixed: 1 none, 2 IR, 3 trigger,

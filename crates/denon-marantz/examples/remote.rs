@@ -1,12 +1,12 @@
 //! Sends one command to a receiver and prints the events, with the time of each.
 //!
 //! ```sh
-//! cargo run -p denon-marantz --example remote -- 192.168.1.20 volume-up
-//! cargo run -p denon-marantz --example remote -- 192.168.1.20 volume -40.5
-//! cargo run -p denon-marantz --example remote -- 192.168.1.20 --zone 2 power-on
-//! cargo run -p denon-marantz --example remote -- 192.168.1.20 raw "MV?"
-//! cargo run -p denon-marantz --example remote -- 192.168.1.20 --wait 15 --listen 2 mute
-//! RUST_LOG=denon_marantz=debug cargo run -p denon-marantz --example remote -- 192.168.1.20 mute
+//! cargo run -p denon-marantz --example remote -- 192.0.2.20 volume-up
+//! cargo run -p denon-marantz --example remote -- 192.0.2.20 volume -40.5
+//! cargo run -p denon-marantz --example remote -- 192.0.2.20 --zone 2 power-on
+//! cargo run -p denon-marantz --example remote -- 192.0.2.20 raw "MV?"
+//! cargo run -p denon-marantz --example remote -- 192.0.2.20 --wait 15 --listen 2 mute
+//! RUST_LOG=denon_marantz=debug cargo run -p denon-marantz --example remote -- 192.0.2.20 mute
 //! ```
 //!
 //! Options before the command:

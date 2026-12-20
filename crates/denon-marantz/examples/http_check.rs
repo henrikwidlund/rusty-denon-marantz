@@ -5,11 +5,11 @@
 //! phases with `http-` in the name, `rate` and `load` do not open it.
 //!
 //! ```sh
-//! cargo run --release -p denon-marantz --example http_check -- 192.168.1.20 queries
-//! cargo run --release -p denon-marantz --example http_check -- 192.168.1.20 effects
-//! cargo run --release -p denon-marantz --example http_check -- 192.168.1.20 http-effects
-//! cargo run --release -p denon-marantz --example http_check -- 192.168.1.20 rate 50 40
-//! cargo run --release -p denon-marantz --example http_check -- 192.168.1.20 load 10 50 --no-follow-up
+//! cargo run --release -p denon-marantz --example http_check -- 192.0.2.20 queries
+//! cargo run --release -p denon-marantz --example http_check -- 192.0.2.20 effects
+//! cargo run --release -p denon-marantz --example http_check -- 192.0.2.20 http-effects
+//! cargo run --release -p denon-marantz --example http_check -- 192.0.2.20 rate 50 40
+//! cargo run --release -p denon-marantz --example http_check -- 192.0.2.20 load 10 50 --no-follow-up
 //! ```
 //!
 //! The phases that only read:

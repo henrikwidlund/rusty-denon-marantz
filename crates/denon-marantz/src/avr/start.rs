@@ -1,5 +1,5 @@
-//! The fast start: the state is usable after one HTTP request, and the rest
-//! fills in while the caller already works.
+//! The fast start: the state is usable after the HTTP read of the zones, and
+//! the rest fills in while the caller already works.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -508,21 +508,23 @@ impl Avr {
     /// Fills the state as fast as the receiver allows.
     ///
     /// It reads the zones with [`Avr::update`]. If that works, it opens telnet
-    /// and returns, so the state is usable then. If the telnet port does not
-    /// answer, the call waits for the connect timeout of the telnet settings
-    /// first. In the background it asks telnet first for what the HTTP read
-    /// does not give. It also reads, one after the other: the video signal
-    /// page, the audio signal and the channels with `AppCommand0300.xml`, the
-    /// rest of [`Avr::update_signal_and_settings`], the pages that say which
-    /// settings are available, and the channels page if `AppCommand0300.xml`
-    /// did not give the channels. A page that fails is tried once more. The
-    /// telnet queries for the signal that the pages answer are not sent,
-    /// unless a page could not be read. A page that does not answer after
-    /// another page did is reported as [`PageStatus::NoAnswer`]. If the web
-    /// interface refuses the connection for the video page, or neither the
-    /// video page nor the first page after it answers, the other pages are
-    /// not asked. A video page that could not connect for another reason is
-    /// read again after the other pages.
+    /// (unless [`StartOptions::telnet`] is off) and returns, so the state is
+    /// usable then. If the telnet port does not answer, the call waits for the
+    /// connect timeout of the telnet settings first. In the background it asks
+    /// telnet first for what the HTTP read does not give. It also reads, one
+    /// after the other: the video signal page, the audio signal and the
+    /// channels with `AppCommand0300.xml`, the rest of
+    /// [`Avr::update_signal_and_settings`], the pages that say which settings
+    /// are available, and the channels page if `AppCommand0300.xml` did not
+    /// give the channels. The video signal page and the channels page are
+    /// read only with [`StartOptions::signal_pages`]. A page that fails is
+    /// tried once more. The telnet queries for the signal that the pages
+    /// answer are not sent, unless a page could not be read. A page that does
+    /// not answer after another page did is reported as
+    /// [`PageStatus::NoAnswer`]. If the web interface refuses the connection
+    /// for the video page, or neither the video page nor the first page after
+    /// it answers, the other pages are not asked. A video page that could not
+    /// connect for another reason is read again after the other pages.
     ///
     /// Use [`Started::basic_synced`] to wait for the HTTP reads and
     /// [`Started::all_synced`] to wait for the telnet answers too. The values

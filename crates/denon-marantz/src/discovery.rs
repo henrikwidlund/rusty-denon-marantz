@@ -180,13 +180,18 @@ pub struct DiscoveredReceiver {
     /// An IPv6 address is without brackets. A link-local IPv6 address comes
     /// without its zone, so it does not work.
     pub host: String,
-    /// Brand, from the manufacturer.
+    /// Brand, from the manufacturer. Without a device description (mDNS
+    /// only), from the device information or the model text of the mDNS
+    /// announcement, else Denon.
     pub brand: Brand,
-    /// Manufacturer from the device description.
+    /// Manufacturer from the device description. Without one, the name of
+    /// the brand.
     pub manufacturer: String,
-    /// Model from the device description.
+    /// Model from the device description. Without one, from the device
+    /// information or the mDNS announcement.
     pub model_name: Option<String>,
-    /// Name that the user gave the receiver.
+    /// Name that the user gave the receiver. `None` without a device
+    /// description.
     pub friendly_name: Option<String>,
     /// Serial number from the device description, or from the mDNS
     /// announcement (`did`) if it has none. Trimmed; `None` if the receiver
@@ -426,8 +431,8 @@ async fn search_ssdp(
     Ok(false)
 }
 
-/// Sorts by the address as a number, so `192.168.1.3` comes before
-/// `192.168.1.20`. A host that is not an address comes last.
+/// Sorts by the address as a number, so `192.0.2.3` comes before
+/// `192.0.2.20`. A host that is not an address comes last.
 pub(crate) fn sort_by_address(receivers: &mut [DiscoveredReceiver]) {
     receivers.sort_by_cached_key(|r| {
         let address = r.host.parse::<IpAddr>().ok();

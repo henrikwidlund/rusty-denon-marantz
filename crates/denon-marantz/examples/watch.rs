@@ -4,8 +4,8 @@
 //! remote control, and watch the lines that follow.
 //!
 //! ```sh
-//! cargo run -p denon-marantz --example watch -- 192.168.1.20
-//! RUST_LOG=denon_marantz=debug cargo run -p denon-marantz --example watch -- 192.168.1.20
+//! cargo run -p denon-marantz --example watch -- 192.0.2.20
+//! RUST_LOG=denon_marantz=debug cargo run -p denon-marantz --example watch -- 192.0.2.20
 //! ```
 //!
 //! The events can have personal data, for example a title that plays.

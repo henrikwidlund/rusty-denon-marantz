@@ -93,7 +93,8 @@ reads the state again.
 - Whether the receiver answers the HDMI output over HTTP
   (`Info::hdmi_output_over_http()`). Receivers from about 2016 do.
 - Which `AppCommand` queries the receiver lists (`Info::queries`). Receivers
-  from about 2015 list them, and the library sends only those.
+  from about 2015 list them. The library leaves out the tone control query and
+  the `AppCommand0300.xml` queries that are not in the list.
 - Whether the receiver has a tuner and which bands it has (`Info::tuner`,
   `Avr::tuner_info`, `probe_tuner`).
   - `Info::tuner` is known only when the device information says it.
@@ -122,7 +123,7 @@ differ like this:
 | Without `AppCommand` | Read over the status pages. |
 | From about 2011 to 2016 | More settings, see the `Older` query group in [Telnet queries](#telnet-queries). |
 | Before about 2013 | Send `99` for the lowest volume and `995` for -80.5 dB. Both are read as the lowest volume. |
-| From about 2015 | List in `Deviceinfo.xml` which `AppCommand` queries they answer. Only those are sent. |
+| From about 2015 | List in `Deviceinfo.xml` which `AppCommand` queries they answer. The tone control query and the `AppCommand0300.xml` queries are sent only if listed. |
 | From about 2016 | HTTP on port 8080. List their features and value ranges in `Deviceinfo.xml`. Answer the HDMI output over HTTP. Give more settings over `AppCommand0300.xml`. |
 | `CommApiVers` 0301 or higher | Have HEOS. Telnet checks the signal, see [Signal changes](#signal-changes). |
 
@@ -160,7 +161,7 @@ use denon_marantz::{Avr, Zone};
 use tokio::sync::broadcast::error::RecvError;
 
 async fn run() -> Result<(), denon_marantz::Error> {
-    let avr = Arc::new(Avr::builder("192.168.1.20").connect().await?);
+    let avr = Arc::new(Avr::builder("192.0.2.20").connect().await?);
     let mut changes = avr.changes(); // subscribe before the start, so no change is missed
     let mut started = avr.start().await?; // the zones are in the state when this returns
 
@@ -444,7 +445,7 @@ A program that does not want telnet never opens it: use
     read.
   - The receiver shows a new power state, source or sound mode late. So
     these are read again every 1.5 s until a read shows a change, at most 3
-    times.
+    times after the read for the last command for that value.
   - Commands for other values that come in that time do not delay these
     reads: the first wait ends when such a read is due, and the values of
     the commands are read with it.
@@ -490,9 +491,9 @@ use denon_marantz_heos::Heos;
 use tokio::sync::broadcast::error::RecvError;
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let heos = Heos::connect("192.168.1.20").await?; // the state is read when this returns
+    let heos = Heos::connect("192.0.2.20").await?; // the state is read when this returns
     // `None` for some time after the device wakes up, see the notes below.
-    let pid = heos.player_by_ip("192.168.1.20".parse()?).ok_or("no player")?;
+    let pid = heos.player_by_ip("192.0.2.20".parse()?).ok_or("no player")?;
     let mut changes = heos.changes();
     heos.play_preset(pid, 1).await?; // the first HEOS Favorite
 
@@ -634,12 +635,12 @@ receiver.
 
 ```sh
 cargo run -p denon-marantz --example discover
-cargo run -p denon-marantz --example status -- 192.168.1.20
-cargo run -p denon-marantz --example watch -- 192.168.1.20
-cargo run -p denon-marantz --example start -- 192.168.1.20
-cargo run -p denon-marantz --example remote -- 192.168.1.20 volume -35
-cargo run -p denon-marantz-heos --example heos_watch -- 192.168.1.20
-cargo run -p denon-marantz-heos --example heos_remote -- 192.168.1.20
+cargo run -p denon-marantz --example status -- 192.0.2.20
+cargo run -p denon-marantz --example watch -- 192.0.2.20
+cargo run -p denon-marantz --example start -- 192.0.2.20
+cargo run -p denon-marantz --example remote -- 192.0.2.20 volume -35
+cargo run -p denon-marantz-heos --example heos_watch -- 192.0.2.20
+cargo run -p denon-marantz-heos --example heos_remote -- 192.0.2.20
 ```
 
 `http_check` tests commands over HTTP on a real receiver. It changes settings
@@ -868,7 +869,7 @@ use denon_marantz::{Avr, TelnetConfig};
 async fn connect() -> Result<Avr, denon_marantz::Error> {
     let mut telnet = TelnetConfig::default();
     telnet.reconnect_max = Duration::from_secs(10);
-    Avr::builder("192.168.1.20").telnet_config(telnet).connect().await
+    Avr::builder("192.0.2.20").telnet_config(telnet).connect().await
 }
 ```
 

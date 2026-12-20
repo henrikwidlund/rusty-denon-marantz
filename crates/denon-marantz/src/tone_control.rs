@@ -11,10 +11,11 @@ use crate::status::{Blocker, Feature, SettingStatus};
 /// [`Avr::tone`].
 ///
 /// Bass and treble work only while tone control is on. A method that changes
-/// them turns tone control on first if the state says that it is off. The
-/// receiver ignores that with any Dirac Live filter selected. It sends no
-/// answer and no error. So these methods return [`Error::ToneControlBlocked`]
-/// and send nothing when the state shows a Dirac filter. Audyssey Dynamic EQ
+/// them turns tone control on first unless the state says that it is on, so
+/// also when the state does not know it. The receiver ignores that with any
+/// Dirac Live filter selected. It sends no answer and no error. So a method
+/// that must turn tone control on returns [`Error::ToneControlBlocked`] and
+/// sends nothing when the state shows a Dirac filter. Audyssey Dynamic EQ
 /// might also block it, but that is not confirmed, so it is not checked. To
 /// send the command anyway, use [`Avr::send`] with [`Command::ToneControl`].
 ///
