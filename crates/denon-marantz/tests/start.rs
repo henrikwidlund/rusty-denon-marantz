@@ -1754,6 +1754,62 @@ async fn stored_missing_sources_are_not_asked_again_with_known_values() {
 }
 
 #[tokio::test]
+async fn refresh_signal_pages_does_not_count_an_answer_without_values() {
+    // After the start, the signal pages give valid XML that is not a page,
+    // and `AppCommand0300.xml` gives an answer with no items.
+    let good = Arc::new(AtomicBool::new(true));
+    let web = {
+        let good = Arc::clone(&good);
+        Fake::start(move |seen| match seen.path.as_str() {
+            VIDEO_SIGNAL_PATH if good.load(Ordering::SeqCst) => Reply::Body(VIDEO_PAGE.to_vec()),
+            AUDIO_CHANNELS_PATH if good.load(Ordering::SeqCst) => Reply::Body(AUDIO_PAGE.to_vec()),
+            VIDEO_SIGNAL_PATH | AUDIO_CHANNELS_PATH => Reply::Body(b"<x/>".to_vec()),
+            _ => Reply::Status(404),
+        })
+        .await
+    };
+    let full = common::appcommand0300_answer("");
+    let empty = "<?xml version=\"1.0\" encoding=\"utf-8\" ?><rx></rx>".to_owned();
+    let answer_good = Arc::clone(&good);
+    // The start calls `Avr::update`, which asks tone control.
+    let receiver = common::receiver_with_info_and_signal_answers(
+        AVR_X_OUTPUT_SETTINGS_INFO,
+        true,
+        move |_| {
+            let answer = if answer_good.load(Ordering::SeqCst) {
+                &full
+            } else {
+                &empty
+            };
+            Reply::Body(answer.clone().into_bytes())
+        },
+    )
+    .await;
+    let avr = Arc::new(
+        fake_builder(&receiver, ReceiverType::AvrX2016)
+            .web_interface_port(web.port)
+            .web_interface_config(test_http_config())
+            .connect()
+            .await
+            .unwrap(),
+    );
+    let mut started = avr
+        .start_with(StartOptions::new().telnet(false))
+        .await
+        .unwrap();
+    started.basic_synced().await;
+    let channels = avr.snapshot().device().signal.channels.clone();
+    assert!(channels.input.is_some());
+    let asked = web.count_path(AUDIO_CHANNELS_PATH);
+    good.store(false, Ordering::SeqCst);
+    let error = avr.refresh_signal_pages().await.unwrap_err();
+    assert!(matches!(error, Error::NothingRead), "{error:?}");
+    // The channels from the start are kept, and their page is not read.
+    assert_eq!(web.count_path(AUDIO_CHANNELS_PATH), asked);
+    assert_eq!(avr.snapshot().device().signal.channels, channels);
+}
+
+#[tokio::test]
 async fn refresh_signal_pages_asks_telnet_for_bt2020_after_a_change() {
     let (_web, telnet, avr) = quiet_telnet().await;
     telnet.send(b"SSINFSIGRES I1080p50\rSSINFSIGCOS 11\rSSINFSIGECI 55\r");

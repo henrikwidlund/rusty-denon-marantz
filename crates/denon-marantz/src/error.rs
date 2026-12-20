@@ -222,7 +222,7 @@ pub enum Error {
         limit: usize,
     },
     /// The receiver answered, but nothing was read: every page that was asked
-    /// for was missing, refused or not readable.
+    /// for was missing, refused, not readable or had no values.
     #[error("nothing was read: no page that was asked for could be read")]
     NothingRead,
     /// The library does not know the code of this sound mode of the list or

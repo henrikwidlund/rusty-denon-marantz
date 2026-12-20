@@ -19,7 +19,7 @@ use tokio::task::{AbortHandle, JoinHandle};
 
 #[cfg(feature = "telnet")]
 use super::UpdateMethod;
-use super::{Avr, Info};
+use super::{Answered0300, Avr, Info};
 use crate::details::{PageStatus, SettingsAvailabilityDetails, SkipReason};
 use crate::error::Error;
 #[cfg(feature = "telnet")]
@@ -899,7 +899,9 @@ impl Avr {
     /// Returns an error if nothing was read: the error of a request that did
     /// not reach the receiver or of a probe of the web interface port, or
     /// [`Error::NothingRead`] if all answered with nothing that can be read,
-    /// or if no page was asked because all are missing.
+    /// or if no page was asked because all are missing. An answer of
+    /// `AppCommand0300.xml` with only error items or no items has nothing
+    /// that can be read.
     pub async fn refresh_signal_pages(&self) -> Result<(), Error> {
         self.in_span(self.refresh_signal_pages_in()).await
     }
@@ -910,19 +912,27 @@ impl Avr {
         // channels page is not read: the answer is more complete than the
         // page. A busy receiver can leave them out of one answer; the page has
         // none for a stream of objects and would clear them.
-        let appcommand0300 = self.update_signal_and_settings_with_channels().await;
-        let answered = matches!(appcommand0300, Ok((PageStatus::Read, _)));
+        let appcommand0300 = self.update_signal_and_settings_with_answered().await;
+        // The commands of an answer that was read.
+        let answered = match &appcommand0300 {
+            Ok((PageStatus::Read, answered)) => Some(*answered),
+            _ => None,
+        };
         let video = self.read_video_page().await;
-        let channels = if matches!(appcommand0300, Ok((PageStatus::Read, true)))
-            || (answered && self.channels_from_appcommand())
+        let channels = if answered.is_some_and(Answered0300::has_channels)
+            || (answered.is_some() && self.channels_from_appcommand())
         {
             Ok(PageStatus::Skipped(SkipReason::AlreadyRead))
         } else {
             self.read_channels_page().await
         };
-        let is_read =
-            |result: &Result<PageStatus, Error>| result.as_ref().is_ok_and(|s| s.has_values());
-        if answered || is_read(&video) || is_read(&channels) {
+        // An answer with only error items or none has no values. A skipped
+        // channels page counts only through the answer that made it skip.
+        let has_values = answered.is_some_and(|answered| !answered.is_empty());
+        let is_read = |result: &Result<PageStatus, Error>| {
+            result.as_ref().is_ok_and(|status| status.is_read())
+        };
+        if has_values || is_read(&video) || is_read(&channels) {
             return Ok(());
         }
         // Nothing was read: say why. The pages can answer while

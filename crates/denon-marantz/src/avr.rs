@@ -115,7 +115,7 @@ const _: () = assert!(APPCOMMAND0300_COMMANDS.len() <= 8);
 /// The commands of [`APPCOMMAND0300_COMMANDS`] whose item in an answer was
 /// not an error item, one bit for each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Answered0300(u8);
+pub(crate) struct Answered0300(u8);
 
 impl Answered0300 {
     /// The bit of `definition`. `0` for a command that is not in the list.
@@ -133,6 +133,11 @@ impl Answered0300 {
     fn has(self, definition: &Definition) -> bool {
         let bit = Self::bit(definition);
         bit != 0 && self.0 & bit == bit
+    }
+
+    /// The answer had no item that is not an error item.
+    const fn is_empty(self) -> bool {
+        self.0 == 0
     }
 
     /// The answer had the channels of the signal and of the speakers.
@@ -3041,20 +3046,18 @@ impl Avr {
 
     /// Does the work of [`Avr::update_signal_and_settings`].
     async fn update_signal_and_settings_in(&self) -> Result<PageStatus, Error> {
-        self.update_signal_and_settings_with_channels()
+        self.update_signal_and_settings_with_answered()
             .await
             .map(|(status, _)| status)
     }
 
-    /// Like [`Avr::update_signal_and_settings`]. Also gives true if the answer
-    /// has items for the channels of the signal and of the speakers that are
-    /// not error items.
-    pub(crate) async fn update_signal_and_settings_with_channels(
+    /// Like [`Avr::update_signal_and_settings`]. Also gives the commands
+    /// whose items in the answer are not error items.
+    pub(crate) async fn update_signal_and_settings_with_answered(
         &self,
-    ) -> Result<(PageStatus, bool), Error> {
+    ) -> Result<(PageStatus, Answered0300), Error> {
         self.read_appcommand0300(&self.appcommand0300_commands, &self.appcommand0300_body)
             .await
-            .map(|(status, answered)| (status, answered.has_channels()))
     }
 
     /// The commands of the first `AppCommand0300.xml` request of the last
