@@ -185,6 +185,12 @@ without `tcp::close`. A failed first HEOS connect of the start is tried again
 by the start task (`HeosRetry`). During each wait, `Avr::heos_connect` and
 `Avr::heos_disconnect` do not wait for it.
 
+`Avr::telnet_connect` and `Avr::start` end a telnet wait through a `Notify`
+that the worker listens to only while it waits, never sooner than
+`reconnect_min` after the loss or the last try. A call during a try is kept
+in a flag and ends the wait after that try. A call while the connection is
+open is dropped when it is lost.
+
 A stop closes the connection with `tcp::close`: it shuts down the write side
 and reads until the receiver closes its side, for at most `CLOSE_LIMIT` (1 s).
 A socket that is closed with unread data sends a reset, and the receiver can

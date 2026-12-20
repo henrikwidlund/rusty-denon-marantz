@@ -183,6 +183,10 @@ async fn run() -> Result<(), denon_marantz::Error> {
 `Avr::with_state` reads the state without a copy, for example
 `avr.with_state(|state| state.zone(Zone::Main).power)`.
 `Avr::is_telnet_connected` tells if the telnet connection is open now.
+While telnet waits to connect again after a drop, `Avr::telnet_connect` ends
+the wait, so it tries at once, for example when the device that runs the
+program wakes from standby. It does not try sooner than
+`TelnetConfig::reconnect_min` after the drop or the last try.
 
 ### Start
 

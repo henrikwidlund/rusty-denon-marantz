@@ -11,12 +11,12 @@ use std::time::Duration;
 
 use common::{
     AUDIO_PAGE, AVR_X_DIRAC_INFO, AVR_X_INFO, AVR_X_OUTPUT_SETTINGS_INFO, AVR_X_SETTINGS_INFO,
-    CHANNEL_LEVELS_PAGE, DISTANCES_PAGE, FakeTelnet, LOOPBACK_V6, LogBuffer, Reply, TUNER_PAGE,
-    WAIT_LIMIT, appcommand0300_answer, assert_no_requests, avr_x_receiver, avr_x_receiver_on,
-    avr_x_receiver_with_info, avr_x_receiver_with_pages, contains, count_lines, fake_builder,
-    fake_group_queries, fake_receiver_gets, local_builder, output_settings_item, quick_follow_up,
-    receiver_with_audyssey, receiver_with_info_and_signal_answers, src, test_telnet_config,
-    wait_until,
+    CHANNEL_LEVELS_PAGE, DISTANCES_PAGE, FakeTelnet, LOOPBACK, LOOPBACK_V6, LogBuffer, Reply,
+    TUNER_PAGE, WAIT_LIMIT, appcommand0300_answer, assert_no_requests, avr_x_receiver,
+    avr_x_receiver_on, avr_x_receiver_with_info, avr_x_receiver_with_pages, contains, count_lines,
+    fake_builder, fake_group_queries, fake_receiver_gets, local_builder, output_settings_item,
+    quick_follow_up, receiver_with_audyssey, receiver_with_info_and_signal_answers, src,
+    test_telnet_config, wait_until,
 };
 use denon_marantz::{
     Argument, Ask, AskWait, Avr, AvrBuilder, Blocker, Command, ConfigRule, Error, Feature,
@@ -584,6 +584,79 @@ async fn the_connection_is_opened_again_after_it_is_lost() {
         avr.snapshot().zone(Zone::Main).volume.is_some()
     })
     .await;
+}
+
+/// An `Avr` whose telnet port accepted one connection and is then closed,
+/// with these waits. Gives the fake web interface and the address to open
+/// the port again.
+async fn closed_after_one_connection(
+    reconnect_min: Duration,
+    reconnect_max: Duration,
+) -> (Avr, common::Fake, std::net::SocketAddr) {
+    let listener = tokio::net::TcpListener::bind(LOOPBACK).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut config = telnet_config(address.port());
+    // A refused try ends within this time on every system.
+    config.connect_timeout = Duration::from_millis(200);
+    config.reconnect_min = reconnect_min;
+    config.reconnect_max = reconnect_max;
+    // The listener ends after the first connection, so the port is closed.
+    let first = tokio::spawn(async move { listener.accept().await.unwrap().0 });
+    let (avr, http) = connected(config).await;
+    drop(first.await.unwrap());
+    status_is(&avr, TelnetStatus::Disconnected).await;
+    (avr, http, address)
+}
+
+#[tokio::test]
+async fn telnet_connect_ends_the_wait_to_connect_again() {
+    let (avr, _http, address) =
+        closed_after_one_connection(Duration::from_millis(500), Duration::from_secs(30)).await;
+
+    // Tries at 0.5 s and at most 1.7 s fail, each within 0.2 s. The task
+    // then waits 2 s.
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    let listener = tokio::net::TcpListener::bind(address).await.unwrap();
+    avr.telnet_connect().await.unwrap();
+    // With the call, the try comes within 0.1 s. Without it, 1.2 s or more
+    // from now.
+    let _second = timeout(Duration::from_secs(1), listener.accept())
+        .await
+        .expect("the call ends the wait")
+        .unwrap();
+    status_is(&avr, TelnetStatus::Connected).await;
+}
+
+#[tokio::test]
+async fn calls_in_a_loop_do_not_make_a_tight_loop_of_tries() {
+    let (logs, _guard) = LogBuffer::capture("denon_marantz=debug");
+    let (avr, _http, _address) =
+        closed_after_one_connection(Duration::from_millis(200), Duration::from_secs(10)).await;
+
+    let start = tokio::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(1500) {
+        avr.telnet_connect().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // At most one try per 0.2 s.
+    let tries = logs.text().matches("telnet reconnect failed").count();
+    assert!((1..=9).contains(&tries), "{tries} tries");
+}
+
+#[tokio::test]
+async fn telnet_connect_keeps_the_first_wait_to_connect_again() {
+    let telnet = FakeTelnet::start().await;
+    let mut config = telnet_config(telnet.port);
+    config.reconnect_min = Duration::from_secs(1);
+    config.reconnect_max = Duration::from_secs(2);
+    let (avr, _http) = connected(config).await;
+
+    telnet.close();
+    status_is(&avr, TelnetStatus::Disconnected).await;
+    avr.telnet_connect().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(telnet.connections(), 1, "no try before reconnect_min");
+    wait_until("the second connection", || telnet.connections() == 2).await;
 }
 
 #[tokio::test]
@@ -4066,7 +4139,7 @@ async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     // Accepted sockets keep the small buffer.
     socket.set_recv_buffer_size(4096).unwrap();
-    socket.bind(common::LOOPBACK.parse().unwrap()).unwrap();
+    socket.bind(LOOPBACK.parse().unwrap()).unwrap();
     let listener = socket.listen(1).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (written, first_bytes) = tokio::sync::oneshot::channel();
