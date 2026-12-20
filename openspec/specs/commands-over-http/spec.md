@@ -190,15 +190,6 @@ With the `http` feature, the tone control read after a command SHALL be skipped 
 - **WHEN** a program sends a bass command over HTTP
 - **THEN** no tone control read follows
 
-### Requirement: The tuner page is read only while the tuner plays
-With the `http` feature, the read after a tuner band or frequency command SHALL read the tuner page
-only while the main zone plays the tuner.
-
-#### Scenario: A tuner command with another source
-- **GIVEN** the main zone plays `GAME`
-- **WHEN** a program sends a tuner frequency command over HTTP
-- **THEN** the tuner page is not read
-
 ### Requirement: The read after a command uses the status pages without AppCommand
 With the `http` feature, on a receiver with `UpdateMethod::StatusPages`, the read after a power,
 volume, source, sound mode or device command SHALL read the status pages of the zones. Tone control,
@@ -254,3 +245,8 @@ SHALL NOT cause one.
 - **GIVEN** the main zone plays the tuner
 - **WHEN** a program stores a tuner preset over HTTP
 - **THEN** no read of the tuner page follows the command
+
+#### Scenario: A tuner command with another source
+- **GIVEN** the main zone plays `GAME`
+- **WHEN** a program steps the tuner frequency up over HTTP
+- **THEN** the tuner page is not read

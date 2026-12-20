@@ -43,4 +43,4 @@
 
 ## Workflow follow-up
 
-- No pull request: commit on `main`; archive after it was pushed.
+- No pull request: the change is in commit `599be37` on `main`; archived after it was pushed.
