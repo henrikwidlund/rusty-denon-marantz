@@ -14,8 +14,9 @@ context: |
   Users are programs that control a receiver (for example an integration driver for a remote)
   and their developers, so the public API is the product: it must be typed, hard to misuse,
   documented, and say what a receiver does and does not report. The crates are not on crates.io
-  yet; a breaking change is allowed, but the proposal names it. `CHANGELOG.md` gets an entry for
-  every user-visible change, in the same commit, under the topic of the API it touches.
+  yet; a breaking change is allowed as CONTRIBUTING.md ("Breaking Changes") says, and the proposal
+  names it. `CHANGELOG.md` gets an entry for every user-visible change, in the same commit, under
+  the topic of the API it touches.
 
   The library runs on small devices (aarch64 Linux) and on servers, on Linux, macOS and Windows.
   Low allocations matter on hot paths (telnet decode, command encode, state updates), but not at

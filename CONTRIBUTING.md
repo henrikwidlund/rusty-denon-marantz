@@ -30,6 +30,10 @@ Please do:
 - **DO** edit `crates/denon-marantz/README.md`. The `README.md` in the
   repository root is a symbolic link to it.
 - **DO** keep discussions focused. For a new topic, open a new issue.
+- **DO** treat examples and scripts for device tests, and other scripts, as
+  test tools, not production code: they get no edge-case hardening and no
+  review rounds of their own. Tests, fake receivers, fake HEOS devices and
+  fuzz targets are reviewed like library code.
 
 Please do not:
 
@@ -44,7 +48,9 @@ Please do not:
 
 ## Breaking Changes
 
-Describe breaking changes in the PR and explain why they are needed.
+Breaking changes are allowed until the first stable release, but they need the
+approval of the maintainers. Describe breaking changes in the PR and explain
+why they are needed.
 
 ## Suggested Workflow
 
@@ -139,7 +145,14 @@ seconds.
 
 If your change affects how the library talks to the device, test it with a
 real receiver. In your PR, say which receiver model and firmware version you
-tested with.
+tested with. A fix for a report-only receiver fault follows
+[ADR 0022](docs/adr/0022-receiver-faults-need-evidence-public-reports-included.md)
+instead.
+
+A device test script sends each action itself when a command can do it, and
+logs each command with its time. A person acts only where no command can do
+it, and only on a cue from the script, because a person cannot time an
+action to the second.
 
 ## Commit Messages
 
