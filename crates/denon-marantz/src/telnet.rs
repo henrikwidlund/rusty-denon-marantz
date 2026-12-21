@@ -1313,6 +1313,38 @@ struct Waiter {
     asked: Option<Asked>,
 }
 
+impl Waiter {
+    /// Adds the queries in `missed` that it waits for. The queries from
+    /// `shown` on are quiet misses: a probe gets them as misses, another
+    /// wait for asked queries keeps them in [`Asked::quiet_missed`]. A query
+    /// can be written twice: it is added once. A wait for asked queries gets
+    /// only its own.
+    fn add_missed(&mut self, missed: &[Cow<'static, str>], shown: usize) {
+        // A probe must know each query without an answer.
+        let probe = self
+            .asked
+            .as_ref()
+            .is_some_and(|asked| asked.order_proof.is_some());
+        if let Some(asked) = self.asked.as_mut().filter(|_| !probe) {
+            for query in &missed[shown..] {
+                if asked.remaining.contains(query) && !asked.quiet_missed.contains(query) {
+                    asked.quiet_missed.push(query.clone());
+                }
+            }
+        }
+        let missed = if probe { missed } else { &missed[..shown] };
+        for query in missed {
+            let wanted = self
+                .asked
+                .as_ref()
+                .is_none_or(|asked| asked.remaining.contains(query));
+            if wanted && !self.missed.contains(query) {
+                self.missed.push(query.clone());
+            }
+        }
+    }
+}
+
 /// The power query of the main zone: `PW?` on a receiver with one zone,
 /// else `ZM?`.
 pub(crate) const fn power_query(single_zone: bool) -> &'static str {
@@ -2062,31 +2094,8 @@ impl Queue {
         let (background, answers) = (&self.background, &self.answers);
         self.own.retain(|own| is_waiting(background, answers, own));
         let shown = missed.partition_point(|query| !is_quiet_miss(query));
-        // A query can be written twice: report it once. A wait for asked
-        // queries gets only its own.
         for waiter in &mut self.waiters {
-            // A probe must know each query without an answer.
-            let probe = waiter
-                .asked
-                .as_ref()
-                .is_some_and(|asked| asked.order_proof.is_some());
-            if let Some(asked) = waiter.asked.as_mut().filter(|_| !probe) {
-                for query in &missed[shown..] {
-                    if asked.remaining.contains(query) && !asked.quiet_missed.contains(query) {
-                        asked.quiet_missed.push(query.clone());
-                    }
-                }
-            }
-            let missed = if probe { &missed[..] } else { &missed[..shown] };
-            for query in missed {
-                let wanted = waiter
-                    .asked
-                    .as_ref()
-                    .is_none_or(|asked| asked.remaining.contains(query));
-                if wanted && !waiter.missed.contains(query) {
-                    waiter.missed.push(query.clone());
-                }
-            }
+            waiter.add_missed(&missed, shown);
         }
         if !self.waiters.iter().any(|waiter| waiter.start) {
             missed.truncate(shown);
