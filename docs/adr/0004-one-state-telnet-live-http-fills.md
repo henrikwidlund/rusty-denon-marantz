@@ -49,17 +49,24 @@ HTTP is read for what telnet does not report (README "What it does"; CHANGELOG.m
    skipped, for example for a zone that HTTP does not read. The commands-over-http capability lists
    the reads and the cases. `AvrBuilder::follow_up_read(None)` turns these reads off.
 
+Reason for HTTP: the start must be fast, and HTTP lets a program work without telnet on older
+receivers that allow only one telnet connection. The maintainer (2026-11-21): "both matter, but
+startup is more important as plugging http is mainly to support older devices with the one telnet
+connection limitation". And (2026-11-20): "using http lets the users use the telnet connection and
+the app at the same time. no receiver since at least 2016 has that limitation".
+
 Alternatives considered:
 
 - **Every call takes a telnet-or-HTTP choice.** Rejected: the stated goal was an API that is
   the same whichever way a value comes (see Context). With a choice per call, every program would
-  repeat the same choice and its fallback when telnet drops (reconstructed; not written down at the
-  time).
+  repeat the same choice and its fallback when telnet drops (the maintainer confirmed this reason on
+  2026-12-20).
 - **Telnet only.** Rejected: telnet does not report the web interface values (README "What it
   does"), and the first full fill is much slower than one HTTP request (`8eaea39`, `a335e1f`).
 - **HTTP only, with polling.** Rejected: HTTP sends no events (README "Without telnet"), so a
-  program would see changes late or poll the receiver often (reconstructed; not written down at the
-  time). HTTP alone stays possible for a program that never opens telnet (README "Without telnet").
+  program would see changes late or poll the receiver often (the maintainer confirmed this reason on
+  2026-12-20). HTTP alone stays possible for a program that never opens telnet (README "Without
+  telnet").
 
 ## Consequences
 

@@ -48,9 +48,16 @@ For `Info` and `DiscoveredReceiver`, `89cf1c9` records only the change.
 6. **Raw text stays possible** for commands that have no type yet: `Command::Raw` and the raw key
    codes.
 
-With typed values, the compiler finds a misspelled value and every place that must handle a new one,
-and a program does not depend on the text forms of the protocol (reconstructed; not written down at
-the time).
+Reason for typed values: raw strings can drift from the protocol and make the API harder to use. The
+maintainer (2026-11-29): "does this repo have any raw strings in its apis that could risk drifting
+or makes the apis more difficult to use?" The same day the maintainer said, for the Apple TV library
+ratv, that strings "probably should be avoided to prevent drift", and a type is "easier to reason
+about". The analysis that the maintainer then asked to apply named typos that the compiler catches.
+
+Reason (reconstructed), also: the compiler finds every place that must handle a new value, and a
+program does not depend on the text forms of the protocol.
+
+Reason for item 5: a choice of 2026-12-04: "New fields later = no breaking release."
 
 Alternatives considered:
 
@@ -58,6 +65,9 @@ Alternatives considered:
   (reconstructed; not written down at the time).
 - **Plain config structs built with struct literals.** Rejected: each new field breaks code outside
   the crate, see the README ("Connection settings").
+- **Clamp a config value that is out of range, with no error.** Rejected (a choice of 2026-12-02):
+  it "hides a wrong value". Each entry point checks its config at the top (a choice of the same
+  day).
 - **Fail on an unknown source name.** Rejected: receivers send names that the table does not know,
   and the user can rename sources (`fa21b33`, doc of `Source::Other`).
 

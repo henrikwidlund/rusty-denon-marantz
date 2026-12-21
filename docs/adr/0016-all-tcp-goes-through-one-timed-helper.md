@@ -37,8 +37,10 @@ caller that wants to wait for the close.
 and connect again").
 
 **HTTP keeps the connector of hyper.** HTTP has its own lifetime of connections, and a request is
-canceled by dropping its future (stated by the maintainers at the time; not in a commit message).
-hyper keeps a pool (module doc of `http`: one client keeps a small pool of connections).
+canceled by dropping its future. hyper keeps a pool (module doc of `http`: one client keeps a small
+pool of connections). The maintainer (2026-12-02): "http should have its own lifetime, but should be
+possible to cancel the same way as the other things. http client pooling is not something i think
+we should implement ourselves".
 
 The fake telnet port and the fake HEOS device of the tests check each close by the client, and a
 fake fails a test on a plain close unless the test allows it.
@@ -47,8 +49,9 @@ Alternatives considered:
 
 - **Abort the task on a drop.** Rejected: it sends a reset (`7cfcaf2`).
 - **A graceful close for a lost connection too.** Not done: a lost connection is dropped at once,
-  without `tcp::close` (docs/ARCHITECTURE.md "Close and connect again"). A lost receiver does not
-  take part in a close, so there is nothing to save (reconstructed; not written down at the time).
+  without `tcp::close` (docs/ARCHITECTURE.md "Close and connect again"). A graceful close would add
+  up to 1 s before each reconnect (a choice of 2026-12-03). The known cost: after a refused HEOS
+  register the device is alive, and it may get a reset.
 - **HTTP through `tcp::connect`.** Rejected for the reasons above.
 
 ## Consequences

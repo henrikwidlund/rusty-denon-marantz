@@ -74,7 +74,8 @@ Alternatives considered:
   `AppCommand0300.xml` request, the audio request first, telnet held back until after
   `AppCommand0300.xml`, the telnet audio queries right after the quick select, `GetOutputSettings`
   moved or dropped). Rejected: in the measurements (see Context), each made a value of a higher
-  priority come later, or gave no gain.
+  priority come later, or gave no gain. The maintainer on one of them (2026-11-21): "no, i do not
+  think it's worth it to have hdr info come seconds later to have 3-4 toggles early."
 - **Parallel HTTP reads.** Rejected: the receiver serves them one at a time (see Context).
 
 ## Consequences

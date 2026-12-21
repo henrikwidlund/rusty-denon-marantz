@@ -11,19 +11,21 @@
 ## Context
 
 The workspace has a size-optimized `embedded` profile for small devices (`Cargo.toml`), and some
-paths run for every line a receiver sends. A receiver can send many telnet lines per second
-(reconstructed; not written down at the time), and a HEOS device sends progress events every few
-seconds while music plays (module doc of `crates/denon-marantz-heos-proto/tests/allocations.rs`).
-The maintainers asked for low allocations and good performance, but not at the cost of code that
-is hard to maintain (stated by the maintainers at the time; not in a commit message).
+paths run for every line a receiver sends. A receiver can send many telnet lines per second (a
+maintainer note of 2026-12-01: 20 to 40 lines per second while another client asked queries), and a
+HEOS device sends progress events every few seconds while music plays (module doc of
+`crates/denon-marantz-heos-proto/tests/allocations.rs`). The maintainers asked for low allocations
+and good performance, but not at the cost of code that is hard to maintain. The maintainer
+(2026-11-04): "i didn't say allocation free, i said low allocations. don't make the code difficult
+to maintain to save bytes, not a good tradeoff".
 
 The library also reads XML (`AppCommand` answers, `Deviceinfo.xml`, the web interface pages), HTTP
 answers and HEOS JSON. These come from a device on the network and must be parsed safely.
 
 The XML code uses quick-xml from the first XML commit (`27f7bd6`). Before that commit, an own
 zero-allocation XML scanner was tried and replaced with quick-xml. The reason: the scanner was hard
-to maintain, and an own XML parser is a security risk (stated by the maintainers at the time; not in
-a commit message).
+to maintain, and an own XML parser is a security risk. The maintainer (2026-11-04): "xml can be a
+security problem, so best not roll our own".
 
 ## Decision
 

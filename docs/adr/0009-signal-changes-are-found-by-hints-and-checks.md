@@ -53,14 +53,22 @@ video signal. There is no check without telnet. The maintainers chose the limit 
 BT.2020 not known, and the connection asks it once more on a receiver that reports it, unless
 `Info::absent` has it.
 
-**This is inside the library.** Callers do not poll. Extra reads are preferred over missed values
-(stated by the maintainers at the time; not in a commit message).
+**This is inside the library.** Callers do not poll. Extra reads are preferred over missed values.
+The maintainer (2026-11-20): "it is fine, better more than miss/incorrect data"; and (2026-11-25):
+"one extra query is 50ms for a case that doesn't always happen - it is fine".
+
+Reason for the checks: the maintainer (2026-11-22): "since the app from denon also checks every 5s,
+then we should also be able to do that, in combination with not sending a query we just got an
+answer to". The checks are on by default (a choice of the same day, over checks only on request).
+For the misses, the maintainer (2026-11-22): "one strike is too narrow, make it three".
 
 Alternatives considered:
 
-- **The caller polls `refresh_signal`.** Rejected: a poll adds traffic also when nothing changes
-  (stated by the maintainers at the time; not in a commit message). Every caller would also repeat
-  it (reconstructed; not written down at the time).
+- **The caller polls `refresh_signal`.** Rejected: a poll adds traffic also when nothing changes.
+  The maintainer (2026-11-20): "i don't think it's worth the manual poll. it will generate noise."
+  A read after a hint also shows the right value sooner than a poll. The maintainer (2026-11-20):
+  "your suggestion is smarter, as it would check when the signal changes, which would show correct
+  info sooner".
 - **Leave out a check query after one miss.** Rejected: on a busy receiver single misses happen
   although the value exists (`1c43d2b`, doc of `Setting::quiet_changes`: a busy receiver can leave
   a query without an answer).

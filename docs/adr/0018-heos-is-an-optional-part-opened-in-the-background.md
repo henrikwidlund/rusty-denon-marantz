@@ -51,7 +51,8 @@ Alternatives considered:
 - **HEOS in the main crate, always on.** Not chosen: most programs would build and open a second
   protocol they do not use (reconstructed; not written down at the time).
 - **Wait for HEOS in the start.** Not chosen: a slow or missing HEOS device would delay the
-  control of the receiver (reconstructed; not written down at the time).
+  control of the receiver. The maintainer gave the same rule for the waits of telnet (2026-12-09):
+  "what we need to avoid is blocking volume and other important things".
 - **A typed HEOS volume event.** Not chosen. Public record: PR #1 (HEOS mixes the zones of an
   AV receiver), issue #8 (volume works better over telnet and HTTP), and `e1535c3` (PR #10: the
   volume events still come as `Event::Unknown`). The telnet events already give the volume and

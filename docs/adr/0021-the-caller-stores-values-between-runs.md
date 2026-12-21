@@ -16,14 +16,17 @@ probe found absent, and the quick selects that it reported. Finding these again 
 time at every start (README "Connect from stored values": with stored values, `connect` skips these
 requests).
 
-A program that controls a receiver from a remote that sleeps connects again after each wake
-(reconstructed; not written down at the time). Just after a wake the network can be down for a
-moment, and a request before the first command can be lost (README "Short network loss"). Such a
-program also builds its controls from stored values: if what it knows about the receiver changed
-after each start, its controls would change too (reconstructed; not written down at the time).
+A program that controls a receiver from a remote that sleeps connects again after each wake.
+Just after a wake the network can be down for a moment, and a request before the first command can
+be lost (README "Short network loss"). A maintainer note of 2026-11-18: "after a Remote wakeup the
+network goes up, down and up; any request before the first command can be lost". Such a program
+also builds its controls from stored values: if what it knows about the receiver changed after each
+start, its controls would change too. A maintainer note of 2026-11-22: "driver builds entities from
+config.json; without stored flags entities change after each start."
 
-Caching across runs belongs to the client, not to the library (stated by the maintainers at the
-time; not in a commit message). The maintainers said so when the telnet query groups were planned.
+Caching across runs belongs to the client, not to the library (a maintainer note of 2026-11-08:
+"caching of state across runs belongs to the client, not the library"). The maintainers said so
+when the telnet query groups were planned.
 
 ## Decision
 
@@ -50,9 +53,11 @@ Alternatives considered:
 - **Skip `host` and `absent` only on write** (`skip_serializing` with `default`). Rejected: an old
   stored value would still load its host and absent set into `Info` (`92b83b9`: old stored values
   load, and the values are dropped).
-- **One builder call that takes `Info` and `MissingSources` together.** Rejected: `missing` is
-  optional and is used only with `known` (doc of `AvrBuilder::missing`), so two calls let a caller
-  leave it out (reconstructed; not written down at the time).
+- **One builder call that takes `Info` and `MissingSources` together.** Rejected (a choice of
+  2026-11-22): the two methods `known` and `missing` were already approved, a combined call adds
+  public API that callers must switch to, and the docs and a debug log cover a call of `missing`
+  without `known`. `missing` is optional and is used only with `known` (doc of
+  `AvrBuilder::missing`).
 
 ## Consequences
 

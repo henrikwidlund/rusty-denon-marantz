@@ -33,7 +33,7 @@ sockets, the time limits, the pacing, the retries, the background tasks and the 
 **New protocol work goes into a protocol crate; new IO, timing or policy goes into a tokio
 crate.**
 
-The split has these reasons (reconstructed; not written down at the time):
+The split has these reasons (the maintainer confirmed them on 2026-12-20):
 
 - A parser that needs no network or runtime can be tested with recorded receiver data and fuzzed
   with arbitrary bytes.
@@ -44,6 +44,9 @@ The split has these reasons (reconstructed; not written down at the time):
 Alternatives considered:
 
 - **One crate with parsers and connections together.** Not chosen, for the reasons above.
+- **A state machine with no IO for the telnet task.** Rejected (a choice of 2026-12-04): no group of
+  bugs around the reconnect or the sync shows a need, and the risk of the rewrite is high. It is
+  done only when the maintainers ask for it, or when more such bugs show up.
 
 ## Consequences
 

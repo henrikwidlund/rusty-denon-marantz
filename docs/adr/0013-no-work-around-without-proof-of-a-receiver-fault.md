@@ -13,12 +13,16 @@
 Receivers have faults: they mix answers of several HTTP clients (`0b5339d`), leave queries without
 an answer (`c980014`), or stop answering, so that they may need a restart (`aad53f3`). In reviews it
 is easy to imagine more faults, for example a TLS detail that some model might not support. The
-maintainers decided that such a fault is not addressed until there is proof that it happens (stated
-by the maintainers at the time; not in a commit message). Code for an imagined fault costs time,
-adds paths that no test on a receiver covers, and can do harm on receivers that do not have the
-fault (reconstructed; not written down at the time). The library was tested on one Denon receiver,
-and no Marantz receiver was available (README "Tested" and "Not tested"). So a guess about other
-models cannot be checked (reconstructed; not written down at the time).
+maintainers decided that such a fault is not addressed until there is proof that it happens. The
+maintainer (2026-12-04): "okay, then we shouldn't address that potential gap until we know"; and
+(2026-11-20): "leave, no guessing". Code for an imagined fault adds more code to keep (a choice of
+2026-11-28 rejected a guessed fix as "guesswork and more code"), adds paths that no test on a
+receiver covers (the maintainer, 2026-12-04: "because we have no way of testing these things"), and
+can do harm on receivers that do not have the fault (a choice of 2026-12-02: a guessed fix "could
+wipe a good telnet value"). The library was tested on one Denon receiver, and no Marantz receiver
+was available (README "Tested" and "Not tested"). So a guess about other models cannot be checked.
+The maintainer (2026-11-30): "we do not have the complete picture (model covarage is still not
+perfect)".
 
 ## Decision
 

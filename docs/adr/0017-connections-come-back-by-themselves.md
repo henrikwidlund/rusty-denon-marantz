@@ -46,13 +46,20 @@ the start tries again, `Avr::heos_next_try` gives the time of the next try.
 
 Alternatives considered:
 
-- **The caller connects again.** Rejected: every caller would write the same loop, and a caller
-  had done so for HEOS before `1a6f3e2` (reconstructed; not written down at the time).
+- **The caller connects again.** Rejected: the retries fit the library, which already owns the
+  telnet reconnect, and a caller had its own HEOS loop before `1a6f3e2`. A choice of 2026-12-10
+  moved that loop into the library; the question said that the retries "fit the library (it
+  already owns the telnet reconnect)". Rejected (reconstructed), also: every caller would write the
+  same loop.
 - **The keep-alive query alone.** Replaced by `8f525fe`: it needs twice the keep-alive time (doc of
   `TelnetConfig::keep_alive`).
 - **Try a failed `Avr::heos_connect` again too.** Not done: only the connect of the start is tried
   again, and the caller of an explicit connect gets the error (doc of `Avr::heos_connect`). The
-  caller then decides (reconstructed; not written down at the time).
+  caller then decides (a choice of 2026-12-10: "heos_connect returns error, caller decides"). The
+  rejected option, a call that fails but still acts later, "is less clear".
+- **A counter of unanswered queries to find a dead receiver.** Rejected (a choice of 2026-11-26):
+  "No risk of false ends from queries that never get an answer. A dead receiver is found in ≤60 s."
+  A counter that is off by default was rejected too.
 
 ## Consequences
 

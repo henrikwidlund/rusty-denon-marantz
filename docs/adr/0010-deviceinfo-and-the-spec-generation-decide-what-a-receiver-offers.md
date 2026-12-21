@@ -32,7 +32,7 @@ The library knows these facts. A program that uses the library asks `Info` to de
 
 **The device information and the spec generation decide what the library sends and what it
 reports as offered. The library trusts them until a real receiver proves them wrong.** The
-maintainers set this rule (stated by the maintainers at the time; not in a commit message).
+maintainer (2026-11-21): "if we have no proof that deviceinfo lies, then we should trust it".
 
 1. When `Deviceinfo.xml` lists the `AppCommand` queries, tone control and the `AppCommand0300.xml`
    queries are sent only when listed. Without a list, tone control and the signal and Audyssey
@@ -60,14 +60,18 @@ maintainers set this rule (stated by the maintainers at the time; not in a commi
 
 Alternatives considered:
 
-- **Offer everything and let the caller find out.** Rejected: the caller shows controls that do
-  nothing (reconstructed; not written down at the time), and the receiver sends no answer for a
-  command that it ignores (doc of `Avr::update_detailed_availability`; README "What it does").
+- **Offer everything and let the caller find out.** Rejected: the library knows the specs, and the
+  caller does not. The maintainer (2026-11-21): "library knows the facts, driver does not know the
+  spec well, and has not run tests against real receivers". Also, the receiver sends no answer for
+  a command that it ignores (doc of `Avr::update_detailed_availability`; README "What it does").
+  Rejected (reconstructed), also: the caller shows controls that do nothing.
 - **Probe every value on telnet at each connect.** Rejected as the default: a probe takes many
   seconds and needs the main zone on (README "Telnet probe"). It exists as an opt-in step whose
   result the caller stores (ADR 0011).
-- **Tables per model name.** Rejected: model names are many, change by region, and no one can
-  keep such a table right without the receivers (reconstructed; not written down at the time).
+- **Tables per model name.** Rejected: model names follow no common scheme, and models differ by
+  region. The maintainer (2026-12-04): "that works for denon, but not marantz. marantz have model
+  names like cinema 60, and they have radio in europ, while the denon avc's do not". Rejected
+  (reconstructed), also: no one can keep such a table right without the receivers.
 
 ## Consequences
 

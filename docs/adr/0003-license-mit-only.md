@@ -27,7 +27,7 @@ the credited MIT project next to the notice of this project. Each published crat
 same `LICENSE` file.
 
 The maintainers chose MIT only and not the dual license (stated by the maintainers at the time; not
-in a commit message). The reason (reconstructed; not written down at the time): one license that
+in a commit message). The reason (the maintainer confirmed it on 2026-12-20): one license that
 matches the credited MIT code. A second license would cover only the new code, while the credited
 parts stay MIT, so a user would have to track which license applies to which part.
 
