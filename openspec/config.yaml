@@ -74,7 +74,8 @@ context: |
   `sensitive-logs` feature.
 
   Where things live: durable architecture decisions in docs/adr/ (immutable — supersede, never
-  edit); how the crates work together in docs/ARCHITECTURE.md; user docs in
+  edit; a `Supersedes:` field that names only some parts of an ADR leaves the rest in force); how
+  the crates work together in docs/ARCHITECTURE.md; user docs in
   crates/denon-marantz/README.md (the root README.md is a symbolic link to it) and the rustdoc;
   behavior in openspec/. Commit messages as in CONTRIBUTING.md.
 
@@ -88,8 +89,8 @@ rules:
     - Say which receivers it applies to (brand, protocol generation, `CommApiVers`) and what
       happens on a receiver that does not have the value.
     - Name every new dependency with its license and the feature flag that turns it on, if any.
-    - A work-around for a receiver fault needs proof from a real receiver (a log or a capture).
-      A guessed fault is documented, not coded.
+    - A work-around for a receiver fault needs evidence as ADR 0022 says. A guessed fault is
+      documented, not coded.
   design:
     - Open with a Current State Analysis (CSA) measured against a named commit — concrete
       counts and `file:line` references for what exists today, not estimates.

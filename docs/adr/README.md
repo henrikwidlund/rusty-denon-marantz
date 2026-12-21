@@ -20,6 +20,9 @@ and reviews them here. The design step of each change and its `adr` step follow 
 - **Immutable once accepted.** Do not change the decision of an accepted ADR — record a **new** ADR
   whose `Status` is "accepted, supersedes ADR-NNNN" and whose `Supersedes:` field names the prior
   one; leave the old file frozen. ADRs are history.
+- **Partial supersede.** A new ADR can replace only some parts of an old one. Its `Supersedes:`
+  field then names them, for example "ADR NNNN, only item 2". The rest of the old ADR stays in
+  force. The new ADR's `Status` then is, for example, "accepted, supersedes part of ADR-NNNN".
 - **Keep it short.** An ADR is short to write. If it needs a long text, it is probably a
   change, not an ADR.
 
@@ -39,7 +42,7 @@ and reviews them here. The design step of each change and its `adr` step follow 
 | [0010](0010-deviceinfo-and-the-spec-generation-decide-what-a-receiver-offers.md) | `Deviceinfo.xml` and the spec generation decide what a receiver offers | Accepted |
 | [0011](0011-absent-values-need-proof-and-the-caller-stores-them.md) | A value is marked absent only after proven silence, and the caller stores the set | Accepted |
 | [0012](0012-only-proven-commands-and-read-only-probes.md) | Only commands and queries with proof are sent; probes send only read queries | Accepted |
-| [0013](0013-no-work-around-without-proof-of-a-receiver-fault.md) | A receiver fault gets a work-around only with proof from a real receiver | Accepted |
+| [0013](0013-no-work-around-without-proof-of-a-receiver-fault.md) | A receiver fault gets a work-around only with proof from a real receiver | Accepted; the proof rule and, for a report-only fault (ADR 0022), the consequences that need a log or a capture superseded by [0022](0022-receiver-faults-need-evidence-public-reports-included.md) |
 | [0014](0014-commands-the-receiver-would-ignore-are-refused.md) | A command that the receiver would ignore is refused when the state shows why | Accepted |
 | [0015](0015-setters-return-when-the-line-is-written.md) | Setters return when the command is written; they do not wait for an answer | Accepted |
 | [0016](0016-all-tcp-goes-through-one-timed-helper.md) | Telnet and HEOS TCP connects, writes and closes go through one helper with time limits, and a stop closes gracefully | Accepted |
@@ -48,3 +51,7 @@ and reviews them here. The design step of each change and its `adr` step follow 
 | [0019](0019-a-typed-public-api.md) | The public API is typed: no raw strings for receiver values, unknown names kept, configs start from `Default` | Accepted |
 | [0020](0020-low-allocations-with-maintained-parsers.md) | Low allocations, not zero: maintained parsers, no own parser for XML or HTTP | Accepted |
 | [0021](0021-the-caller-stores-values-between-runs.md) | The caller stores what it learned about a receiver between runs; the library writes no files | Accepted |
+| [0022](0022-receiver-faults-need-evidence-public-reports-included.md) | A receiver fault gets a work-around only with evidence, public reports included | Accepted |
+| [0023](0023-releases-come-from-tags.md) | Releases come from tags on `main`; the changelog is part of each release | Accepted |
+| [0024](0024-ci-jobs-and-test-waits-have-time-limits.md) | CI jobs and test waits have time limits | Accepted |
+| [0025](0025-logs-use-spans-and-hide-personal-data.md) | Logs use a span per receiver and leave out personal data without `sensitive-logs` | Accepted |
