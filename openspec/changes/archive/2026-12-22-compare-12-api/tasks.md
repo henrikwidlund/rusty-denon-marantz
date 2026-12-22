@@ -50,4 +50,4 @@ The phases touch different files and do not depend on each other, except phase 6
 
 ## Workflow follow-up
 
-- Archive after the pull request has merged to `main`, and name the pull request here.
+- Pull request #29, merged to `main` as `6694140`; archived after the merge.

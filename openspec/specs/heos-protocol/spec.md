@@ -170,3 +170,17 @@ a player name. The error SHALL keep that message in a field for a program that w
 - **WHEN** a line has the text "Private Song" where a list must be
 - **THEN** the text of the error is "invalid JSON at line 1, column N" without "Private Song", and
   its field has the parser message
+
+### Requirement: An item tells if it has text
+`NowPlaying::has_text` SHALL be true when the song, the station, the album or the artist of the
+item is not blank. A text is blank when it is empty or has only spaces. The image URL SHALL NOT
+count. An item counts as empty, as the requirement "The now playing payload can be empty" says,
+when `has_text` is false and the image URL is blank.
+
+#### Scenario: Only an artist
+- **WHEN** the item has the artist `A` and no other text
+- **THEN** `has_text` is true
+
+#### Scenario: Only an image URL
+- **WHEN** the item has an image URL, and its song, station, album and artist are blank
+- **THEN** `has_text` is false and the item does not count as empty
