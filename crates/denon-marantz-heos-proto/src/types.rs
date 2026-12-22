@@ -342,15 +342,20 @@ impl<'de: 'a, 'a> Deserialize<'de> for NowPlaying<'a> {
 impl NowPlaying<'_> {
     /// Returns true if song, station, album, artist and image URL are all
     /// empty or only spaces. `AirPlay` sends such an item when it starts,
-    /// before the title.
+    /// before the title. See [`NowPlaying::has_text`].
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        let blank = |text: &str| text.trim().is_empty();
-        blank(&self.song)
-            && self.station.as_deref().is_none_or(blank)
-            && blank(&self.album)
-            && blank(&self.artist)
-            && blank(&self.image_url)
+        !self.has_text() && is_blank(&self.image_url)
+    }
+
+    /// Returns true if song, station, album or artist has text: it is not
+    /// empty and not only spaces. The image URL does not count.
+    #[must_use]
+    pub fn has_text(&self) -> bool {
+        !(is_blank(&self.song)
+            && self.station.as_deref().is_none_or(is_blank)
+            && is_blank(&self.album)
+            && is_blank(&self.artist))
     }
 
     /// Copies the borrowed text.
@@ -485,6 +490,11 @@ impl BrowseItem<'_> {
     }
 }
 
+/// Returns true if the text is empty or only spaces.
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
 pub(crate) fn owned(text: Cow<'_, str>) -> Cow<'static, str> {
     Cow::Owned(text.into_owned())
 }
@@ -526,6 +536,30 @@ mod tests {
         ] {
             assert!(!parse(line).is_empty(), "{line}");
         }
+    }
+
+    #[test]
+    fn now_playing_has_text() {
+        let parse = |line| serde_json::from_str::<NowPlaying<'_>>(line).unwrap();
+        for line in [
+            r#"{"type":"station","station":"A"}"#,
+            r#"{"type":"song","song":"A"}"#,
+            r#"{"type":"song","album":"A"}"#,
+            r#"{"type":"song","artist":"A"}"#,
+        ] {
+            assert!(parse(line).has_text(), "{line}");
+        }
+        for line in [
+            r#"{"type":"song"}"#,
+            r#"{"type":"station","song":"","station":" ","album":" ","artist":""}"#,
+            r#"{"type":"song","song":" ","station":"","album":"","artist":" "}"#,
+        ] {
+            let now = parse(line);
+            assert!(!now.has_text() && now.is_empty(), "{line}");
+        }
+        // Only an image URL: no text, but not empty.
+        let image = parse(r#"{"type":"song","image_url":"http://a"}"#);
+        assert!(!image.has_text() && !image.is_empty());
     }
 
     #[test]

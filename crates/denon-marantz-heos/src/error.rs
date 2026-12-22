@@ -167,11 +167,21 @@ impl Error {
         self.is_timeout()
             || self.is_network()
             || matches!(self, Self::NotConnected | Self::QueueFull)
-            || matches!(self, Self::Failed { failure, .. } if is_busy(failure))
+            || self.is_busy()
+    }
+
+    /// Returns true if the device answered that it is busy
+    /// ([`ErrorCode::ProcessingPreviousCommand`] or
+    /// [`ErrorCode::TooManyCommands`]). For such an error,
+    /// [`Error::is_transient`] and [`Error::is_rejected`] are true too: the
+    /// device answered, and another try can work.
+    #[must_use]
+    pub const fn is_busy(&self) -> bool {
+        matches!(self, Self::Failed { failure, .. } if is_busy(failure))
     }
 
     /// Returns true if the device answered that the command failed, also if
-    /// it answered that it is busy, see [`Error::is_transient`].
+    /// it answered that it is busy, see [`Error::is_busy`].
     #[must_use]
     pub const fn is_rejected(&self) -> bool {
         matches!(self, Self::Failed { .. })
@@ -377,6 +387,7 @@ mod tests {
                 error.is_state_unknown(),
             ];
             assert_eq!(found, expected, "{error}");
+            assert!(!error.is_busy(), "{error}");
         }
         assert!(Error::NotConnected.is_not_connected());
         assert!(!Error::QueueFull.is_not_connected());
@@ -400,15 +411,37 @@ mod tests {
         ] {
             let error = failed(Some(code));
             assert!(error.is_transient() && error.is_rejected(), "{error}");
+            assert!(error.is_busy(), "{error}");
             assert!(!error.is_not_sent() && !error.is_timeout(), "{error}");
         }
         for code in [
             None,
+            Some(ErrorCode::InvalidId),
             Some(ErrorCode::ResourceNotAvailable),
             Some(ErrorCode::Other(13_000)),
         ] {
             let error = failed(code);
             assert!(!error.is_transient() && error.is_rejected(), "{error}");
+            assert!(!error.is_busy(), "{error}");
+        }
+        // Transient, but not an answer of the device.
+        for error in [
+            Error::NotConnected,
+            Error::QueueFull,
+            Error::Timeout {
+                request: "connect".to_owned(),
+                limit: Duration::from_secs(1),
+                sent: true,
+            },
+            Error::Network {
+                request: "connect".to_owned(),
+                source: std::io::Error::from(std::io::ErrorKind::ConnectionRefused),
+            },
+            Error::Disconnected {
+                command: "player/play_next",
+            },
+        ] {
+            assert!(error.is_transient() && !error.is_busy(), "{error}");
         }
     }
 
