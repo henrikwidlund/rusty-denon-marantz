@@ -62,7 +62,11 @@ redundant_pub_crate = "allow"
 multiple_crate_versions = "allow"
 # Reports guards that are already dropped at the end of their block.
 significant_drop_tightening = "allow"
+# Type names repeat the module name on purpose, for example
+# `telnet::TelnetConfig`.
 module_name_repetitions = "allow"
+# An `# Errors` section is written only where it says more than the return
+# type.
 missing_errors_doc = "allow"
 
 [profile.release]

@@ -56,10 +56,11 @@ context: |
   `rust-version`; the fuzz targets, a separate workspace in fuzz/:
   `cargo fmt --manifest-path fuzz/Cargo.toml --check` and
   `cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets`; the OpenSpec checks:
-  `OPENSPEC_TELEMETRY=0 npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict
-  --no-interactive` and `OPENSPEC_TELEMETRY=0 npx --yes @fission-ai/openspec@2.4.1 validate
-  --specs --strict --no-interactive`. CI also runs an embedded build, coverage (at least 90 % of
-  the lines), a publish dry run, cargo deny and cargo audit (CONTRIBUTING.md lists them).
+  `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes
+  --strict --no-interactive` and `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts
+  @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive`. CI also runs an embedded
+  build, the docs as docs.rs builds them (nightly toolchain), coverage (at least 90 % of the
+  lines), a publish dry run, cargo deny and cargo audit (CONTRIBUTING.md lists them).
 
   Tests use fake receivers and fake HEOS devices; no test may need a real receiver to pass.
   Tests with a real receiver are manual. They prefer read-only queries. A command that writes

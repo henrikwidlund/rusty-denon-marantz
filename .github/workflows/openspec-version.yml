@@ -1,8 +1,8 @@
 # Checks the pinned OpenSpec CLI version (openspec/README.md, "Matching the workflow schema to
 # OpenSpec"). Every pull request and push to main that touches the docs, .gitignore, ci.yml,
-# openspec/config.yaml or this check verifies that all commands name the same version. Once a
-# week, and on a manual run, it also fails when OpenSpec has released a newer version; the job
-# summary then lists the steps to adopt it.
+# openspec/config.yaml or this check verifies that every command names a version, the same one.
+# Once a week, and on a manual run, it also fails when OpenSpec has released a newer version; the
+# job summary then lists the steps to adopt it.
 ---
 name: "OpenSpec version"
 
@@ -42,7 +42,7 @@ permissions:
 jobs:
   openspec-version:
     name: Check the OpenSpec CLI version
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     # A step that hangs fails the job at this limit, not at the 6 hour
     # default.
     timeout-minutes: 10
