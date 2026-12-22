@@ -523,7 +523,7 @@ The client keeps two connections: one for commands and one for events.
 - If the device answers that it is busy, the command is sent once more after
   a short wait, before the commands behind it (`HeosConfig::busy_retry`,
   `None` turns it off). If the device is still busy, the command fails with
-  `Error::Failed`, and `Error::is_transient` is true.
+  `Error::Failed`, and `Error::is_busy` and `Error::is_transient` are true.
 - It connects again after a drop, waits longer after each failed try, and then
   reads the state again.
 - If the players cannot be read, the list stays as it was and the change is

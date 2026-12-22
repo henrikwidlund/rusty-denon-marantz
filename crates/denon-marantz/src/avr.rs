@@ -23,7 +23,8 @@ use denon_marantz_proto::{
     XLR_ASSIGN_PATH, XlrAssign, Zone,
 };
 use denon_marantz_proto::{
-    NetworkAudioCommand, SpecFeature, SpecGeneration, Toggle, ZoneSettingValue, quick_select_slots,
+    NetworkAudioCommand, SpecFeature, SpecGeneration, Toggle, ZoneSettingValue, comm_api_number,
+    quick_select_slots,
 };
 use tokio::sync::{broadcast, watch};
 use tracing::{Instrument, Span};
@@ -380,7 +381,8 @@ pub struct Info {
     pub serial_number: Option<String>,
     /// Name that the user gave the receiver.
     pub friendly_name: String,
-    /// Version of the communication API. See [`Info::has_heos`].
+    /// Version of the communication API. See [`Info::has_heos`] and
+    /// [`Info::comm_api_number`].
     pub comm_api_version: Option<String>,
     /// MAC address of the wired network, in the form the receiver gives it:
     /// usually 12 hexadecimal digits without separators. Trimmed; `None` if
@@ -637,6 +639,14 @@ impl Info {
     #[must_use]
     pub fn spec_generation(&self) -> SpecGeneration {
         SpecGeneration::of(self.comm_api_version.as_deref(), self.brand)
+    }
+
+    /// [`Info::comm_api_version`] as a number, for example 301 for `0301`,
+    /// see [`comm_api_number`]. `None` if the version is not known or is
+    /// not a number.
+    #[must_use]
+    pub fn comm_api_number(&self) -> Option<u16> {
+        self.comm_api_version.as_deref().and_then(comm_api_number)
     }
 
     /// Returns true if a spec of the generation of the receiver has the
@@ -4318,6 +4328,16 @@ mod tests {
         assert_eq!(info.display_name(), "Living room");
         info.mac_address = Some("0123456789AB".into());
         assert!(matches!(info.stable_id(), Ok(StableId::Mac(_))));
+    }
+
+    #[test]
+    fn comm_api_number_reads_the_version() {
+        let mut info = test_info("0301", Brand::Denon, Some(2));
+        assert_eq!(info.comm_api_number(), Some(301));
+        info.comm_api_version = Some("none".into());
+        assert_eq!(info.comm_api_number(), None);
+        info.comm_api_version = None;
+        assert_eq!(info.comm_api_number(), None);
     }
 
     #[test]

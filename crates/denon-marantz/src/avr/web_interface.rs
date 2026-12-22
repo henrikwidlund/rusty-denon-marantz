@@ -92,7 +92,8 @@ const _: () = assert!(PAGE_COUNT <= u64::BITS as usize);
 ///
 /// The `serde` feature adds `Serialize` and `Deserialize`: the set is a list
 /// of paths. A path that the library does not read with a second try, for
-/// example the channel level page, is ignored. Combine two sets with `|`.
+/// example the channel level page, is ignored. Combine two sets with `|`. Get
+/// the pages that two sets share with `&`.
 ///
 /// [`MissingSources::all_web_pages`]: crate::MissingSources::all_web_pages
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -139,6 +140,12 @@ impl WebPages {
         Self(self.0 | other.0)
     }
 
+    /// The pages that are in both sets.
+    #[must_use]
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
     /// The paths of the pages in the set.
     pub fn paths(self) -> impl Iterator<Item = &'static str> {
         PAGES
@@ -170,6 +177,20 @@ impl std::ops::BitOr for WebPages {
 impl std::ops::BitOrAssign for WebPages {
     fn bitor_assign(&mut self, other: Self) {
         *self = self.union(other);
+    }
+}
+
+impl std::ops::BitAnd for WebPages {
+    type Output = Self;
+
+    fn bitand(self, other: Self) -> Self {
+        self.intersection(other)
+    }
+}
+
+impl std::ops::BitAndAssign for WebPages {
+    fn bitand_assign(&mut self, other: Self) {
+        *self = self.intersection(other);
     }
 }
 
@@ -426,6 +447,23 @@ mod tests {
         assert!(set.contains(SYSTEM_SETTINGS_PATH));
         assert!(!set.contains(AUDIO_CHANNELS_PATH));
         assert!(!set.contains("/other"));
+    }
+
+    #[test]
+    fn intersection_keeps_the_shared_pages() {
+        let video = WebPages::of(VIDEO_SIGNAL_PATH);
+        let system = WebPages::of(SYSTEM_SETTINGS_PATH);
+        let audio = WebPages::of(AUDIO_CHANNELS_PATH);
+        let set = video | system;
+        assert_eq!(set.intersection(system | audio), system);
+        assert_eq!(set & (system | audio), system);
+        assert_eq!(set.intersection(audio), WebPages::EMPTY);
+        assert_eq!(video & audio, WebPages::EMPTY);
+        assert_eq!(set.intersection(WebPages::ALL), set);
+        assert_eq!(set.intersection(WebPages::EMPTY), WebPages::EMPTY);
+        let mut kept = set;
+        kept &= video | audio;
+        assert_eq!(kept, video);
     }
 
     #[test]

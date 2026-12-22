@@ -12,6 +12,7 @@ use denon_marantz_heos::{
 };
 use denon_marantz_proto::Power;
 use denon_marantz_shared::task::set_if_changed;
+use denon_marantz_shared::time;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{OwnedMutexGuard, broadcast, watch};
 use tokio::task::{AbortHandle, JoinHandle};
@@ -129,14 +130,6 @@ impl HeosRetry {
     }
 }
 
-/// Far in the future, for a time that does not fit in an [`Instant`].
-const FAR: Duration = Duration::from_hours(30 * 365 * 24);
-
-/// `now` plus `wait`, or plus [`FAR`] if that does not fit.
-fn later(now: Instant, wait: Duration) -> Instant {
-    now.checked_add(wait).unwrap_or_else(|| now + FAR)
-}
-
 /// The tries of the start after failed connects, see [`HeosRetry`].
 #[derive(Debug)]
 struct Retries {
@@ -154,7 +147,7 @@ impl Retries {
     fn new(retry: HeosRetry) -> Self {
         Self {
             retry,
-            fast_until: later(Instant::now(), retry.fast_window),
+            fast_until: time::after(Instant::now(), retry.fast_window),
             attempt: 0,
             warned: false,
         }
@@ -165,10 +158,10 @@ impl Retries {
         let now = Instant::now();
         let fast = self.retry.fast_interval;
         if matches!(failure, HeosFailure::Unreachable | HeosFailure::NotResolved)
-            && later(now, fast) < self.fast_until
+            && time::after(now, fast) < self.fast_until
         {
             tracing::debug!(%error, "HEOS connect failed, fast try again");
-            return later(now, fast);
+            return time::after(now, fast);
         }
         let waits = self.retry.waits;
         let wait = waits[self.attempt.min(waits.len() - 1)];
@@ -179,7 +172,7 @@ impl Retries {
             self.warned = true;
             tracing::warn!(%error, ?wait, "HEOS connect failed, trying again");
         }
-        later(now, wait)
+        time::after(now, wait)
     }
 }
 
@@ -1256,8 +1249,11 @@ mod tests {
             fast_interval: Duration::MAX,
             fast_window: Duration::MAX,
         });
-        assert_eq!(after(&mut far, HeosFailure::Unreachable), FAR);
-        assert_eq!(after(&mut far, HeosFailure::Refused), FAR);
+        let far_wait = time::after(Instant::now(), Duration::MAX) - Instant::now();
+        // Much longer than each wait of the test.
+        assert!(far_wait >= Duration::from_hours(24 * 365));
+        assert_eq!(after(&mut far, HeosFailure::Unreachable), far_wait);
+        assert_eq!(after(&mut far, HeosFailure::Refused), far_wait);
         // No window: no fast try.
         let mut slow = Retries::new(HeosRetry {
             fast_window: Duration::ZERO,

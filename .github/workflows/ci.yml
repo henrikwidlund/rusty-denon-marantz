@@ -200,6 +200,33 @@ jobs:
       - name: Build
         run: cargo build --locked -p denon-marantz --profile embedded --target ${{ matrix.target }}
 
+  docsrs:
+    name: Docs as docs.rs builds them
+    runs-on: ubuntu-latest
+    # A step that hangs fails the job at this limit, not at the 6 hour
+    # default.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # docs.rs builds with nightly and the `docsrs` cfg, which turns on
+      # `doc_cfg`. A new nightly can break this build while the stable docs
+      # build still passes.
+      # No cache: the cache key holds the rustc version, which changes each
+      # day on nightly.
+      - name: Install Rust
+        run: rustup toolchain install nightly --profile minimal && rustup default nightly
+
+      # The same flags as docs.rs: no `-D warnings`.
+      - name: Docs
+        run: cargo doc --locked --workspace --no-deps --all-features
+        env:
+          RUSTFLAGS: ""
+          RUSTDOCFLAGS: --cfg docsrs
+
   coverage:
     name: Coverage
     runs-on: ubuntu-latest

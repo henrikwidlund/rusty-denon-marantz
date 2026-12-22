@@ -30,6 +30,8 @@ Please do:
 - **DO** edit `crates/denon-marantz/README.md`. The `README.md` in the
   repository root is a symbolic link to it.
 - **DO** keep discussions focused. For a new topic, open a new issue.
+- **DO** add a `CHANGELOG.md` entry for each change that users notice, in the
+  same commit.
 - **DO** treat examples and scripts for device tests, and other scripts, as
   test tools, not production code: they get no edge-case hardening and no
   review rounds of their own. Tests, fake receivers, fake HEOS devices and
@@ -72,7 +74,8 @@ why they are needed.
       `crates/denon-marantz-heos/tests/common/wait.rs`.
     - If you change a parser, see [Fuzzing](#fuzzing).
 6. Run these checks. CI runs them too, and more (other systems, the
-   minimum Rust version, an embedded build, a publish dry run, coverage with
+   minimum Rust version, an embedded build, the docs as docs.rs builds them
+   with the nightly toolchain, a publish dry run, coverage with
    at least 90 % of the lines, and a SonarQube scan for PRs that do not come
    from a fork). Each job of `ci.yml` stops after 30 minutes (45 for
    coverage, 10 for OpenSpec), so a test or a step that hangs fails. The fuzz run
@@ -101,8 +104,8 @@ why they are needed.
     done
     cargo fmt --manifest-path fuzz/Cargo.toml --check
     cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets
-    OPENSPEC_TELEMETRY=0 npx --yes @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive
-    OPENSPEC_TELEMETRY=0 npx --yes @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive
+    OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive
+    OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive
     ```
     - All checks must pass.
     - The four `cargo test` lines with `https` and `logs_hide` run the tests
@@ -193,8 +196,8 @@ Maintainers release all crates together, with one version.
    and add a new, empty `## [Unreleased]` section above it. At the end of the
    file, add the line `[X.Y.Z]: <repository>/releases/tag/vX.Y.Z` and point
    `[Unreleased]` to `<repository>/compare/vX.Y.Z...HEAD`.
-3. Build the docs as docs.rs does. CI does not run this check. It needs the
-   nightly toolchain:
+3. Build the docs as docs.rs does. CI runs this check too (job `docsrs`). The
+   local build needs the nightly toolchain:
     ```
     RUSTFLAGS= RUSTDOCFLAGS="--cfg docsrs" cargo +nightly doc --locked --workspace --no-deps --all-features
     ```

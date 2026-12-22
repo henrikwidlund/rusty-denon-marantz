@@ -104,17 +104,6 @@ impl Position {
         }
     }
 
-    /// [`Position::ms_at`] in seconds, rounded to the nearest second. It is
-    /// not more than [`Position::duration_secs`], if that is not 0.
-    #[must_use]
-    pub fn secs_at(&self, now: Instant) -> u64 {
-        let secs = self.ms_at(now).saturating_add(500) / 1000;
-        match self.duration_secs() {
-            0 => secs,
-            duration => secs.min(duration),
-        }
-    }
-
     /// The length in whole seconds, rounded down. 0 if it is not known or
     /// is under 1 second.
     #[must_use]
@@ -611,12 +600,11 @@ mod tests {
         );
         assert_eq!(kept.ms_at(secs(2)), 12_000);
         assert_eq!(kept.ms_at(start + Duration::from_millis(2_499)), 12_499);
-        assert_eq!(kept.secs_at(start + Duration::from_millis(1_499)), 11);
-        assert_eq!(kept.secs_at(start + Duration::from_millis(1_500)), 12);
-        // Not past the length: in milliseconds, and in whole seconds.
+        // Not past the length.
+        assert_eq!(kept.ms_at(start + Duration::from_millis(2_699)), 12_699);
+        assert_eq!(kept.ms_at(start + Duration::from_millis(2_701)), 12_700);
         assert_eq!(kept.ms_at(secs(9)), 12_700);
         assert_eq!(kept.duration_secs(), 12);
-        assert_eq!(kept.secs_at(secs(9)), 12);
         // A time before `at` adds nothing.
         assert_eq!(kept.ms_at(start), 11_000);
         // Paused: it stays.
@@ -638,7 +626,6 @@ mod tests {
             at: start,
         };
         assert_eq!(live.ms_at(secs(100)), 110_000);
-        assert_eq!(live.secs_at(secs(100)), 110);
         assert_eq!(live.duration_secs(), 0);
     }
 

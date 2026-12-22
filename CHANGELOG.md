@@ -45,6 +45,8 @@ First release, version 0.1.0.
   (`InfoCheck`).
 - `Avr::missing_sources` gives the HTTP sources that the receiver does not
   have (`MissingSources`, `WebPages`). `AvrBuilder::missing` takes them.
+  `WebPages::union` and `WebPages::intersection` combine two sets of pages,
+  also as `|`, `|=`, `&` and `&=`.
 
 **State and what the receiver offers**
 
@@ -57,6 +59,9 @@ First release, version 0.1.0.
   value, a command or a feature. `Info::http_reads` (`HttpReads`) tells
   which HTTP reads give a value.
 - `Info::quick_select_slots` and `Info::allows_quick_select`.
+- `Info::comm_api_number` gives `CommApiVers` as a number, for example 301
+  for `0301`. `DeviceInfo::comm_api_number` gives the same, and
+  `comm_api_number` reads it from a text.
 - `Avr::setting_status` tells if a setting can be changed now (`Feature`,
   `SettingStatus`, `Blocker`).
 
@@ -190,11 +195,13 @@ First release, version 0.1.0.
   `PlayerState::position_at` gives a `Position` that moves forward while the
   player plays. Playback, queue, HEOS Favorites and quick selects,
   `Heos::play_stream` and `Heos::play_input`. `Heos::send` sends any
-  `Command`.
+  `Command`. `Error::is_busy` tells if the device answered that it is busy.
 - `denon-marantz-heos-proto`, also as `denon_marantz_heos::proto`: `Command`
   builds the lines, `LineDecoder` splits the received bytes into lines, and
-  `Response` and `Event` parse them. `PORT` is the TCP port. The text of
-  `Error::InvalidJson` shows only its line and column; its `what` field has
-  the message of the JSON parser.
+  `Response` and `Event` parse them. `PORT` is the TCP port.
+  `NowPlaying::has_text` tells if an item has a song, station, album or
+  artist. `NowPlaying::is_empty` tells if it has none of them and no image
+  URL. The text of `Error::InvalidJson` shows only its line and column; its
+  `what` field has the message of the JSON parser.
 
 [Unreleased]: https://github.com/henrikwidlund/rusty-denon-marantz/commits/main

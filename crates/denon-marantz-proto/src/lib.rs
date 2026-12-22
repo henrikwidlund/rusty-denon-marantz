@@ -120,7 +120,7 @@ pub use speaker_tables::{
     BASS_PATH, BassSettings, CHANNEL_LEVELS_PATH, CROSSOVERS_PATH, DISTANCES_PATH, DistanceUnit,
     LfeDistribution, SpeakerTable, SubwooferOutputMode, TableEntry,
 };
-pub use spec::{SpecFeature, SpecGeneration, spec_feature_of_line};
+pub use spec::{SpecFeature, SpecGeneration, comm_api_number, spec_feature_of_line};
 pub use state::{Change, DeviceState, DiracSlot, Setting, State, ZoneState};
 pub use system_settings::{NetworkControl, SYSTEM_SETTINGS_PATH, SystemSettings};
 pub use toggle::Toggle;

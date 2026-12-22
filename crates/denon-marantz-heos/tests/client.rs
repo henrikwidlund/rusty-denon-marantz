@@ -561,7 +561,10 @@ async fn a_device_that_stays_busy_fails_the_command() {
     let fake = busy_fake("player/play_next", 16, 0..usize::MAX).await;
     let heos = connect(&fake).await;
     let error = heos.play_next(PID).await.unwrap_err();
-    assert!(error.is_transient() && error.is_rejected(), "{error:?}");
+    assert!(
+        error.is_busy() && error.is_transient() && error.is_rejected(),
+        "{error:?}"
+    );
     assert_eq!(fake.count("player/play_next"), 2);
     heos.set_play_state(PID, PlayState::Pause).await.unwrap();
 }
@@ -571,7 +574,10 @@ async fn without_busy_retry_a_busy_command_is_sent_once() {
     let fake = busy_fake("player/play_next", 13, 0..1).await;
     let heos = connect_with_busy_retry(&fake, None).await;
     let error = heos.play_next(PID).await.unwrap_err();
-    assert!(error.is_transient() && error.is_rejected(), "{error:?}");
+    assert!(
+        error.is_busy() && error.is_transient() && error.is_rejected(),
+        "{error:?}"
+    );
     heos.set_play_state(PID, PlayState::Pause).await.unwrap();
     assert_eq!(fake.count("player/play_next"), 1);
 }
@@ -685,7 +691,10 @@ async fn connect_fails_if_the_device_stays_busy_for_the_players() {
     let error = Heos::connect_with("127.0.0.1", test_heos_config(fake.port))
         .await
         .unwrap_err();
-    assert!(error.is_transient() && error.is_rejected(), "{error:?}");
+    assert!(
+        error.is_busy() && error.is_transient() && error.is_rejected(),
+        "{error:?}"
+    );
     assert_eq!(fake.count("player/get_players"), 2);
 }
 

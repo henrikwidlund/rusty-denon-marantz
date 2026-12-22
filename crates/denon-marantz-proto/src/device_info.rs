@@ -15,7 +15,8 @@ pub const DEVICE_INFO_PATH: &str = "/goform/Deviceinfo.xml";
 /// Values of `Deviceinfo.xml` that the library uses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceInfo<'a> {
-    /// Version of the communication API, for example `0301`.
+    /// Version of the communication API, for example `0301`. See
+    /// [`DeviceInfo::comm_api_number`].
     pub comm_api_version: Option<Cow<'a, str>>,
     /// Model name, for example `AVC-X3700H`. Trimmed; `None` if the receiver
     /// gives none or only white space.
@@ -452,6 +453,16 @@ impl<'a> DeviceInfo<'a> {
             .is_none_or(|category| category.trim().eq_ignore_ascii_case("AV RECEIVER"))
     }
 
+    /// [`DeviceInfo::comm_api_version`] as a number, see
+    /// [`comm_api_number`](crate::comm_api_number). `None` if the receiver
+    /// did not send it or it is not a number.
+    #[must_use]
+    pub fn comm_api_number(&self) -> Option<u16> {
+        self.comm_api_version
+            .as_deref()
+            .and_then(crate::comm_api_number)
+    }
+
     /// Returns true if the receiver is an AVR-X receiver.
     ///
     /// AVR-X receivers support `AppCommand.xml`. The API version is checked
@@ -499,6 +510,7 @@ mod tests {
         let info = DeviceInfo::parse(xml).unwrap();
         assert_eq!(info.mac_address.as_deref(), Some("0123456789AB"));
         assert_eq!(info.comm_api_version.as_deref(), Some("0301"));
+        assert_eq!(info.comm_api_number(), Some(301));
         assert_eq!(info.model_name.as_deref(), Some("AVC-X3700H"));
         assert_eq!(info.device_zones, Some(2));
         assert_eq!(info.brand, Some(Brand::Marantz));
@@ -630,6 +642,21 @@ mod tests {
         }
         let xml = b"<D><DeviceZones> 3 </DeviceZones></D>";
         assert_eq!(DeviceInfo::parse(xml).unwrap().device_zones, Some(3));
+    }
+
+    #[test]
+    fn comm_api_number_reads_the_version() {
+        let of = |version: Option<&'static str>| {
+            DeviceInfo {
+                comm_api_version: version.map(Cow::Borrowed),
+                ..DeviceInfo::default()
+            }
+            .comm_api_number()
+        };
+        assert_eq!(of(Some("0301")), Some(301));
+        assert_eq!(of(Some(" 300 ")), Some(300));
+        assert_eq!(of(Some("none")), None);
+        assert_eq!(of(None), None);
     }
 
     #[test]

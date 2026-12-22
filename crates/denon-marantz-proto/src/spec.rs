@@ -120,14 +120,20 @@ const LINE_FEATURES: [(&str, SpecFeature); 4] = [
     ("PSLFL", SpecFeature::SevenOneIn),
 ];
 
+/// The text of `CommApiVers` as a number, for example 301 for `0301`.
+/// Spaces around the text are ignored. `None` if the text is not a number
+/// or is larger than 65535.
+#[must_use]
+pub fn comm_api_number(text: &str) -> Option<u16> {
+    text.trim().parse().ok()
+}
+
 impl SpecGeneration {
     /// The generation for the text of `CommApiVers`, for example `0301`.
+    /// The text is read as [`comm_api_number`] reads it.
     #[must_use]
     pub fn of(comm_api_version: Option<&str>, brand: Brand) -> Self {
-        Self::of_version(
-            comm_api_version.and_then(|version| version.trim().parse().ok()),
-            brand,
-        )
+        Self::of_version(comm_api_version.and_then(comm_api_number), brand)
     }
 
     /// The generation for `CommApiVers` as a number, for example `301`.
@@ -280,6 +286,32 @@ mod tests {
                     && g.has_signal_check() == (*g == G::Current))
         );
         assert_eq!(G::of_version(None, Brand::Marantz), G::Unknown);
+    }
+
+    #[test]
+    fn comm_api_number_reads_the_text() {
+        assert_eq!(comm_api_number("0301"), Some(301));
+        assert_eq!(comm_api_number(" 300 "), Some(300));
+        assert_eq!(comm_api_number("300"), Some(300));
+        assert_eq!(comm_api_number("+301"), Some(301));
+        assert_eq!(comm_api_number("65535"), Some(u16::MAX));
+        for text in ["none", "", " ", "abc", "65536", "70000"] {
+            assert_eq!(comm_api_number(text), None, "{text:?}");
+            for brand in [Brand::Denon, Brand::Marantz] {
+                assert_eq!(G::of(Some(text), brand), G::Unknown, "{text:?}");
+            }
+        }
+        for text in [
+            "0210", " 0250 ", "0300", "300", "0301", "+301", "none", "", " ", "abc", "70000",
+        ] {
+            for brand in [Brand::Denon, Brand::Marantz] {
+                assert_eq!(
+                    G::of(Some(text), brand),
+                    G::of_version(comm_api_number(text), brand),
+                    "{text:?}"
+                );
+            }
+        }
     }
 
     #[test]

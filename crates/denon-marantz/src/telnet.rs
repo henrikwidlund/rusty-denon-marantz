@@ -3648,7 +3648,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cancelled_pass_does_not_count_for_absent_values() {
+    fn a_canceled_pass_does_not_count_for_absent_values() {
         let info = Arc::new(RwLock::new(Arc::new(test_info(
             "0301",
             Brand::Denon,
