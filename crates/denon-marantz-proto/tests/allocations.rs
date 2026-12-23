@@ -15,7 +15,8 @@ use std::path::PathBuf;
 use allocation_counter::measure;
 use denon_marantz_proto::appcommand::{self as ac, Cmd, Param, Response, write_body};
 use denon_marantz_proto::telnet::{
-    Command, DuplicateFilter, Event, EventZone, LineDecoder, Message,
+    Command, DuplicateFilter, Event, EventZone, LineDecoder, Message, changes_speaker_setting,
+    selects_dirac_slot, selects_speaker_preset,
 };
 use denon_marantz_proto::{
     AudioChannelsPage, Availability, Brand, Change, ChannelLayout, ChannelLevel, DeviceInfo,
@@ -808,4 +809,44 @@ fn main_playing_kind_does_not_allocate() {
     });
     assert_eq!(change, None);
     assert_eq!(state, before);
+}
+
+#[test]
+fn the_speaker_questions_do_not_allocate() {
+    let lines = [
+        " cvfl up\r",
+        "PSSWL2 ?",
+        "PSSWR OFF",
+        "SPPR 2",
+        "PSDIRAC 3",
+        "MVUP",
+    ];
+    let command = Command::SetDiracFilter(denon_marantz_proto::DiracFilter::Slot2);
+    let mut answers = [(false, false, false); 6];
+    let mut typed = (true, true, false);
+    assert_no_allocation("speaker questions", || {
+        for (answer, line) in answers.iter_mut().zip(black_box(lines)) {
+            *answer = (
+                changes_speaker_setting(line),
+                selects_speaker_preset(line),
+                selects_dirac_slot(line),
+            );
+        }
+        let command = black_box(command);
+        typed = (
+            command.changes_speaker_setting(),
+            command.selects_speaker_preset(),
+            command.selects_dirac_slot(),
+        );
+    });
+    let expected = [
+        (true, false, false),
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (false, false, false),
+    ];
+    assert_eq!(answers, expected);
+    assert_eq!(typed, (false, false, true));
 }

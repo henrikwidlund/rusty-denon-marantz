@@ -11,6 +11,7 @@ mod event;
 mod probe;
 mod query;
 mod query_set;
+mod speaker;
 
 pub use answers::{AnswerLine, AnswerTracker, Oldest, answer_prefix, answered_query};
 pub use command::{Command, MAX_LINE_LEN};
@@ -25,3 +26,4 @@ pub use query::{
     query_for_text, signal_queries, state_queries,
 };
 pub use query_set::QuerySet;
+pub use speaker::{changes_speaker_setting, selects_dirac_slot, selects_speaker_preset};

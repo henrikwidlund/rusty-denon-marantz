@@ -622,6 +622,101 @@ pub enum SoundSettingValue {
 }
 
 impl SoundSettingValue {
+    /// Tells if the command changes a speaker setting, as
+    /// [`changes_speaker_setting`](crate::telnet::changes_speaker_setting)
+    /// tells for its text. Each setting has an arm, so that a new setting
+    /// gets an answer.
+    pub(crate) const fn changes_speaker_setting(self) -> bool {
+        match self {
+            Self::Subwoofer(on) | Self::SubwooferCv(on) => !on,
+            Self::SubwooferLevelAdjust(_)
+            | Self::SubwooferLevel { .. }
+            | Self::CenterLevel(_)
+            | Self::BassSync(_)
+            | Self::DialogLevelAdjust(_)
+            | Self::DialogLevel(_)
+            | Self::SurroundBackMode(_)
+            | Self::FrontHeight(_) => true,
+            Self::StepUp(step) | Self::StepDown(step) => match step {
+                SoundStep::CenterLevel
+                | SoundStep::SubwooferLevel(_)
+                | SoundStep::BassSync
+                | SoundStep::DialogLevel => true,
+                SoundStep::AudioDelay
+                | SoundStep::DelayTime
+                | SoundStep::DialogControl
+                | SoundStep::Dimension
+                | SoundStep::CenterWidth
+                | SoundStep::CenterWidthCew
+                | SoundStep::LfeLevel
+                | SoundStep::AuroMaticStrength
+                | SoundStep::EffectLevel
+                | SoundStep::CenterImage
+                | SoundStep::CenterGain
+                | SoundStep::StageWidth
+                | SoundStep::StageHeight => false,
+            },
+            Self::AudioRestorer(_)
+            | Self::RoomSize(_)
+            | Self::SurroundLevel(_)
+            | Self::DialogEnhancer(_)
+            | Self::Drc(_)
+            | Self::Auro3dMode(_)
+            | Self::AuroMaticPreset(_)
+            | Self::AuroMaticStrength(_)
+            | Self::EffectSpeakers(_)
+            | Self::Mdax(_)
+            | Self::MdaxMediumMed
+            | Self::DacFilter(_)
+            | Self::Imax(_)
+            | Self::ImaxAudio(_)
+            | Self::ImaxSubwooferOutput(_)
+            | Self::ImaxSubwooferMode(_)
+            | Self::ImaxHighPass(_)
+            | Self::ImaxLowPass(_)
+            | Self::LfeLevel(_)
+            | Self::CenterSpread(_)
+            | Self::CenterWidth(_)
+            | Self::CenterWidthCew(_)
+            | Self::FrontSpeakers(_)
+            | Self::SpeakerPreset(_)
+            | Self::TactileTransducer(_)
+            | Self::TactileLevelUp
+            | Self::TactileLevelDown
+            | Self::TactileLowPass(_)
+            | Self::TactileChannel(_)
+            | Self::TactileChannelLevel(_)
+            | Self::TactileChannelUp
+            | Self::TactileChannelDown
+            | Self::LfeExternalInput(_)
+            | Self::Balance(_)
+            | Self::BalanceLeft
+            | Self::BalanceRight
+            | Self::Effect(_)
+            | Self::EffectLevel(_)
+            | Self::CenterImage(_)
+            | Self::CenterGain(_)
+            | Self::LoudnessManagement(_)
+            | Self::SpeakerVirtualizer(_)
+            | Self::GraphicEq(_)
+            | Self::HeadphoneEq(_)
+            | Self::CinemaEq(_)
+            | Self::NeuralX(_)
+            | Self::Panorama(_)
+            | Self::Dimension(_)
+            | Self::DialogControl(_)
+            | Self::DelayTime(_)
+            | Self::AudioDelay(_)
+            | Self::AudysseyDsx(_)
+            | Self::StageWidth(_)
+            | Self::StageHeight(_)
+            | Self::HeightGain(_)
+            | Self::ProLogicMode(_)
+            | Self::DynamicCompression(_)
+            | Self::AutoFlagDetect(_) => false,
+        }
+    }
+
     /// Appends the command, without the line end, to `out`.
     ///
     /// # Errors
@@ -1032,6 +1127,20 @@ fn decibels_answer(text: &str, max: i8) -> Option<i8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::telnet::changes_speaker_setting;
+
+    /// The text of a setting. Also checks that the setting and its text give
+    /// the same answer about a speaker setting.
+    fn written(value: SoundSettingValue) -> Result<String, Error> {
+        let mut out = String::new();
+        value.write(&mut out)?;
+        assert_eq!(
+            value.changes_speaker_setting(),
+            changes_speaker_setting(&out),
+            "{value:?}"
+        );
+        Ok(out)
+    }
 
     #[test]
     fn swl_on_and_off_set_the_level_adjust() {
@@ -1207,10 +1316,7 @@ mod tests {
 
     #[test]
     fn step_and_effect_texts() {
-        let text = |value: SoundSettingValue| {
-            let mut out = String::new();
-            value.write(&mut out).map(|()| out)
-        };
+        let text = written;
         let cases = [
             (SoundSettingValue::Effect(true), "PSEFF ON"),
             (SoundSettingValue::EffectLevel(1), "PSEFF 01"),
@@ -1397,10 +1503,7 @@ mod tests {
 
     #[test]
     fn front_speaker_preset_and_tactile_texts() {
-        let text = |value: SoundSettingValue| {
-            let mut out = String::new();
-            value.write(&mut out).map(|()| out)
-        };
+        let text = written;
         let cases = [
             (SoundSettingValue::TactileTransducer(true), "SSTTR ON"),
             (SoundSettingValue::TactileTransducer(false), "SSTTR OFF"),
@@ -1429,10 +1532,7 @@ mod tests {
     #[test]
     fn setter_texts() {
         let level = |half_db| ChannelLevel::from_half_db(half_db).unwrap();
-        let text = |value: SoundSettingValue| {
-            let mut out = String::new();
-            value.write(&mut out).map(|()| out)
-        };
+        let text = written;
         let cases = [
             (
                 SoundSettingValue::AudioRestorer(AudioRestorer::High),
@@ -1530,10 +1630,7 @@ mod tests {
 
     #[test]
     fn tactile_channel_lfe_input_and_balance_texts() {
-        let text = |value: SoundSettingValue| {
-            let mut out = String::new();
-            value.write(&mut out).map(|()| out)
-        };
+        let text = written;
         let cases = [
             (SoundSettingValue::TactileChannel(true), "CVTTR ON"),
             (
@@ -1646,10 +1743,7 @@ mod tests {
 
     #[test]
     fn older_receiver_texts() {
-        let text = |value: SoundSettingValue| {
-            let mut out = String::new();
-            value.write(&mut out).map(|()| out)
-        };
+        let text = written;
         let cases = [
             (SoundSettingValue::DialogLevelAdjust(true), "PSDIL ON"),
             (SoundSettingValue::DialogLevelAdjust(false), "PSDIL OFF"),
@@ -1786,10 +1880,7 @@ mod tests {
 
     #[test]
     fn older_mode_texts() {
-        let text = |value: SoundSettingValue| {
-            let mut out = String::new();
-            value.write(&mut out).map(|()| out)
-        };
+        let text = written;
         let cases = [
             (
                 SoundSettingValue::ProLogicMode(ProLogicMode::ProLogic),

@@ -1080,6 +1080,11 @@ not have a value never answers its query. A `DC?` that counts as not answered
 is not given. `AskWait::quiet_missed` has it.
 `denon_marantz_proto::BLOCK_RULES` lists the settings that stop others from
 changing, for example a Dirac filter that blocks tone control.
+`denon_marantz_proto::telnet::changes_speaker_setting` tells if a command line
+changes a speaker setting, for example a channel level. `selects_speaker_preset`
+and `selects_dirac_slot` tell if it selects a speaker preset or a Dirac Live
+filter slot. `Command` has methods with the same names. The library sends these
+commands like any other: a program decides what it does with the answer.
 
 `Ask::Raw` asks a query as text, for a query of another model that the library
 does not know. `telnet_refresh_group` and `Ask::Group` ask a whole group.

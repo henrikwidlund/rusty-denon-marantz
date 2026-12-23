@@ -3,10 +3,15 @@
 //! writes `SISOURCE`. The settings parts and the query and spec lookups of
 //! each line must not panic. The sound mode rule for the text as a sound mode
 //! must not panic. A source read from the text must have the text as a name.
+//! Each command gives the same answers to the three speaker questions as its
+//! line.
 #![no_main]
 
 use denon_marantz_proto::appcommand::settings_parts_of_command;
-use denon_marantz_proto::telnet::{Command, MAX_LINE_LEN, Query, query_for_command};
+use denon_marantz_proto::telnet::{
+    Command, MAX_LINE_LEN, Query, changes_speaker_setting, query_for_command, selects_dirac_slot,
+    selects_speaker_preset,
+};
 use denon_marantz_proto::{Brand, SoundModeUse, Source, Zone, spec_feature_of_line};
 use libfuzzer_sys::fuzz_target;
 
@@ -16,6 +21,10 @@ fuzz_target!(|text: &str| {
     }
     let _ = query_for_command(text);
     let _ = spec_feature_of_line(text);
+    let raw = Command::Raw(text);
+    assert_eq!(raw.changes_speaker_setting(), changes_speaker_setting(text));
+    assert_eq!(raw.selects_speaker_preset(), selects_speaker_preset(text));
+    assert_eq!(raw.selects_dirac_slot(), selects_dirac_slot(text));
     let used = SoundModeUse::of(Some(text));
     for query in Query::ALL {
         let _ = used.answers(*query);
@@ -49,6 +58,17 @@ fuzz_target!(|text: &str| {
                     let _ = settings_parts_of_command(&out, brand);
                     let _ = query_for_command(&out);
                     let _ = spec_feature_of_line(&out);
+                    let typed = (
+                        command.changes_speaker_setting(),
+                        command.selects_speaker_preset(),
+                        command.selects_dirac_slot(),
+                    );
+                    let of_line = (
+                        changes_speaker_setting(&out),
+                        selects_speaker_preset(&out),
+                        selects_dirac_slot(&out),
+                    );
+                    assert_eq!(typed, of_line, "{command:?} {out:?}");
                 } else {
                     assert!(out.is_empty());
                 }
