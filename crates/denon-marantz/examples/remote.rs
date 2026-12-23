@@ -12,21 +12,19 @@
 //! Options before the command:
 //!
 //! - `--zone 2` or `--zone 3`: the zone of the command, default is the main zone.
-//! - `--wait SECONDS`: wait after the connect before the command is sent. The
-//!   receiver answers the queries after a connect for several seconds. With a
-//!   wait you see how fast it answers a command when it is not busy.
+//! - `--wait SECONDS`: wait after the connect before the command is sent. The receiver answers the
+//!   queries after a connect for several seconds. With a wait you see how fast it answers a command
+//!   when it is not busy.
 //! - `--listen SECONDS`: how long to show events after the command, default 3.
-//! - `--batch`: no command on the command line. The example keeps one connection and reads
-//!   lines from the standard input, each `[--zone 2|3] COMMAND [ARGUMENT]`. After each line it prints
+//! - `--batch`: no command on the command line. The example keeps one connection and reads lines
+//!   from the standard input, each `[--zone 2|3] COMMAND [ARGUMENT]`. After each line it prints
 //!   `done N`. With `--groups ""` the connect asks for no state, so a test starts at once.
 //! - In the batch mode, `refresh GROUP` asks for a group of values (for example `refresh core`).
-//! - `--groups LIST`: the query groups that the connect fetches, in this order,
-//!   for example `core,signal`. The groups are core, names, toggles, signal,
-//!   device, sound, zones, picture, speakers and older. The default is core, names,
-//!   toggles and signal.
-//! - `--command-interval MS`, `--query-interval MS` and `--query-quiet MS`: the
-//!   spacing of writes. A query also waits until no line of an answer came for
-//!   the quiet time.
+//! - `--groups LIST`: the query groups that the connect fetches, in this order, for example
+//!   `core,signal`. The groups are core, names, toggles, signal, device, sound, zones, picture,
+//!   speakers and older. The default is core, names, toggles and signal.
+//! - `--command-interval MS`, `--query-interval MS` and `--query-quiet MS`: the spacing of writes.
+//!   A query also waits until no line of an answer came for the quiet time.
 //!
 //! Commands: power-on, power-standby, device-power-on, device-power-standby,
 //! tone-on, tone-off, bass DB, bass-up, bass-down, treble DB, treble-up,
@@ -34,51 +32,78 @@
 //! dynamic-eq-off, multi-eq CODE, ref-level CODE, dynamic-volume CODE, lfc-on,
 //! lfc-off, containment 1-7, containment-up, containment-down, dirac CODE, dirac-name NAME,
 //! effect on or off, effect-level N, center-image N, center-gain N, dialog-level-adjust on or off,
-//! dialog-level DB (-12 to 12), dsx CODE (OFF, ONH, ONW, ONHW), stage-width DB, stage-height DB (-10 to 10),
-//! height-gain CODE (LOW, MID, HI), pro-logic-mode CODE (CINEMA, MUSIC, GAME, PRO LOGIC, HEIGHT),
-//! surround-back-mode CODE (OFF, ON, MTRX ON, PL2X CINEMA, PL2X MUSIC, ESMTRX), front-height on or off,
-//! dynamic-compression CODE (OFF, LOW, MID, HIGH), auto-flag-detect on or off, step SETTING-up or SETTING-down
-//! (audio-delay, delay-time, dialog-control, dimension, center-width, center-width-cew, lfe, bass-sync, auro-strength,
-//! center-level, effect-level, center-image, center-gain, dialog-level, stage-width, stage-height,
-//! subwoofer1 to subwoofer4, for example lfe-up),
-//! dimmer CODE (BRI, DIM, DAR, OFF), dimmer-next, eco CODE (ON, AUTO, OFF), remote-lock on or off, video-select on or off, video-source NAME (DVD, BD, GAME ... or LAST),
-//! picture-mode CODE (OFF, STD, MOV, VVD, STM, CTM, DAY, NGT), contrast DB, brightness DB, saturation DB,
-//! contrast-up, contrast-down, brightness-up, brightness-down, saturation-up, saturation-down,
-//! noise-reduction CODE (OFF, LOW, MID, HI), enhancer N, enhancer-up, enhancer-down,
-//! digital-codec CODE (AUTO, PCM, DTS), favorite N, favorite-store N (N is 1 to 4),
-//! bluetooth on or off, bluetooth-output SP or BT, bluetooth-level N (30 to 90), bluetooth-level-up,
-//! bluetooth-level-down, illumination CODE (AUTO, BRI, DIM, DAR, OFF),
-//! illumination-next, quick-select N, quick-select-store N (N is 1 to 6, some models have only 5), panel-lock off, panel or panel-volume, channel-level-menu, show-status, restart-network,
-//! sound-mode-entry CATEGORY/NAME (MOV, MUS, GAM or PUR, from the list of the receiver), sound-mode-next, sound-mode-previous, auto-standby CODE (OFF, 15M, 30M, 60M, 2H, 4H, 8H),
-//! sleep off or MINUTES, zone-bass DB, zone-bass-up, zone-bass-down, zone-treble DB, zone-treble-up,
-//! zone-treble-down, zone-left DB, zone-left-up, zone-left-down, zone-right DB, zone-right-up,
-//! zone-right-down, zone-hpf on or off, zone-channel ST or MONO, zone-hdmi-audio THR or PCM (zone 2 only),
-//! volume-limit DB or off, power-on-volume muted, last or DB, mute-level CODE (MUT, 040, 060),
-//! volume-mode variable or DB, volume-display REL or ABS (main zone only; the other zone
-//! commands are for --zone 2 and --zone 3, volume-limit, power-on-volume and mute-level work for all),
-//! room-size CODE, audio-restorer CODE, dialog-enhancer CODE, graphic-eq on or off, input-mode CODE (AUTO, HDMI, DIGITAL, ANALOG or 7.1IN), front-speakers CODE (SPA, SPB, A+B), panorama on or off, speaker-preset 1 or 2, tactile on or off, tactile-up, tactile-down, tactile-lpf HZ, tactile-channel on or off, tactile-channel-level DB, tactile-channel-up, tactile-channel-down (CVTTR, not the same switch as tactile), balance N (-12 to 12, few receivers), balance-left, balance-right, balance-request, lfe-71 DB (0, 5, 10 or 15, LFE level of a 7.1 input), lfe-71-request, channel-volume CHANNEL DB (CHANNEL is FL, FR, C, SW, SL ..., not while a Dirac ART filter is on), channel-up CHANNEL, channel-down CHANNEL, channel-reset, speaker-details (reads the distances, crossovers, channel levels, bass, playback of two-channel sources and the XLR outputs from the web interface), source-details (reads the physical inputs, the source names and the levels of the current source from the web interface), video-details (reads the video menu from the web interface), general-settings (reads the language, the firmware update settings, usage data and the trigger assignment from the web interface), now-playing (reads what network audio, HD radio or the tuner plays and the picture address from the status pages), refresh-now-playing (telnet if it is open, else the status page), request-now-playing (asks on telnet, then use watch to see the events), signal (reads the video signal and the channels from the web interface, asks telnet for the rest), refresh-signal (the same call, `Avr::refresh_signal`), system-settings (reads HDMI control, the menu lock, updates, network control and streaming services from the web interface), settings-availability (lists the settings that the receiver does not offer or blocks now, from the web interface), setting-details (the same for the surround parameters, the HDMI setup and the video output settings), probe (asks each value on telnet and lists the values that the receiver does not have; the main zone must be on; the firmware has the HEOS version only if HEOS is ready),
-//! tuner-up, tuner-down, tuner-frequency HUNDREDTHS, tuner-band CODE (AM, FM, DAB), tuner-mode CODE (AUTO or MANUAL),
-//! tuner-preset-up, tuner-preset-down, tuner-preset N, tuner-store N (N is 1 to 56),
-//! tuner-preset-lettered N, tuner-store-lettered N (always as A1 to G8, as on receivers of about 2011 to 2013),
-//! tuner-preset-numbered N, tuner-store-numbered N (01 to 56 unless the receiver has reported A1 to G8; tuner-preset and tuner-store use the form the receiver reports, else 01 to 56 on current receivers, else they fail),
-//! HD Radio receivers only: hd-up, hd-down, hd-multicast N (0 to 8, 0 is analog),
-//! hd-band CODE (AM or FM), hd-mode CODE (AUTOHD, AUTO, MANUAL, ANAAUTO, ANAMANU),
-//! hd-preset-up, hd-preset-down, hd-preset N, hd-store N, hd-preset-numbered N, hd-store-numbered N (N is 1 to 56),
-//! hd-frequency HUNDREDTHS or HUNDREDTHS:CHANNEL (8750 is 87.50 MHz, 105000 is 1050 kHz),
-//! hd-request (asks for the HD Radio state), tuner-presets (asks for the preset names),
-//! tuner-preset-off (not on all models), dab-drc CODE (ONE, HLF, OFF), dab-order CODE (ALP or MLT),
-//! dab-request (asks for the DAB state),
+//! dialog-level DB (-12 to 12), dsx CODE (OFF, ONH, ONW, ONHW), stage-width DB, stage-height DB
+//! (-10 to 10), height-gain CODE (LOW, MID, HI), pro-logic-mode CODE (CINEMA, MUSIC, GAME, PRO
+//! LOGIC, HEIGHT), surround-back-mode CODE (OFF, ON, MTRX ON, PL2X CINEMA, PL2X MUSIC, ESMTRX),
+//! front-height on or off, dynamic-compression CODE (OFF, LOW, MID, HIGH), auto-flag-detect on or
+//! off, step SETTING-up or SETTING-down (audio-delay, delay-time, dialog-control, dimension,
+//! center-width, center-width-cew, lfe, bass-sync, auro-strength, center-level, effect-level,
+//! center-image, center-gain, dialog-level, stage-width, stage-height, subwoofer1 to subwoofer4,
+//! for example lfe-up), dimmer CODE (BRI, DIM, DAR, OFF), dimmer-next, eco CODE (ON, AUTO, OFF),
+//! remote-lock on or off, video-select on or off, video-source NAME (DVD, BD, GAME ... or LAST),
+//! picture-mode CODE (OFF, STD, MOV, VVD, STM, CTM, DAY, NGT), contrast DB, brightness DB,
+//! saturation DB, contrast-up, contrast-down, brightness-up, brightness-down, saturation-up,
+//! saturation-down, noise-reduction CODE (OFF, LOW, MID, HI), enhancer N, enhancer-up,
+//! enhancer-down, digital-codec CODE (AUTO, PCM, DTS), favorite N, favorite-store N (N is 1 to 4),
+//! bluetooth on or off, bluetooth-output SP or BT, bluetooth-level N (30 to 90),
+//! bluetooth-level-up, bluetooth-level-down, illumination CODE (AUTO, BRI, DIM, DAR, OFF),
+//! illumination-next, quick-select N, quick-select-store N (N is 1 to 6, some models have only 5),
+//! panel-lock off, panel or panel-volume, channel-level-menu, show-status, restart-network,
+//! sound-mode-entry CATEGORY/NAME (MOV, MUS, GAM or PUR, from the list of the receiver),
+//! sound-mode-next, sound-mode-previous, auto-standby CODE (OFF, 15M, 30M, 60M, 2H, 4H, 8H),
+//! sleep off or MINUTES, zone-bass DB, zone-bass-up, zone-bass-down, zone-treble DB,
+//! zone-treble-up, zone-treble-down, zone-left DB, zone-left-up, zone-left-down, zone-right DB,
+//! zone-right-up, zone-right-down, zone-hpf on or off, zone-channel ST or MONO, zone-hdmi-audio THR
+//! or PCM (zone 2 only), volume-limit DB or off, power-on-volume muted, last or DB, mute-level CODE
+//! (MUT, 040, 060), volume-mode variable or DB, volume-display REL or ABS (main zone only; the
+//! other zone commands are for --zone 2 and --zone 3, volume-limit, power-on-volume and mute-level
+//! work for all), room-size CODE, audio-restorer CODE, dialog-enhancer CODE, graphic-eq on or off,
+//! input-mode CODE (AUTO, HDMI, DIGITAL, ANALOG or 7.1IN), front-speakers CODE (SPA, SPB, A+B),
+//! panorama on or off, speaker-preset 1 or 2, tactile on or off, tactile-up, tactile-down,
+//! tactile-lpf HZ, tactile-channel on or off, tactile-channel-level DB, tactile-channel-up,
+//! tactile-channel-down (CVTTR, not the same switch as tactile), balance N (-12 to 12, few
+//! receivers), balance-left, balance-right, balance-request, lfe-71 DB (0, 5, 10 or 15, LFE level
+//! of a 7.1 input), lfe-71-request, channel-volume CHANNEL DB (CHANNEL is FL, FR, C, SW, SL ...,
+//! not while a Dirac ART filter is on), channel-up CHANNEL, channel-down CHANNEL, channel-reset,
+//! speaker-details (reads the distances, crossovers, channel levels, bass, playback of two-channel
+//! sources and the XLR outputs from the web interface), source-details (reads the physical inputs,
+//! the source names and the levels of the current source from the web interface), video-details
+//! (reads the video menu from the web interface), general-settings (reads the language, the
+//! firmware update settings, usage data and the trigger assignment from the web interface),
+//! now-playing (reads what network audio, HD radio or the tuner plays and the picture address from
+//! the status pages), refresh-now-playing (telnet if it is open, else the status page),
+//! request-now-playing (asks on telnet, then use watch to see the events), signal (reads the video
+//! signal and the channels from the web interface, asks telnet for the rest), refresh-signal (the
+//! same call, `Avr::refresh_signal`), system-settings (reads HDMI control, the menu lock, updates,
+//! network control and streaming services from the web interface), settings-availability (lists the
+//! settings that the receiver does not offer or blocks now, from the web interface),
+//! setting-details (the same for the surround parameters, the HDMI setup and the video output
+//! settings), probe (asks each value on telnet and lists the values that the receiver does not
+//! have; the main zone must be on; the firmware has the HEOS version only if HEOS is ready),
+//! tuner-up, tuner-down, tuner-frequency HUNDREDTHS, tuner-band CODE (AM, FM, DAB), tuner-mode CODE
+//! (AUTO or MANUAL), tuner-preset-up, tuner-preset-down, tuner-preset N, tuner-store N (N is 1 to
+//! 56), tuner-preset-lettered N, tuner-store-lettered N (always as A1 to G8, as on receivers of
+//! about 2011 to 2013), tuner-preset-numbered N, tuner-store-numbered N (01 to 56 unless the
+//! receiver has reported A1 to G8; tuner-preset and tuner-store use the form the receiver reports,
+//! else 01 to 56 on current receivers, else they fail), HD Radio receivers only: hd-up, hd-down,
+//! hd-multicast N (0 to 8, 0 is analog), hd-band CODE (AM or FM), hd-mode CODE (AUTOHD, AUTO,
+//! MANUAL, ANAAUTO, ANAMANU), hd-preset-up, hd-preset-down, hd-preset N, hd-store N,
+//! hd-preset-numbered N, hd-store-numbered N (N is 1 to 56), hd-frequency HUNDREDTHS or
+//! HUNDREDTHS:CHANNEL (8750 is 87.50 MHz, 105000 is 1050 kHz), hd-request (asks for the HD Radio
+//! state), tuner-presets (asks for the preset names), tuner-preset-off (not on all models), dab-drc
+//! CODE (ONE, HLF, OFF), dab-order CODE (ALP or MLT), dab-request (asks for the DAB state),
 //! video-mode CODE (AUTO, GAME, MOVI, BYP), hdmi-output CODE (MONIAUTO, MONI1, MONI2),
 //! hdmi-audio CODE (AMP or TV), aspect CODE (NRM or FUL), vertical-stretch on or off,
-//! resolution CODE (AUTO, 48P, 10I, 72P, 10P, 10P24, 4K, 4KF, 8K), upscaler CODE (OFF or a resolution code) (a
-//! CODE is the telnet code, for example AUDYSSEY, 5, HEV, ML or OFF), volume-up, volume-down, volume DB, mute, unmute, source NAME, sound-mode NAME,
+//! resolution CODE (AUTO, 48P, 10I, 72P, 10P, 10P24, 4K, 4KF, 8K), upscaler CODE (OFF or a
+//! resolution code) (a CODE is the telnet code, for example AUDYSSEY, 5, HEV, ML or OFF),
+//! volume-up, volume-down, volume DB, mute, unmute, source NAME, sound-mode NAME,
 //! all-zone-stereo-on, all-zone-stereo-off, play, pause, stop, up, down, left,
-//! right, enter, back, info, options, setup-open, setup-close, trigger-on N, trigger-off N (N is 1 to 3), raw TEXT,
-//! older receivers only: insta-prevue on or off, source-menu on or off, record-source NAME (CD, PHONO ... or SOURCE),
-//! net-next, net-previous, net-repeat one, all or off, net-random on or off, net-repeat-toggle,
-//! net-random-toggle, net-up, net-down, net-left, net-right, net-enter, net-page-next,
-//! net-page-previous, net-preset N, net-store N (N is 1 to 56), net-preset-names,
-//! key NAME (next, previous, repeat-off, repeat-one, repeat-all, random-on,
+//! right, enter, back, info, options, setup-open, setup-close, trigger-on N, trigger-off N (N is 1
+//! to 3), raw TEXT, older receivers only: insta-prevue on or off, source-menu on or off,
+//! record-source NAME (CD, PHONO ... or SOURCE), net-next, net-previous, net-repeat one, all or
+//! off, net-random on or off, net-repeat-toggle, net-random-toggle, net-up, net-down, net-left,
+//! net-right, net-enter, net-page-next, net-page-previous, net-preset N, net-store N (N is 1 to
+//! 56), net-preset-names, key NAME (next, previous, repeat-off, repeat-one, repeat-all, random-on,
 //! random-off, page-up, page-down, rewind, fast-forward, atmos,
 //! input-mode-select, cec-on, cec-off, digit-0 to digit-9, volume-0db,
 //! volume-minus-20db, volume-minus-40db), denon-code NUMBER, marantz-code DIGITS.

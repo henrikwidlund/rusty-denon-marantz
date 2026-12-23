@@ -28,13 +28,13 @@ const HD_RADIO_PROBE_QUERIES: &str = "TMHD?\rTFHD?\r";
 /// A receiver answers tuner queries only while its source is the tuner, so
 /// the source decides:
 ///
-/// - Tuner or HD Radio: [`TunerInfo::Present`]. The probe asks for the band
-///   and the frequency, and gives the band of the answer. Without a band or
-///   frequency within `timeout`, when the tuner queries cannot be sent, or
-///   when the connection ends after the source answer, the bands are empty.
-/// - Another source, standby, no answer within `timeout`, or a connection
-///   that cannot be opened within `timeout`, that fails when the queries
-///   are sent, or that ends before the source answer: [`TunerInfo::Unknown`].
+/// - Tuner or HD Radio: [`TunerInfo::Present`]. The probe asks for the band and the frequency, and
+///   gives the band of the answer. Without a band or frequency within `timeout`, when the tuner
+///   queries cannot be sent, or when the connection ends after the source answer, the bands are
+///   empty.
+/// - Another source, standby, no answer within `timeout`, or a connection that cannot be opened
+///   within `timeout`, that fails when the queries are sent, or that ends before the source answer:
+///   [`TunerInfo::Unknown`].
 ///
 /// It never gives [`TunerInfo::Absent`]. Each of the three steps waits up
 /// to `timeout`, and each write too. The close of the connection at the end

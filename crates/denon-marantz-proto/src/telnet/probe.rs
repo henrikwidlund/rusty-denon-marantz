@@ -42,13 +42,11 @@ impl Query {
     /// receivers do not answer although they have them, or answer only with
     /// a signal or in some sound modes:
     ///
-    /// - the values of [`QueryGroup::Signal`] and [`QueryGroup::Older`],
-    ///   except the values of [`Query::is_optional_signal`],
-    /// - `CV?` (the channel volumes), `SSQS ?` (the quick select names,
-    ///   Marantz `SSQSNZMA ?`), `PSIMAXSWM ?` (IMAX subwoofer mode), `PV?`
-    ///   (picture mode) and `DC?` (digital codec),
-    /// - auto lip sync: some Marantz receivers answer only one of its two
-    ///   queries.
+    /// - the values of [`QueryGroup::Signal`] and [`QueryGroup::Older`], except the values of
+    ///   [`Query::is_optional_signal`],
+    /// - `CV?` (the channel volumes), `SSQS ?` (the quick select names, Marantz `SSQSNZMA ?`),
+    ///   `PSIMAXSWM ?` (IMAX subwoofer mode), `PV?` (picture mode) and `DC?` (digital codec),
+    /// - auto lip sync: some Marantz receivers answer only one of its two queries.
     #[must_use]
     pub fn silence_proves_absent(self, conditions: ProbeConditions) -> bool {
         let zone_on = match self {

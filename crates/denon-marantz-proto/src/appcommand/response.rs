@@ -83,14 +83,12 @@ impl<'a> Response<'a> {
     ///
     /// The rules, in this order:
     ///
-    /// 1. If the answer has at least as many items as commands, and the
-    ///    command at the place of the item has no name, the item gives that
-    ///    command.
-    /// 2. An item with a name gives the first command with that name. If no
-    ///    command has the name, the item is skipped.
-    /// 3. An item with no name gives the command at its place, if the answer
-    ///    has at least as many items as commands and the place has a command.
-    ///    Else it is skipped.
+    /// 1. If the answer has at least as many items as commands, and the command at the place of the
+    ///    item has no name, the item gives that command.
+    /// 2. An item with a name gives the first command with that name. If no command has the name,
+    ///    the item is skipped.
+    /// 3. An item with no name gives the command at its place, if the answer has at least as many
+    ///    items as commands and the place has a command. Else it is skipped.
     ///
     /// A receiver that serves several clients at once can put an item of
     /// another request into the answer. Two items with the same name both

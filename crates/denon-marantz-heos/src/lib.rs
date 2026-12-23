@@ -43,30 +43,26 @@
 //!
 //! # What the device does
 //!
-//! - An AV receiver can have one player for all its zones. Its HEOS volume
-//!   events can then come from more than one zone, and it might send no HEOS
-//!   event for mute.
-//! - A stopped player keeps its last item, also after the receiver changed to
-//!   a source that is not HEOS. [`PlayerState::current_media`] hides it.
-//! - The device can report the play state as not known. The state is then
-//!   `None`, and the item can be old.
-//! - Pausing a station that cannot pause stops it. [`PlayerState::controls`]
-//!   says which controls work for the item.
-//! - The device sends no event when the HEOS Favorites change. Read them
-//!   again with [`Heos::favorites`] when they are needed.
-//! - `AirPlay` shows as an item from local music, with no mark that it is
-//!   `AirPlay`. In the first seconds after it starts, the item has no text
-//!   and the position can jump.
-//! - [`Heos::play_stream`] sends the URL as it is, and the device loads it.
-//!   The device must be able to reach the URL.
-//! - Reading the HEOS Favorites can take longer than other commands. The
-//!   device first answers that it works on the command
-//!   ([`HeosConfig::slow_command_limit`]).
-//! - Commands are sent one at a time. If the future of a command is dropped
-//!   before the command is sent, it is not sent.
-//! - If the device answers that it is busy, the command is sent once more
-//!   after a short wait, before the commands behind it
-//!   ([`HeosConfig::busy_retry`]).
+//! - An AV receiver can have one player for all its zones. Its HEOS volume events can then come
+//!   from more than one zone, and it might send no HEOS event for mute.
+//! - A stopped player keeps its last item, also after the receiver changed to a source that is not
+//!   HEOS. [`PlayerState::current_media`] hides it.
+//! - The device can report the play state as not known. The state is then `None`, and the item can
+//!   be old.
+//! - Pausing a station that cannot pause stops it. [`PlayerState::controls`] says which controls
+//!   work for the item.
+//! - The device sends no event when the HEOS Favorites change. Read them again with
+//!   [`Heos::favorites`] when they are needed.
+//! - `AirPlay` shows as an item from local music, with no mark that it is `AirPlay`. In the first
+//!   seconds after it starts, the item has no text and the position can jump.
+//! - [`Heos::play_stream`] sends the URL as it is, and the device loads it. The device must be able
+//!   to reach the URL.
+//! - Reading the HEOS Favorites can take longer than other commands. The device first answers that
+//!   it works on the command ([`HeosConfig::slow_command_limit`]).
+//! - Commands are sent one at a time. If the future of a command is dropped before the command is
+//!   sent, it is not sent.
+//! - If the device answers that it is busy, the command is sent once more after a short wait,
+//!   before the commands behind it ([`HeosConfig::busy_retry`]).
 
 mod client;
 mod error;

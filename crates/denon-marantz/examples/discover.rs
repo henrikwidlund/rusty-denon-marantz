@@ -12,16 +12,14 @@
 //!
 //! Options:
 //!
-//! - `--same-host`: use only a location that has the address that the answer
-//!   came from. A router that relays SSDP answers from its own address breaks
-//!   this.
-//! - `--from ADDRESS`: search from this local address only. The default is every
-//!   IPv4 address of the computer.
-//! - `--target ADDRESS:PORT`: send the searches to this address and not to the
-//!   multicast address, for example `192.0.2.10:1900`. A receiver answers a
-//!   search that is sent to it. This needs no multicast.
-//! - `--mdns`: search with mDNS too, and join the answers. Needs the `mdns`
-//!   feature.
+//! - `--same-host`: use only a location that has the address that the answer came from. A router
+//!   that relays SSDP answers from its own address breaks this.
+//! - `--from ADDRESS`: search from this local address only. The default is every IPv4 address of
+//!   the computer.
+//! - `--target ADDRESS:PORT`: send the searches to this address and not to the multicast address,
+//!   for example `192.0.2.10:1900`. A receiver answers a search that is sent to it. This needs no
+//!   multicast.
+//! - `--mdns`: search with mDNS too, and join the answers. Needs the `mdns` feature.
 //! - `--mdns-only`: search with mDNS only. Needs the `mdns` feature.
 //! - `--wait SECONDS`: time to wait for answers, default 2.5.
 //!
