@@ -97,12 +97,11 @@ const SURR_MODE: [&[Step]; 1] = [&value_of("SurrMode")];
 /// `status` is the page at [`status_path`] and `zone_page` the page at
 /// [`zone_path`]. Either is `None` if it could not be read.
 ///
-/// - Power and eco mode are taken from `status` first, then from `zone_page`.
-///   An empty value is skipped.
-/// - Source, volume and mute are taken from `status`. For the main zone
-///   `zone_page` is the next place to look. An empty value gives `None`.
-/// - The sound mode is read for the main zone only. `selectSurround` is
-///   preferred over `SurrMode`.
+/// - Power and eco mode are taken from `status` first, then from `zone_page`. An empty value is
+///   skipped.
+/// - Source, volume and mute are taken from `status`. For the main zone `zone_page` is the next
+///   place to look. An empty value gives `None`.
+/// - The sound mode is read for the main zone only. `selectSurround` is preferred over `SurrMode`.
 pub fn extract(
     status: Option<&Page<'_>>,
     zone_page: Option<&Page<'_>>,

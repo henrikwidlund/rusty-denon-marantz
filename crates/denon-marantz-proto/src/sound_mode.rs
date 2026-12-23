@@ -406,14 +406,14 @@ impl SoundModeUse {
     /// Returns false if the receiver does not answer the query in this sound
     /// mode:
     ///
-    /// - `PSRSZ` (room size): only in Rock Arena, Jazz Club, Mono Movie, Video
-    ///   Game, Super Stadium, Classic Concert, Wide Screen and the Auro modes.
+    /// - `PSRSZ` (room size): only in Rock Arena, Jazz Club, Mono Movie, Video Game, Super Stadium,
+    ///   Classic Concert, Wide Screen and the Auro modes.
     /// - `PSPAN`, `PSDIM` and `PSCEN`: only in Dolby `PLII` Music.
     /// - `PSCEI`: only in DTS Neo:6 Music.
     /// - `PSCEG`: only in DTS Neo:X Music.
     /// - `PSCLV`: in no known mode. The specs do not say which modes use it.
-    /// - `PSCEW`: in no known mode. No spec has it. A receiver answers either
-    ///   `PSCEN` or `PSCEW` for the center width.
+    /// - `PSCEW`: in no known mode. No spec has it. A receiver answers either `PSCEN` or `PSCEW`
+    ///   for the center width.
     ///
     /// True for all other queries, and for all queries if the sound mode is
     /// not known.

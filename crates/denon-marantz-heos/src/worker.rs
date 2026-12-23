@@ -849,8 +849,8 @@ impl<'a> Session<'a> {
                 (None, Ok(_)) => {}
             },
             GET_NOW_PLAYING => match (pid(), response.now_playing()) {
-                // An item without any text means that the title is not known
-                // yet, for example when AirPlay starts.
+                // An empty item (`NowPlaying::is_empty`) means that the title
+                // is not known yet, for example when AirPlay starts.
                 (Some(pid), Ok(media)) => {
                     let clear_progress = !self.progress_fresh.contains(&pid);
                     self.shared().set_now_playing(

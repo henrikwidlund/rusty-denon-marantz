@@ -48,7 +48,7 @@ fuzz_target!(|data: &[u8]| {
             }
             let _ = response.play_state();
             if let Ok(Some(now)) = response.now_playing() {
-                let _ = now.is_empty();
+                assert!(!(now.is_empty() && now.has_text()));
                 let _ = now.into_owned();
             }
             let _ = response

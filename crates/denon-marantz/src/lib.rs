@@ -9,23 +9,18 @@
 //! # Naming
 //!
 //! The names of the calls say which way they use:
-//! - `update_*` reads over HTTP: `update` reads the zones,
-//!   `update_signal_and_settings` reads `AppCommand0300.xml`, and the others
-//!   read pages of the web interface or the status pages.
-//!   `refresh_signal_pages` reads the signal pages over HTTP too, and asks
-//!   telnet only for BT.2020 after a change.
-//! - `telnet_*` uses the telnet connection, for example `telnet_connect`,
-//!   `telnet_send`, `telnet_refresh`, `telnet_refresh_wait`, `telnet_ask`,
-//!   `telnet_ask_wait` and `telnet_events`.
-//! - `refresh*` picks the way for you: `refresh`, `refresh_signal` and
-//!   `refresh_now_playing`.
-//! - `send` and `http_send` send a command: `send` uses telnet while it is open
-//!   and HTTP otherwise.
-//! - The setters are in the controls: `Avr::zone`, `sound`, `device`, `tone`,
-//!   `tuner`, `video`, `audyssey` and `dirac`. `select_` chooses an item from
-//!   a list, `set_` sets a value, `store_` saves the current setting in an
-//!   item, `_next` and `_previous` step in a list and `_up` and `_down` step
-//!   a number.
+//! - `update_*` reads over HTTP: `update` reads the zones, `update_signal_and_settings` reads
+//!   `AppCommand0300.xml`, and the others read pages of the web interface or the status pages.
+//!   `refresh_signal_pages` reads the signal pages over HTTP too, and asks telnet only for BT.2020
+//!   after a change.
+//! - `telnet_*` uses the telnet connection, for example `telnet_connect`, `telnet_send`,
+//!   `telnet_refresh`, `telnet_refresh_wait`, `telnet_ask`, `telnet_ask_wait` and `telnet_events`.
+//! - `refresh*` picks the way for you: `refresh`, `refresh_signal` and `refresh_now_playing`.
+//! - `send` and `http_send` send a command: `send` uses telnet while it is open and HTTP otherwise.
+//! - The setters are in the controls: `Avr::zone`, `sound`, `device`, `tone`, `tuner`, `video`,
+//!   `audyssey` and `dirac`. `select_` chooses an item from a list, `set_` sets a value, `store_`
+//!   saves the current setting in an item, `_next` and `_previous` step in a list and `_up` and
+//!   `_down` step a number.
 //!
 //! `HttpClient`, `Pacer` and `identify` are for programs that need more
 //! control. Most programs only use `Avr`.
@@ -35,7 +30,6 @@
 //! `Avr::start` reads the zones and returns. Telnet and the web interface
 //! fill in the rest in the background, and `Avr::changes` reports each
 //! change of the state.
-//!
 #![cfg_attr(feature = "http", doc = "```no_run")]
 #![cfg_attr(not(feature = "http"), doc = "```ignore")]
 //! use std::sync::Arc;

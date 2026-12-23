@@ -14,38 +14,36 @@
 //!
 //! The phases that only read:
 //!
-//! - `queries`: asks `MNZST?` on telnet, on its own connection. Sends nothing
-//!   else.
+//! - `queries`: asks `MNZST?` on telnet, on its own connection. Sends nothing else.
 //!
 //! The phases that change the receiver for a moment and put it back. The ones
 //! that switch the source need `--source CODE`, the telnet name of the source
 //! to switch to (for example `AUX2`). There is no default: nothing that is
 //! connected to the receiver is switched on by chance.
 //!
-//! - `effects`: mute, the volume by one step, the source, the sound mode, bass,
-//!   Dynamic EQ and all zone stereo, one after the other. Telnet shows what
-//!   happened. The mute is skipped if the receiver is muted.
-//! - `http-effects`: mute, volume, source and sound mode, without telnet. The
-//!   state changes by the read after the command, so the time is the time of
-//!   that read. The mute is skipped if the receiver is muted.
-//! - `rate INTERVAL_MS COUNT`: `COUNT` commands, one each `INTERVAL_MS`, as
-//!   volume up and down in turns, so the volume is never more than one step off.
-//!   `INTERVAL_MS` is above 0, and `COUNT` up to 100000.
-//! - `load SECONDS INTERVAL_MS`: the same for `SECONDS` (up to 3600), while the
-//!   state is read once every 500 ms to see how slow the receiver is.
-//!   `--no-follow-up` turns off the reads after the commands.
-//! - `switch` and `http-switch`: sends a second source command a short time
-//!   after the first, and says which source the receiver ends on. With
-//!   `switch-telnet` the commands go over telnet, as a control.
+//! - `effects`: mute, the volume by one step, the source, the sound mode, bass, Dynamic EQ and all
+//!   zone stereo, one after the other. Telnet shows what happened. The mute is skipped if the
+//!   receiver is muted.
+//! - `http-effects`: mute, volume, source and sound mode, without telnet. The state changes by the
+//!   read after the command, so the time is the time of that read. The mute is skipped if the
+//!   receiver is muted.
+//! - `rate INTERVAL_MS COUNT`: `COUNT` commands, one each `INTERVAL_MS`, as volume up and down in
+//!   turns, so the volume is never more than one step off. `INTERVAL_MS` is above 0, and `COUNT` up
+//!   to 100000.
+//! - `load SECONDS INTERVAL_MS`: the same for `SECONDS` (up to 3600), while the state is read once
+//!   every 500 ms to see how slow the receiver is. `--no-follow-up` turns off the reads after the
+//!   commands.
+//! - `switch` and `http-switch`: sends a second source command a short time after the first, and
+//!   says which source the receiver ends on. With `switch-telnet` the commands go over telnet, as a
+//!   control.
 //!
 //! The phases that switch power. Use them only when you can switch the receiver
 //! on again by hand:
 //!
 //! - `power` and `http-power`: zone 2 and zone 3 on or off, and back.
-//! - `main-power` and `http-main-power`: the main zone, and then the whole
-//!   receiver, in standby and on again. The power on sets the volume to the
-//!   power-on level of the receiver, and `PWON` also switches on zone 2 and
-//!   zone 3.
+//! - `main-power` and `http-main-power`: the main zone, and then the whole receiver, in standby and
+//!   on again. The power on sets the volume to the power-on level of the receiver, and `PWON` also
+//!   switches on zone 2 and zone 3.
 //!
 //! Each result is a line that starts with `RESULT`. A phase that changes
 //! something records the command that puts it back before it sends the change.

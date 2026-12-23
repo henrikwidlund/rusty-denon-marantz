@@ -635,30 +635,26 @@ impl QueryGroup {
     /// All groups, the most important first. Fetch them all with
     /// `TelnetConfig::query_groups` or one by one when they are needed.
     ///
-    /// 1. [`Core`](Self::Core): power, source, volume and mute of the zones,
-    ///    and the sound mode.
-    /// 2. [`Names`](Self::Names): source names, sound mode list, friendly name,
-    ///    Dirac slots and the selected Dirac filter. The state needs the
-    ///    filter to know which commands the receiver ignores.
-    /// 3. [`Toggles`](Self::Toggles): on and off settings that clients toggle.
-    ///    A toggle needs the current value.
-    /// 4. [`Signal`](Self::Signal): video and audio signal information, which
-    ///    clients show.
-    /// 5. [`Device`](Self::Device): dimmer, eco, sleep, standby, remote lock,
-    ///    video select, video and picture settings, Bluetooth level.
-    /// 6. [`Sound`](Self::Sound): the sound settings and levels. Some are
-    ///    only for some receiver generations, see
-    ///    [`SpecFeature`](crate::SpecFeature). Some are only answered in some
+    /// 1. [`Core`](Self::Core): power, source, volume and mute of the zones, and the sound mode.
+    /// 2. [`Names`](Self::Names): source names, sound mode list, friendly name, Dirac slots and the
+    ///    selected Dirac filter. The state needs the filter to know which commands the receiver
+    ///    ignores.
+    /// 3. [`Toggles`](Self::Toggles): on and off settings that clients toggle. A toggle needs the
+    ///    current value.
+    /// 4. [`Signal`](Self::Signal): video and audio signal information, which clients show.
+    /// 5. [`Device`](Self::Device): dimmer, eco, sleep, standby, remote lock, video select, video
+    ///    and picture settings, Bluetooth level.
+    /// 6. [`Sound`](Self::Sound): the sound settings and levels. Some are only for some receiver
+    ///    generations, see [`SpecFeature`](crate::SpecFeature). Some are only answered in some
     ///    sound modes, see [`SoundModeUse`](crate::SoundModeUse).
-    /// 7. [`Zones`](Self::Zones): the volume settings, levels, tone, high
-    ///    pass filter and channel mode of the zones, and the HDMI audio of
-    ///    zone 2.
-    /// 8. [`Picture`](Self::Picture): the picture mode and the picture
-    ///    adjustments. Only receivers up to about 2020 answer these.
-    /// 9. [`Speakers`](Self::Speakers): the speaker configuration, the
-    ///    crossovers and the graphic EQ.
-    /// 10. [`Older`](Self::Older): settings of receivers from about 2011 to
-    ///     2016. The command lists of receivers with HEOS do not have these.
+    /// 7. [`Zones`](Self::Zones): the volume settings, levels, tone, high pass filter and channel
+    ///    mode of the zones, and the HDMI audio of zone 2.
+    /// 8. [`Picture`](Self::Picture): the picture mode and the picture adjustments. Only receivers
+    ///    up to about 2020 answer these.
+    /// 9. [`Speakers`](Self::Speakers): the speaker configuration, the crossovers and the graphic
+    ///    EQ.
+    /// 10. [`Older`](Self::Older): settings of receivers from about 2011 to 2016. The command lists
+    ///     of receivers with HEOS do not have these.
     ///
     /// These lists are not filtered. The connection of the `denon-marantz`
     /// crate leaves out queries that the
@@ -1037,7 +1033,8 @@ static QUERIES: [Entry; 153] = [
     both(Sound, Query::CenterGain, "PSCEG ?"), // Center gain
     both(Sound, Query::DialogLevel, "PSDIL ?"), // Dialog level adjust and level
     both(Sound, Query::TactileChannel, "CVTTR ?"), // Tactile Transducer channel
-    // The A10H and its app never get an answer to this query. It pushes the list after an input change.
+    // The A10H and its app never get an answer to this query. It pushes the list after an input
+    // change.
     both(Sound, Query::ChannelVolume, "CV?"), // Channel Volume
     both(Speakers, Query::SpeakerConfiguration, "SSSPC ?"), // Speaker configuration
     both(Speakers, Query::SpeakerCrossovers, "SSCFR ?"), // Speaker crossovers

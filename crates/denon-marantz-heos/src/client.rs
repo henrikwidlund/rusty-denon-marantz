@@ -334,14 +334,12 @@ impl Heos {
     /// # Errors
     ///
     /// The other commands give the same errors.
-    /// - Not sent: [`Error::InvalidCommand`] for a bad argument,
-    ///   [`Error::NotConnected`], [`Error::QueueFull`].
-    /// - Maybe sent: [`Error::Disconnected`], [`Error::Timeout`] with `sent`
-    ///   true.
-    /// - Answered: [`Error::Failed`] if the device says the command failed,
-    ///   [`Error::Protocol`] for an answer that cannot be read. A command
-    ///   that failed because the device is busy is sent once more first, see
-    ///   [`HeosConfig::busy_retry`].
+    /// - Not sent: [`Error::InvalidCommand`] for a bad argument, [`Error::NotConnected`],
+    ///   [`Error::QueueFull`].
+    /// - Maybe sent: [`Error::Disconnected`], [`Error::Timeout`] with `sent` true.
+    /// - Answered: [`Error::Failed`] if the device says the command failed, [`Error::Protocol`] for
+    ///   an answer that cannot be read. A command that failed because the device is busy is sent
+    ///   once more first, see [`HeosConfig::busy_retry`].
     pub async fn send(&self, command: Command<'_>) -> Result<Answer, Error> {
         let mut line = String::new();
         command.write(&mut line).map_err(Error::InvalidCommand)?;

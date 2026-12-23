@@ -59,11 +59,14 @@ behavior change reviewable next to the code.
 ## Applying a change
 
 - Complete the artifacts, then **apply** — work the `tasks.md` checklist. Every pull request
-  passes the checks CI runs: `cargo fmt --all --check`, clippy and the tests over the feature
-  sets, the build with the minimum supported Rust version, the documentation build, the checks of
-  the fuzz targets ([CONTRIBUTING.md](../CONTRIBUTING.md)) and the OpenSpec validation of the
-  open changes and the living specs ([openspec/README.md](../openspec/README.md#validation)). A
-  test with a real receiver is manual and never a required check.
+  passes the checks CI runs: `cargo fmt --all --check`, the comment wrap check, clippy and the
+  tests over the feature sets, the build with the minimum supported Rust version, the embedded
+  build, the documentation build, the docs as docs.rs builds them, the checks of the fuzz
+  targets, the publish dry run, the coverage limit ([CONTRIBUTING.md](../CONTRIBUTING.md)), the
+  OpenSpec validation of the open changes and the living specs
+  ([openspec/README.md](../openspec/README.md#validation)) and
+  `python3 tools/openspec-version.py`. A test with a real receiver is manual and never a required
+  check.
 - When the code must differ from the change, the change's artifacts are updated **in the same
   PR**, so that the artifacts and the code say the same thing.
 - A change is **archived after its pull request has merged**, not in that pull request: archiving
@@ -107,11 +110,13 @@ rest of it stays in force ([docs/adr/README.md](adr/README.md)).
 
 **Reading needs nothing** — it is all Markdown. **Authoring** needs Node 22.20+ and the OpenSpec
 CLI (`npx @fission-ai/openspec@2.4.1`). OpenSpec works with many AI coding tools, and without
-any: `openspec init --tools <tool> --scope project` installs the skills for the tool you use
-(`openspec init --help` lists them): `/openspec-propose`, `/openspec-apply-change`,
-`/openspec-archive-change` and the `/openspec` router, which picks the skill for a request in
-plain words. The generated files are not tracked. See [openspec/README.md](../openspec/README.md),
+any: `npx @fission-ai/openspec@2.4.1 init --tools <tool> --scope project` installs the skills for
+the tool you use (`npx @fission-ai/openspec@2.4.1 init --help` lists them): `/openspec-propose`,
+`/openspec-apply-change`, `/openspec-archive-change` and the `/openspec` router, which picks the
+skill for a request in plain words. The generated files are not tracked. See
+[openspec/README.md](../openspec/README.md),
 which also describes the [validation](../openspec/README.md#validation) a change has to pass and
 how the workflow schema is
 [matched to OpenSpec](../openspec/README.md#matching-the-workflow-schema-to-openspec): the schema
-is a copy, and updating the CLI does not update it.
+is a copy, and updating the CLI does not update it. Every coding agent reads
+[AGENTS.md](../AGENTS.md) in the repository root (`CLAUDE.md` links to it).

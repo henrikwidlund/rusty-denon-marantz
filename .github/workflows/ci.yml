@@ -45,6 +45,13 @@ jobs:
       - name: Format check
         run: cargo fmt --all --check
 
+      # Comment wraps need nightly rustfmt. Also checks the fuzz crate.
+      - name: Comment wrap check
+        run: |
+          rustup toolchain install "$(tools/fmt-comments.sh --toolchain)" \
+            --profile minimal --component rustfmt
+          tools/fmt-comments.sh --check
+
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --all-features
 
@@ -294,6 +301,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The "OpenSpec version" workflow runs only for some paths. This step
+      # checks every pull request.
+      - name: Every command names the pinned version
+        run: python3 tools/openspec-version.py
 
       - name: Install Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

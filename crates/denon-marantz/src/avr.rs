@@ -798,13 +798,12 @@ impl Info {
     ///
     /// Where the signal values come from:
     ///
-    /// - The resolution, the audio signal and the channels:
-    ///   `AppCommand0300.xml`, if the receiver answers it
-    ///   ([`HttpReads::SIGNAL_AND_SETTINGS`]).
-    /// - HDR, the color space, the pixel depth, the FRL rate and BT.2020: the
-    ///   video page of the web interface. The resolution is on it too.
-    /// - The channels, if `AppCommand0300.xml` does not give them: the
-    ///   channels page of the web interface.
+    /// - The resolution, the audio signal and the channels: `AppCommand0300.xml`, if the receiver
+    ///   answers it ([`HttpReads::SIGNAL_AND_SETTINGS`]).
+    /// - HDR, the color space, the pixel depth, the FRL rate and BT.2020: the video page of the web
+    ///   interface. The resolution is on it too.
+    /// - The channels, if `AppCommand0300.xml` does not give them: the channels page of the web
+    ///   interface.
     ///
     /// [`Avr::refresh_signal_pages`] ([`HttpReads::SIGNAL_PAGES`]) reads
     /// `AppCommand0300.xml` first, then the video page, and the channels page
@@ -1000,28 +999,25 @@ pub struct MissingSources {
     ///
     /// The rules of this flag and of
     /// [`MissingSources::web_interface_refused`]:
-    /// - A probe (see [`AvrBuilder::web_interface_probe_ports`]) in which
-    ///   every port refused the connection sets `web_interface_refused`.
-    ///   A timeout does not. Without the `https` feature, a probe that left
-    ///   out an HTTPS port does not either. Windows reports a refused
-    ///   connection after about two seconds, so with a shorter connect time
-    ///   or request time (see [`AvrBuilder::web_interface_config`]) it is a
-    ///   timeout there.
-    /// - If the stored value (see [`AvrBuilder::known`] and
-    ///   [`AvrBuilder::missing`]) has `web_interface_refused`, such a probe
-    ///   also sets `web_interface`. So it takes two connects with such a
-    ///   probe and no answer of the web interface between them. A receiver
-    ///   that starts can refuse for a short time.
-    /// - An answer of the web interface clears `web_interface_refused`. A
-    ///   found port clears both flags.
+    /// - A probe (see [`AvrBuilder::web_interface_probe_ports`]) in which every port refused the
+    ///   connection sets `web_interface_refused`. A timeout does not. Without the `https` feature,
+    ///   a probe that left out an HTTPS port does not either. Windows reports a refused connection
+    ///   after about two seconds, so with a shorter connect time or request time (see
+    ///   [`AvrBuilder::web_interface_config`]) it is a timeout there.
+    /// - If the stored value (see [`AvrBuilder::known`] and [`AvrBuilder::missing`]) has
+    ///   `web_interface_refused`, such a probe also sets `web_interface`. So it takes two connects
+    ///   with such a probe and no answer of the web interface between them. A receiver that starts
+    ///   can refuse for a short time.
+    /// - An answer of the web interface clears `web_interface_refused`. A found port clears both
+    ///   flags.
     /// - A known port ([`AvrBuilder::web_interface_port`], or a stored
-    ///   [`Info::web_interface_port`] that this build can use) drops a
-    ///   stored `web_interface`. There is no probe then.
-    /// - Store the value of [`Avr::missing_sources`] as it is: an old
-    ///   `web_interface_refused` combined with `|` stays set after an
-    ///   answer. Store it also after a read that gave an error, for example
-    ///   an error in [`StartReport::web_interface`](crate::StartReport::web_interface):
-    ///   the first refused probe gives one.
+    ///   [`Info::web_interface_port`] that this build can use) drops a stored `web_interface`.
+    ///   There is no probe then.
+    /// - Store the value of [`Avr::missing_sources`] as it is: an old `web_interface_refused`
+    ///   combined with `|` stays set after an answer. Store it also after a read that gave an
+    ///   error, for example an error in
+    ///   [`StartReport::web_interface`](crate::StartReport::web_interface): the first refused
+    ///   probe gives one.
     pub web_interface: bool,
     /// Every port of a probe refused the connection, and the web interface
     /// has not answered since. See [`MissingSources::web_interface`] for
