@@ -24,3 +24,7 @@ Phase 2 depends on phase 1.
   the typed answers against the answers for each written line
 - [x] 2.5 No manual test with a real receiver: nothing is sent
 - [x] 2.6 The verification lines of the project context pass
+
+## Workflow follow-up
+
+- Pull request #32, merged to `main` as `7371607`; archived after the merge.
