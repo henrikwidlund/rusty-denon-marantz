@@ -37,7 +37,8 @@ context: |
   licenses that deny.toml accepts are allowed.
 
   Verification, identical to what CI runs (with `RUSTFLAGS="-D warnings"`):
-  `cargo fmt --all --check`; `cargo clippy --locked --workspace --all-targets --all-features`;
+  `cargo fmt --all --check`; `tools/fmt-comments.sh --check`;
+  `cargo clippy --locked --workspace --all-targets --all-features`;
   `cargo clippy --locked -p denon-marantz-heos --all-targets`; for each feature set `$f` of
   `"" telnet http https discovery mdns telnet,http serde http,serde heos telnet,heos`:
   `cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets`,
@@ -58,7 +59,8 @@ context: |
   `cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets`; the OpenSpec checks:
   `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes
   --strict --no-interactive` and `OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts
-  @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive`. CI also runs an embedded
+  @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive` and
+  `python3 tools/openspec-version.py`. CI also runs an embedded
   build, the docs as docs.rs builds them (nightly toolchain), coverage (at least 90 % of the
   lines), a publish dry run, cargo deny and cargo audit (CONTRIBUTING.md lists them).
 

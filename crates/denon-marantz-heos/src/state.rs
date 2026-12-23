@@ -38,8 +38,8 @@ pub struct PlayerState {
     /// as not known.
     pub play_state: Option<PlayState>,
     /// What plays. `None` until it is read, when the device reports no item,
-    /// and while the item has no text: `AirPlay` sends such an item when it
-    /// starts, before the title.
+    /// and while the item is empty ([`NowPlaying::is_empty`]): `AirPlay` sends
+    /// such an item when it starts, before the title.
     ///
     /// A stopped player keeps its last item, also after the receiver changed
     /// to a source that is not HEOS. [`PlayerState::current_media`] hides it.

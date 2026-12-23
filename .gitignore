@@ -1,5 +1,6 @@
 /target
 .DS_Store
+.idea/
 # Local settings of coding agents, and the OpenSpec skills generated for a coding agent. Every
 # developer generates them for the tool they use:
 # npx @fission-ai/openspec@2.4.1 init --tools <tool> --scope project

@@ -23,7 +23,8 @@ Please do:
 
 - **DO** follow the style of the file you change, even if it differs from the
   general guidelines.
-- **DO** run `cargo fmt` and `cargo clippy` before you push.
+- **DO** run `tools/fmt-comments.sh` (needs nightly rustfmt, see the README)
+  and `cargo clippy` before you push.
 - **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for
   TCP connections. `clippy.toml` blocks the direct connect, write, flush and
   shutdown calls.
@@ -68,6 +69,7 @@ why they are needed.
 4. Make your changes on the branch.
     - For a change that is not trivial, plan it as an OpenSpec change first,
       see [docs/workflow.md](docs/workflow.md).
+    - If you work with a coding agent, it follows [AGENTS.md](AGENTS.md).
 5. Add tests for your change, if applicable.
     - In a test that waits for something that must come, use `wait_until`
       and `WAIT_LIMIT` from
@@ -84,6 +86,7 @@ why they are needed.
     ```
     export RUSTFLAGS="-D warnings"
     cargo fmt --all --check
+    tools/fmt-comments.sh --check
     cargo clippy --locked --workspace --all-targets --all-features
     cargo clippy --locked -p denon-marantz-heos --all-targets
     cargo test --locked --workspace --all-features
@@ -106,6 +109,7 @@ why they are needed.
     cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets
     OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive
     OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive
+    python3 tools/openspec-version.py
     ```
     - All checks must pass.
     - The four `cargo test` lines with `https` and `logs_hide` run the tests
@@ -113,8 +117,11 @@ why they are needed.
       feature. Each line must run at least one test.
     - `cargo deny` and `cargo audit` need
       `cargo install cargo-deny cargo-audit`.
+    - `tools/fmt-comments.sh` needs nightly rustfmt, see the
+      [README](README.md#development).
     - The two `openspec` lines need Node.js 22.20 or newer, see
-      [openspec/README.md](openspec/README.md#working-on-it).
+      [openspec/README.md](openspec/README.md#working-on-it). The
+      `openspec-version.py` line needs Python 3.
 7. Commit your changes.
     - Follow [Commit Messages](#commit-messages).
 8. Create a PR against the **main** branch.

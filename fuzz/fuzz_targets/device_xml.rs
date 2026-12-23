@@ -52,6 +52,7 @@ fuzz_target!(|data: &[u8]| {
         check_id(info.category.as_deref());
         assert!(info.category.is_some() || info.is_av_receiver());
         let _ = info.is_avr_x();
+        let _ = info.comm_api_number();
         let _ = info.into_owned();
     } else {
         let _ = is_old_model_page(data);

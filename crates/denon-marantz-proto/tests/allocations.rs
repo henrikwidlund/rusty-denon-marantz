@@ -40,6 +40,11 @@ fn assert_no_allocation(what: &str, work: impl FnOnce()) {
     );
 }
 
+/// Runs `work` and returns how many times it allocates.
+fn allocations(work: &mut dyn FnMut()) -> u64 {
+    measure(work).count_total
+}
+
 /// Zone, event and parameter of a message.
 type Parts<'a> = (EventZone, Event, &'a str);
 
@@ -303,7 +308,6 @@ fn web_interface_pages_allocate_little() {
     let mut detail_page = None;
     let mut net_page = None;
     let mut radio_page = None;
-    let allocations = |work: &mut dyn FnMut()| measure(work).count_total;
     let cases = [
         (
             "video signal page",
@@ -527,40 +531,39 @@ fn the_other_pages_allocate_little() {
     let mut assign_page = None;
     let mut names_page = None;
     let mut distances_page = None;
-    let count = |work: &mut dyn FnMut()| measure(work).count_total;
     let cases = [
         (
             "tuner page",
             50,
-            count(&mut || {
+            allocations(&mut || {
                 tuner_page = Some(denon_marantz_proto::TunerPage::parse(&tuner).unwrap());
             }),
         ),
         (
             "bass page",
             100,
-            count(&mut || {
+            allocations(&mut || {
                 bass_page = Some(BassSettings::parse(&bass).unwrap());
             }),
         ),
         (
             "input assignment page",
             450,
-            count(&mut || {
+            allocations(&mut || {
                 assign_page = Some(InputAssignment::parse(&assign).unwrap());
             }),
         ),
         (
             "source names page",
             130,
-            count(&mut || {
+            allocations(&mut || {
                 names_page = Some(SourceNames::parse(&names).unwrap());
             }),
         ),
         (
             "distances page",
             70,
-            count(&mut || {
+            allocations(&mut || {
                 distances_page = Some(SpeakerTable::parse_distances(&distances).unwrap());
             }),
         ),
@@ -590,7 +593,6 @@ fn menu_pages_allocate_little() {
     let mut playback_page = None;
     let mut xlr_page = None;
     let mut levels_page = None;
-    let count = |work: &mut dyn FnMut()| measure(work).count_total;
     let hdcp = fixture("AVC-A10H-web-video-hdcp.xml");
     let formats = fixture("AVC-A10H-web-video-4k8k-per-input.xml");
     let osd = fixture("AVC-A10H-web-video-osd.xml");
@@ -602,49 +604,49 @@ fn menu_pages_allocate_little() {
         (
             "HDCP page",
             120,
-            count(&mut || {
+            allocations(&mut || {
                 hdcp_part = Some(VideoMenuPage::Hdcp.parse(&hdcp).unwrap());
             }),
         ),
         (
             "signal format page",
             135,
-            count(&mut || {
+            allocations(&mut || {
                 formats_part = Some(VideoMenuPage::SignalFormat.parse(&formats).unwrap());
             }),
         ),
         (
             "on-screen display page",
             32,
-            count(&mut || {
+            allocations(&mut || {
                 osd_part = Some(VideoMenuPage::OnScreenDisplay.parse(&osd).unwrap());
             }),
         ),
         (
             "trigger page",
             70,
-            count(&mut || {
+            allocations(&mut || {
                 trigger_part = Some(GeneralPage::Trigger(Trigger::One).parse(&trigger).unwrap());
             }),
         ),
         (
             "playback page",
             65,
-            count(&mut || {
+            allocations(&mut || {
                 playback_page = Some(Playback2Ch::parse(&playback).unwrap());
             }),
         ),
         (
             "XLR page",
             55,
-            count(&mut || {
+            allocations(&mut || {
                 xlr_page = Some(XlrAssign::parse(&xlr).unwrap());
             }),
         ),
         (
             "source levels page",
             20,
-            count(&mut || {
+            allocations(&mut || {
                 levels_page = Some(SourceLevels::parse(&levels).unwrap());
             }),
         ),

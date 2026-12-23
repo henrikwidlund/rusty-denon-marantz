@@ -598,7 +598,8 @@ impl Error {
 
     /// Returns true if the receiver answered that it did not do the request:
     /// an HTTP error status, or a HEOS command that failed, also if it failed
-    /// because the device is busy, see [`Error::is_transient`].
+    /// because the device is busy, see
+    /// [`heos::Error::is_busy`](denon_marantz_heos::Error::is_busy).
     #[must_use]
     pub const fn is_rejected(&self) -> bool {
         self.is_status() || matches!(self.heos(), Some(error) if error.is_rejected())

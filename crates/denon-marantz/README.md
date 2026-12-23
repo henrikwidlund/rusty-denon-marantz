@@ -1201,9 +1201,18 @@ and `identify` log without a span when user code calls them.
 
 ## Development
 
+Comments wrap at 100 columns. Stable rustfmt cannot do this, so
+`tools/fmt-comments.sh` formats the code and wraps the comments with nightly
+rustfmt of a fixed date. CI checks it. The pre-commit hook in `.githooks`
+checks it before each commit, once it is turned on with
+`git config core.hooksPath .githooks`.
+
 ```sh
+rustup toolchain install "$(tools/fmt-comments.sh --toolchain)" --profile minimal --component rustfmt
+git config core.hooksPath .githooks # optional: turns the pre-commit hook on
 export RUSTFLAGS="-D warnings"
 cargo fmt --all --check
+tools/fmt-comments.sh --check
 cargo clippy --locked --workspace --all-targets --all-features
 cargo test --locked --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
