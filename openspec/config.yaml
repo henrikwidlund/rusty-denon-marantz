@@ -42,11 +42,11 @@ context: |
   `cargo clippy --locked -p denon-marantz-heos --all-targets`; for each feature set `$f` of
   `"" telnet http https discovery mdns telnet,http serde http,serde heos telnet,heos`:
   `cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets`,
-  `cargo check --locked -p denon-marantz --no-default-features --features "$f"` and
-  `cargo test --locked -p denon-marantz --no-default-features --features "$f" --doc`;
-  `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features`;
+  `cargo check --locked -p denon-marantz --no-default-features --features "$f"`,
+  `cargo test --locked -p denon-marantz --no-default-features --features "$f" --doc` and
   `RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps
-  --no-default-features --features telnet,heos`;
+  --no-default-features --features "$f"`;
+  `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features`;
   `cargo test --locked --workspace --all-features --no-fail-fast`; the tests that apply only
   without `sensitive-logs` or `https`, each of which must run at least one test:
   `cargo test --locked -p denon-marantz --test telnet logs_hide`,

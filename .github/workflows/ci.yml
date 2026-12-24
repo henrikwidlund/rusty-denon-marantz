@@ -68,18 +68,13 @@ jobs:
             # Without the dev-dependencies, which add tokio features.
             cargo check --locked -p denon-marantz --no-default-features --features "$f"
             cargo test --locked -p denon-marantz --no-default-features --features "$f" --doc
+            # A doc link to an item of a feature that is off fails here.
+            RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features "$f"
             echo "::endgroup::"
           done
 
       - name: Docs
         run: cargo doc --locked --workspace --no-deps --all-features
-        env:
-          RUSTDOCFLAGS: -D warnings
-
-      # Broken doc links are only reported when telnet and heos are both on.
-      # This build has no discovery, mdns or serde, so a link to their items fails.
-      - name: Docs without discovery, mdns and serde
-        run: cargo doc --locked -p denon-marantz --no-deps --no-default-features --features telnet,heos
         env:
           RUSTDOCFLAGS: -D warnings
 
