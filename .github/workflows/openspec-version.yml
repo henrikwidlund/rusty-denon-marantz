@@ -18,8 +18,6 @@ on:
       - ".github/workflows/ci.yml"
       - "openspec/config.yaml"
   pull_request:
-    branches:
-      - main
     paths:
       - "**/*.md"
       - ".gitignore"
