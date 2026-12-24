@@ -95,7 +95,6 @@ why they are needed.
     cargo test --locked -p denon-marantz --test telnet logs_hide
     cargo test --locked -p denon-marantz-heos --test client logs_hide
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
-    RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features telnet,heos
     cargo deny check
     cargo deny --manifest-path fuzz/Cargo.toml check
     cargo audit
@@ -104,6 +103,7 @@ why they are needed.
       cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
       cargo check --locked -p denon-marantz --no-default-features --features "$f"
       cargo test --locked -p denon-marantz --no-default-features --features "$f" --doc
+      RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features "$f"
     done
     cargo fmt --manifest-path fuzz/Cargo.toml --check
     cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets

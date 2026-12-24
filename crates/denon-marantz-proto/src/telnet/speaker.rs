@@ -1,22 +1,32 @@
-//! Tells which commands change a speaker setting, select a speaker preset or
-//! select a Dirac Live filter slot. A program can treat these commands in its
-//! own way, for example ask the user first.
+//! Tells which commands change a speaker setting, select a speaker preset,
+//! select a Dirac Live filter slot, turn the main zone on or select the source
+//! of the main zone. A program can treat these commands in its own way, for
+//! example ask the user first.
+//!
+//! The reason is Dirac Live. While a filter is active, a receiver changes a
+//! speaker setting in its own menu only after a warning, but it takes some
+//! of these commands without one. After the subwoofers were turned off, a
+//! Denon AVC-A10H reported all filter slots as empty and ignored a filter
+//! selection until it was powered off and on. The filter can change with the
+//! speaker preset, the filter slot and the power of the main zone. A source
+//! select can turn the main zone on.
 //!
 //! Each function takes one command. Split a text with several commands first:
 //! the line ends inside a text are dropped like other white space.
 
 use super::Command;
+use crate::channel::{Channel, Subwoofer};
 use crate::sound_settings::SoundSettingValue;
 use crate::values::DiracFilter;
+use crate::zone::Zone;
 
 /// Starts of the commands that change a speaker setting, next to the channel
 /// levels (`CV`) and the subwoofers (`PSSWR`), which have rules of their own.
 /// Programs act on this list: a change needs the approval of the maintainers.
 const SPEAKER_STARTS: [&[u8]; 6] = [b"PSSWL", b"PSCLV", b"PSFH:", b"PSSB:", b"PSBSC", b"PSDIL"];
 
-/// Most letters of a channel name in front of the `?` of a channel level
-/// query, for example `CVSBL ?`.
-const MAX_CHANNEL_LETTERS: usize = 3;
+/// Starts of the commands that turn the main zone on.
+const MAIN_ZONE_ON_STARTS: [&[u8]; 2] = [b"PWON", b"ZMON"];
 
 /// The bytes of `line` without ASCII white space, in upper case.
 fn bytes(line: &str) -> impl Iterator<Item = u8> + Clone {
@@ -35,18 +45,12 @@ fn after<I: Iterator<Item = u8>>(mut text: I, start: &[u8]) -> Option<I> {
     Some(text)
 }
 
-/// Tells if `rest`, the text after the start of a command, makes a query: at
-/// most `letters` upper case letters, at most one digit, and then `?` as the
-/// last byte.
-fn is_query_rest(rest: impl Iterator<Item = u8>, letters: usize) -> bool {
-    let mut rest = rest.peekable();
-    for _ in 0..letters {
-        if rest.next_if(u8::is_ascii_uppercase).is_none() {
-            break;
-        }
-    }
-    let _ = rest.next_if(u8::is_ascii_digit);
-    rest.next() == Some(b'?') && rest.next().is_none()
+/// Tells if `rest` is one of `names` and then `?` as the last byte.
+fn is_query_of<'a>(
+    rest: &(impl Iterator<Item = u8> + Clone),
+    mut names: impl Iterator<Item = &'a str>,
+) -> bool {
+    names.any(|name| after(rest.clone(), name.as_bytes()).is_some_and(|end| end.eq(*b"?")))
 }
 
 /// Returns true if a command line changes a speaker setting.
@@ -64,11 +68,15 @@ fn is_query_rest(rest: impl Iterator<Item = u8>, letters: usize) -> bool {
 /// - `PSSWR OFF`: the subwoofers off. Other values of `PSSWR` do not count.
 ///
 /// ASCII white space and the case of the letters do not count. A query does
-/// not count: the name, at most one digit (for `CV` at most three letters in
-/// front of it, for example a channel name) and `?` as the last byte, for
-/// example `PSSWL2 ?` or `CVFL ?`. A line with a value in front of the `?`,
-/// such as `CVFL 50?`, is no query. `CVZRL` counts with any text after it,
-/// also `CVZRL ?`. A line that goes on with an unknown text counts.
+/// not count: one of the starts and `?` as the last byte, for example
+/// `PSCLV ?` or `CV?`. `CV` can have the code of a [`Channel`] in front of
+/// the `?` (`CVFL ?`, `CVSW2 ?`), and `PSSWL` the digit of a [`Subwoofer`]
+/// (`PSSWL2 ?`). Every other line of the list above with a `?` counts, for
+/// example `CVFL 50?`, `CVC UP?`, `PSBSC 8?`, `PSSWL 5?` and the query of a
+/// channel that the library does not know. White space does not count, so
+/// `PSSWL 2?` reads like `PSSWL2 ?` and `CVSW 2?` like `CVSW2 ?`: both are
+/// queries. `CVZRL` counts with any text after it, also `CVZRL ?`. A line that
+/// goes on with an unknown text counts.
 ///
 /// The channel levels of zone 2 and zone 3 (`Z2CV`, `Z3CV`) do not count. A
 /// remote key that changes a speaker setting in the setup menu is not found.
@@ -85,14 +93,20 @@ pub fn changes_speaker_setting(line: &str) -> bool {
         if after(rest.clone(), b"TTR").is_some() || rest.clone().eq(*b"SWON") {
             return false;
         }
-        return !is_query_rest(rest, MAX_CHANNEL_LETTERS);
+        let channels = Channel::ALL.iter().map(|channel| channel.code());
+        return !rest.clone().eq(*b"?") && !is_query_of(&rest, channels);
     }
     if let Some(rest) = after(text.clone(), b"PSSWR") {
         return after(rest, b"OFF").is_some();
     }
+    // The codes of the subwoofers start with `SWL`.
+    let subwoofers = Subwoofer::ALL.iter().map(|subwoofer| subwoofer.code());
+    if after(text.clone(), b"PS").is_some_and(|rest| is_query_of(&rest, subwoofers)) {
+        return false;
+    }
     SPEAKER_STARTS
         .iter()
-        .any(|start| after(text.clone(), start).is_some_and(|rest| !is_query_rest(rest, 0)))
+        .any(|start| after(text.clone(), start).is_some_and(|rest| !rest.eq(*b"?")))
 }
 
 /// Returns true if a command line selects a speaker preset: it starts with
@@ -121,6 +135,41 @@ pub fn selects_dirac_slot(line: &str) -> bool {
     after(bytes(line), b"PSDIRAC").is_some_and(|rest| !rest.clone().eq(*b"OFF") && !rest.eq(*b"?"))
 }
 
+/// Returns true if a command line turns the main zone on: it starts with
+/// `PWON` or `ZMON`.
+///
+/// ASCII white space and the case of the letters do not count. A line that
+/// goes on with an unknown text counts, also with a `?` at the end. Power
+/// off, a query (`PW?`, `ZM?`) and the power commands of zone 2 and zone 3
+/// do not count. A command that can turn the main zone on as a side effect
+/// is not found, for example a remote key. For a source select, ask
+/// [`selects_main_source`].
+///
+/// [`Command::turns_main_zone_on`] gives the same answer for a typed command.
+/// The function does not allocate.
+#[must_use]
+pub fn turns_main_zone_on(line: &str) -> bool {
+    let text = bytes(line);
+    MAIN_ZONE_ON_STARTS
+        .iter()
+        .any(|start| after(text.clone(), start).is_some())
+}
+
+/// Returns true if a command line selects the source of the main zone: it
+/// starts with `SI`, and the rest is not `?`.
+///
+/// A source select can turn the main zone on. ASCII white space and the case
+/// of the letters do not count. A line with an unknown source or with no
+/// source counts, also with a `?` after the source. The source selects of
+/// zone 2 and zone 3 (`Z2`, `Z3`) do not count.
+///
+/// [`Command::selects_main_source`] gives the same answer for a typed
+/// command. The function does not allocate.
+#[must_use]
+pub fn selects_main_source(line: &str) -> bool {
+    after(bytes(line), b"SI").is_some_and(|rest| !rest.eq(*b"?"))
+}
+
 impl Command<'_> {
     /// Returns true if the command changes a speaker setting. The answer is
     /// the one that [`changes_speaker_setting`] gives for the line of the
@@ -129,11 +178,70 @@ impl Command<'_> {
     /// answered by its kind, and [`Command::Raw`] by its text.
     #[must_use]
     pub fn changes_speaker_setting(&self) -> bool {
+        // Each command has an arm, so that a new command gets an answer.
         match *self {
             Self::SetChannelVolume(_) => true,
             Self::SetSoundSetting(value) => value.changes_speaker_setting(),
             Self::Raw(text) => changes_speaker_setting(text),
-            _ => false,
+            Self::PowerOn
+            | Self::PowerStandby
+            | Self::DevicePowerOn
+            | Self::DevicePowerStandby
+            | Self::VolumeUp
+            | Self::VolumeDown
+            | Self::SetVolume(_)
+            | Self::Mute(_)
+            | Self::SelectSource(_)
+            | Self::SelectSoundMode(_)
+            | Self::SoundModeNext
+            | Self::SoundModePrevious
+            | Self::AllZoneStereo(_)
+            | Self::VideoSelectSource(_)
+            | Self::VideoSelectLast
+            | Self::RecordSource(_)
+            | Self::RecordSourceOff
+            | Self::Play
+            | Self::Pause
+            | Self::Stop
+            | Self::NetworkAudio(_)
+            | Self::CursorUp
+            | Self::CursorDown
+            | Self::CursorLeft
+            | Self::CursorRight
+            | Self::CursorEnter
+            | Self::Back
+            | Self::Info
+            | Self::Options
+            | Self::SetupMenu(_)
+            | Self::InstaPrevue(_)
+            | Self::SourceMenu(_)
+            | Self::ToneControl(_)
+            | Self::SetBass(_)
+            | Self::BassUp
+            | Self::BassDown
+            | Self::SetTreble(_)
+            | Self::TrebleUp
+            | Self::TrebleDown
+            | Self::DynamicEq(_)
+            | Self::SetMultiEq(_)
+            | Self::SetReferenceLevelOffset(_)
+            | Self::SetDynamicVolume(_)
+            | Self::Lfc(_)
+            | Self::SetContainmentAmount(_)
+            | Self::ContainmentAmountUp
+            | Self::ContainmentAmountDown
+            | Self::SetDiracFilter(_)
+            | Self::AutoLipSync(_)
+            | Self::SetTrigger(..)
+            | Self::SetInputMode(_)
+            | Self::SetDeviceSetting(_)
+            | Self::SetZoneSetting(_)
+            | Self::Tuner(_)
+            | Self::SetPictureSetting(_)
+            | Self::SetVideoSetting(_)
+            | Self::RemoteKey(_)
+            | Self::DenonKeyCode(_)
+            | Self::MarantzKeyCode(_) => false,
         }
     }
 
@@ -160,22 +268,58 @@ impl Command<'_> {
             _ => false,
         }
     }
+
+    /// Returns true if the command turns the main zone on when it is sent to
+    /// `zone`. The answer is the one that [`turns_main_zone_on`] gives for
+    /// the line of the command. No text is written. [`Command::PowerOn`]
+    /// counts for the main zone only, [`Command::DevicePowerOn`] for each
+    /// zone, and [`Command::Raw`] by its text.
+    #[must_use]
+    pub fn turns_main_zone_on(&self, zone: Zone) -> bool {
+        match *self {
+            Self::PowerOn => zone == Zone::Main,
+            Self::DevicePowerOn => true,
+            Self::Raw(text) => turns_main_zone_on(text),
+            _ => false,
+        }
+    }
+
+    /// Returns true if the command selects the source of the main zone when
+    /// it is sent to `zone`. The answer is the one that
+    /// [`selects_main_source`] gives for the line of the command. No text is
+    /// written. [`Command::SelectSource`] counts for the main zone only, also
+    /// with a source that has no line, but not with the text `?`.
+    /// [`Command::Raw`] is answered by its text.
+    #[must_use]
+    pub fn selects_main_source(&self, zone: Zone) -> bool {
+        match *self {
+            Self::SelectSource(source) => {
+                let query = source
+                    .select_text()
+                    .is_some_and(|text| bytes(text).eq(*b"?"));
+                zone == Zone::Main && !query
+            }
+            Self::Raw(text) => selects_main_source(text),
+            _ => false,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::brand::Brand;
-    use crate::channel::{Channel, ChannelLevel, ChannelVolumeCommand};
+    use crate::channel::{ChannelLevel, ChannelVolumeCommand};
     use crate::device_settings::DeviceSettingValue;
     use crate::remote_key::RemoteKey;
     use crate::sound_settings::SoundStep;
+    use crate::source::Source;
+    use crate::telnet::Query;
     use crate::tone::ToneLevel;
     use crate::values::{
         DimmerMode, EffectSpeakerSelection, FrontSpeakers, SpeakerPreset, SurroundBackMode,
     };
     use crate::volume::Volume;
-    use crate::zone::Zone;
     use crate::zone_settings::ZoneSettingValue;
 
     #[test]
@@ -246,6 +390,34 @@ mod tests {
             "CVZRL?",
             "CVZRL ?",
             "cvzrl ?",
+            "PSBSC 8?",
+            "PSDIL 5?",
+            "PSCLV 5?",
+            "PSFH:1?",
+            "PSSB:1?",
+            "CVFL 5?",
+            "CVC 5?",
+            "CV1?",
+            "CV 5?",
+            "CVS2?",
+            "CVSWX2?",
+            "CVSW12?",
+            "CVSW2X?",
+            "PSSWL12?",
+            "PSSWLX?",
+            "CVC UP?",
+            "cvc up ?",
+            "CVUP?",
+            "CVXX ?",
+            "CVSWL ?",
+            "CVSW2 2?",
+            "PSSWL2 2?",
+            "PSSWL 5?",
+            "PSSWL1?",
+            "PSSWL9?",
+            "CVSW 0?",
+            "CVSW1?",
+            "CVSW5?",
         ] {
             assert!(changes_speaker_setting(line), "{line:?}");
         }
@@ -307,10 +479,16 @@ mod tests {
             "CVFL?",
             "CVSBL ?",
             "CVSW2 ?",
-            "CV1?",
+            "CVSW?",
+            "CVSW4?",
+            "PSSWL4 ?",
             "PSSWL2?",
             "PSSWR ON?",
             "CV?\r",
+            // White space does not count: these read like `PSSWL2 ?` and
+            // `CVSW2 ?`.
+            "PSSWL 2?",
+            "CVSW 2?",
         ] {
             assert!(!changes_speaker_setting(line), "{line:?}");
         }
@@ -369,8 +547,96 @@ mod tests {
         }
     }
 
-    /// Sound settings and steps: the ones that the three questions tell
-    /// apart, and others.
+    #[test]
+    fn lines_that_turn_the_main_zone_on() {
+        for line in [
+            "PWON", "ZMON", " zmon ", "pw on", "ZM ON", "Zm\tOn", "ZMON1", "PWON?", "ZMON ?",
+        ] {
+            assert!(turns_main_zone_on(line), "{line:?}");
+        }
+        for line in [
+            "PWSTANDBY",
+            "ZMOFF",
+            "PW?",
+            "ZM?",
+            "PW ?",
+            "Z2ON",
+            "Z3ON",
+            "z2 on",
+            "Z2OFF",
+            "PWO",
+            "ZM",
+            "ZMFAVORITE1",
+            "ZMO FF",
+            "XZMON",
+            "SIZMON",
+            "",
+        ] {
+            assert!(!turns_main_zone_on(line), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn lines_that_select_the_main_source() {
+        for line in [
+            "SITV",
+            " si tv ",
+            "SISAT/CBL",
+            "SI",
+            "SITV?",
+            "SI??",
+            "si ?x",
+        ] {
+            assert!(selects_main_source(line), "{line:?}");
+        }
+        for line in [
+            "SI?", " si ? ", "Z2TV", "Z3CD", "SVTV", "SRTV", "S", "MSSTEREO", "XSITV", "",
+        ] {
+            assert!(!selects_main_source(line), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_query_of_each_channel_changes_no_speaker_setting() {
+        let mut line = String::new();
+        for channel in Channel::ALL {
+            line.clear();
+            line.push_str("CV");
+            line.push_str(channel.code());
+            line.push_str(" ?");
+            assert!(!changes_speaker_setting(&line), "{line:?}");
+        }
+        for subwoofer in Subwoofer::ALL {
+            line.clear();
+            line.push_str("PS");
+            line.push_str(subwoofer.code());
+            line.push_str(" ?");
+            assert!(!changes_speaker_setting(&line), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn no_query_of_the_library_counts() {
+        for query in Query::ALL {
+            let mut found = false;
+            for brand in [Brand::Denon, Brand::Marantz] {
+                let Some(text) = query.text(brand) else {
+                    continue;
+                };
+                found = true;
+                assert!(!changes_speaker_setting(text), "{text:?}");
+                assert!(!selects_speaker_preset(text), "{text:?}");
+                assert!(!selects_dirac_slot(text), "{text:?}");
+                assert!(!turns_main_zone_on(text), "{text:?}");
+                assert!(!selects_main_source(text), "{text:?}");
+            }
+            // The query has a text for at least one brand.
+            assert!(found, "{query:?}");
+        }
+    }
+
+    /// Sound settings and steps: the ones that the questions tell apart, and
+    /// others.
     fn sound_commands() -> Vec<Command<'static>> {
         let level = ChannelLevel::from_half_db(1).unwrap();
         let sound = [
@@ -440,8 +706,8 @@ mod tests {
         commands
     }
 
-    /// Commands of each kind that the three questions tell apart, and
-    /// commands of other kinds.
+    /// Commands of each kind that the questions tell apart, and commands of
+    /// other kinds.
     fn commands() -> Vec<Command<'static>> {
         let level = ChannelLevel::from_half_db(1).unwrap();
         let mut commands = sound_commands();
@@ -451,6 +717,9 @@ mod tests {
             Command::SetZoneSetting(ZoneSettingValue::LeftLevel(1)),
             Command::SetZoneSetting(ZoneSettingValue::RightLevelUp),
             Command::PowerOn,
+            Command::PowerStandby,
+            Command::DevicePowerOn,
+            Command::DevicePowerStandby,
             Command::VolumeUp,
             Command::SetVolume(Volume::from_db_rounded(-40.0).unwrap()),
             Command::Mute(true),
@@ -471,6 +740,16 @@ mod tests {
             Command::Raw("PSDIRAC 2"),
             Command::Raw("PSDIRAC OFF"),
             Command::Raw("MVUP"),
+            Command::Raw("pw on"),
+            Command::Raw("ZMON"),
+            Command::Raw("Z2ON"),
+            Command::Raw("ZM?"),
+            Command::Raw("si tv"),
+            Command::Raw("SI?"),
+            Command::Raw("Z2TV"),
+            Command::SelectSource(&Source::Tv),
+            Command::VideoSelectSource(&Source::Tv),
+            Command::RecordSource(&Source::Tv),
         ]);
         for channel in Channel::ALL {
             for change in [
@@ -522,6 +801,16 @@ mod tests {
                         selects_dirac_slot(&line),
                         "{command:?} {line:?}"
                     );
+                    assert_eq!(
+                        command.turns_main_zone_on(zone),
+                        turns_main_zone_on(&line),
+                        "{command:?} {line:?}"
+                    );
+                    assert_eq!(
+                        command.selects_main_source(zone),
+                        selects_main_source(&line),
+                        "{command:?} {line:?}"
+                    );
                 }
             }
             // The command has a line for at least one brand and zone.
@@ -564,5 +853,32 @@ mod tests {
         let slot = Command::SetDiracFilter(DiracFilter::Slot2);
         assert!(slot.selects_dirac_slot());
         assert!(!slot.changes_speaker_setting());
+        assert!(Command::PowerOn.turns_main_zone_on(Zone::Main));
+        assert!(!Command::PowerOn.turns_main_zone_on(Zone::Zone2));
+        assert!(!Command::PowerOn.turns_main_zone_on(Zone::Zone3));
+        assert!(Command::DevicePowerOn.turns_main_zone_on(Zone::Zone2));
+        assert!(!Command::PowerStandby.turns_main_zone_on(Zone::Main));
+        assert!(!Command::DevicePowerStandby.turns_main_zone_on(Zone::Main));
+        assert!(!Command::PowerOn.changes_speaker_setting());
+        let select = Command::SelectSource(&Source::Tv);
+        assert!(select.selects_main_source(Zone::Main));
+        assert!(!select.selects_main_source(Zone::Zone2));
+        assert!(!select.selects_main_source(Zone::Zone3));
+        assert!(!select.turns_main_zone_on(Zone::Main));
+        // A source without a line is answered by its kind.
+        assert!(Command::SelectSource(&Source::MainSource).selects_main_source(Zone::Main));
+        assert!(!Command::VideoSelectSource(&Source::Tv).selects_main_source(Zone::Main));
+        // The text `?` writes the query `SI?`.
+        let mut line = String::new();
+        for (text, selects) in [(" ?", false), ("XYZ", true)] {
+            let source = Source::Other(text.into());
+            let command = Command::SelectSource(&source);
+            line.clear();
+            command
+                .write_line(Brand::Denon, Zone::Main, &mut line)
+                .unwrap();
+            assert_eq!(command.selects_main_source(Zone::Main), selects, "{line:?}");
+            assert_eq!(selects_main_source(&line), selects, "{line:?}");
+        }
     }
 }
