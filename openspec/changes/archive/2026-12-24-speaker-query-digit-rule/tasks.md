@@ -36,3 +36,7 @@ The phases do not depend on each other.
 ## 3. Checks
 
 - [x] 3.1 The verification lines of the project context pass
+
+## Workflow follow-up
+
+- Pull request #35, merged to `main` as `47e9485`; archived after the merge.
