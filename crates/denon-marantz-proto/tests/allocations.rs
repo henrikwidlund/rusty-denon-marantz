@@ -16,7 +16,7 @@ use allocation_counter::measure;
 use denon_marantz_proto::appcommand::{self as ac, Cmd, Param, Response, write_body};
 use denon_marantz_proto::telnet::{
     Command, DuplicateFilter, Event, EventZone, LineDecoder, Message, changes_speaker_setting,
-    selects_dirac_slot, selects_speaker_preset,
+    selects_dirac_slot, selects_main_source, selects_speaker_preset, turns_main_zone_on,
 };
 use denon_marantz_proto::{
     AudioChannelsPage, Availability, Brand, Change, ChannelLayout, ChannelLevel, DeviceInfo,
@@ -819,17 +819,21 @@ fn the_speaker_questions_do_not_allocate() {
         "PSSWR OFF",
         "SPPR 2",
         "PSDIRAC 3",
+        " zm on",
+        "si tv",
         "MVUP",
     ];
     let command = Command::SetDiracFilter(denon_marantz_proto::DiracFilter::Slot2);
-    let mut answers = [(false, false, false); 6];
-    let mut typed = (true, true, false);
+    let mut answers = [(false, false, false, false, false); 8];
+    let mut typed = (true, true, false, true, true);
     assert_no_allocation("speaker questions", || {
         for (answer, line) in answers.iter_mut().zip(black_box(lines)) {
             *answer = (
                 changes_speaker_setting(line),
                 selects_speaker_preset(line),
                 selects_dirac_slot(line),
+                turns_main_zone_on(line),
+                selects_main_source(line),
             );
         }
         let command = black_box(command);
@@ -837,16 +841,20 @@ fn the_speaker_questions_do_not_allocate() {
             command.changes_speaker_setting(),
             command.selects_speaker_preset(),
             command.selects_dirac_slot(),
+            command.turns_main_zone_on(Zone::Main),
+            command.selects_main_source(Zone::Main),
         );
     });
     let expected = [
-        (true, false, false),
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
-        (false, false, false),
+        (true, false, false, false, false),
+        (false, false, false, false, false),
+        (true, false, false, false, false),
+        (false, true, false, false, false),
+        (false, false, true, false, false),
+        (false, false, false, true, false),
+        (false, false, false, false, true),
+        (false, false, false, false, false),
     ];
     assert_eq!(answers, expected);
-    assert_eq!(typed, (false, false, true));
+    assert_eq!(typed, (false, false, true, false, false));
 }

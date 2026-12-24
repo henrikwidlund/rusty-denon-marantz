@@ -26,4 +26,7 @@ pub use query::{
     query_for_text, signal_queries, state_queries,
 };
 pub use query_set::QuerySet;
-pub use speaker::{changes_speaker_setting, selects_dirac_slot, selects_speaker_preset};
+pub use speaker::{
+    changes_speaker_setting, selects_dirac_slot, selects_main_source, selects_speaker_preset,
+    turns_main_zone_on,
+};

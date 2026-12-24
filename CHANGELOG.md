@@ -117,10 +117,13 @@ First release, version 0.1.0.
   why, for example `Error::ToneControlBlocked` and
   `Error::AudysseyBlockedByDirac`.
 - The values that the setters take are in `denon_marantz::proto`.
-- `proto::telnet::changes_speaker_setting`, `selects_speaker_preset` and
-  `selects_dirac_slot` tell if a command line changes a speaker setting,
-  selects a speaker preset or selects a Dirac Live filter slot. `Command`
-  has methods with the same names for a typed command.
+- `proto::telnet::changes_speaker_setting`, `selects_speaker_preset`,
+  `selects_dirac_slot`, `turns_main_zone_on` and `selects_main_source` tell
+  if a command line changes a speaker setting, selects a speaker preset,
+  selects a Dirac Live filter slot, turns the main zone on or selects the
+  source of the main zone. `Command` has methods with the same names for a
+  typed command. A line with a value in front of the `?`, such as
+  `PSBSC 8?`, counts as a change.
 
 **HEOS** (feature `heos`)
 
