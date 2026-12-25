@@ -17,3 +17,7 @@
 ## 2. Checks
 
 - [x] 2.1 The verification lines of the project context pass
+
+## Workflow follow-up
+
+- Pull request #37, merged to `main` as `89c8ee0`; archived after the merge.
