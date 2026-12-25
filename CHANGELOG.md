@@ -124,6 +124,10 @@ First release, version 0.1.0.
   source of the main zone. `Command` has methods with the same names for a
   typed command. A line with a value in front of the `?`, such as
   `PSBSC 8?`, counts as a change.
+- `proto::SoundModeList::entry_for` gives the list entry for the sound mode
+  that the receiver reports, or else the first entry of its group.
+  `SoundModeList::entry_named` gives only an entry with the same words, for
+  example `Dolby Atmos` for `DOLBY ATMOS`, and `None` for `MCH STEREO`.
 
 **HEOS** (feature `heos`)
 

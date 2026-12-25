@@ -134,21 +134,31 @@ impl SoundModeList {
     /// [`ZoneState::sound_mode`](crate::ZoneState::sound_mode), for example
     /// `MCH STEREO` gives `Multi Ch Stereo`.
     ///
-    /// An entry with the same words comes first, without case and extra white
-    /// space. Otherwise the first entry of the same [`SoundModeGroup`]. The
-    /// report does not say the category, so a name that is in more than one
-    /// category gives the first one in the list. `None` if no entry fits.
+    /// An entry with the same words comes first, see [`Self::entry_named`].
+    /// Otherwise the first entry of the same [`SoundModeGroup`]. The report
+    /// does not say the category, so a name that is in more than one category
+    /// gives the first one in the list. `None` if no entry fits.
     #[must_use]
     pub fn entry_for(&self, raw: &str) -> Option<&SoundModeEntry> {
-        if let Some(entry) = self
-            .modes
-            .iter()
-            .find(|entry| words_eq_ignore_case(raw, &entry.name))
-        {
+        if let Some(entry) = self.entry_named(raw) {
             return Some(entry);
         }
         let group = SoundModeGroup::from_raw(raw)?;
         self.modes.iter().find(|entry| entry.group() == Some(group))
+    }
+
+    /// The first entry whose name has the same words as `raw`, without ASCII
+    /// case and extra white space, for example `DOLBY ATMOS` gives
+    /// `Dolby Atmos`. `None` if no name has the same words.
+    ///
+    /// Unlike [`Self::entry_for`], this gives no entry of the same group, so
+    /// the entry never names another mode than `raw`. `MCH STEREO` gives
+    /// `None` here and `Multi Ch Stereo` there.
+    #[must_use]
+    pub fn entry_named(&self, raw: &str) -> Option<&SoundModeEntry> {
+        self.modes
+            .iter()
+            .find(|entry| words_eq_ignore_case(raw, &entry.name))
     }
 
     /// Forgets the lines of a list that has not ended.
@@ -449,6 +459,44 @@ mod tests {
         assert_eq!(list.entry_for("SOMETHING NEW"), None);
         assert_eq!(list.entry_for(""), None);
         assert_eq!(SoundModeList::default().entry_for("STEREO"), None);
+    }
+
+    #[test]
+    fn a_name_finds_only_the_entry_with_its_words() {
+        let mut list = SoundModeList::default();
+        feed(
+            &mut list,
+            &[
+                "SMLALL MOV011Stereo",
+                "SMLALL MOV120Dolby Atmos",
+                "SMLALL END",
+            ],
+        );
+        for (raw, index) in [
+            ("DOLBY ATMOS", 120),
+            (" dolby\tatmos ", 120),
+            ("STEREO", 11),
+        ] {
+            let entry = list.entry_named(raw).unwrap_or_else(|| panic!("{raw:?}"));
+            assert_eq!(entry.index, index, "{raw:?}");
+            assert_eq!(list.entry_for(raw), Some(entry), "{raw:?}");
+        }
+        let list = a10h_list();
+        // The first of the entries with the same name.
+        let first = list
+            .entry_named("STEREO")
+            .map(|entry| (entry.category, entry.index));
+        assert_eq!(first, Some((SoundModeCategory::Movie, 11)));
+        // `entry_for` finds these by their group.
+        for raw in ["MCH STEREO", "MULTI CH IN 7.1"] {
+            assert_eq!(list.entry_named(raw), None, "{raw}");
+            assert!(list.entry_for(raw).is_some(), "{raw}");
+        }
+        assert_eq!(list.entry_named("DOLBY ATMOS"), None);
+        assert_eq!(list.entry_named("Multi Ch"), None);
+        assert_eq!(list.entry_named(""), None);
+        assert_eq!(list.entry_named(" \t"), None);
+        assert_eq!(SoundModeList::default().entry_named("STEREO"), None);
     }
 
     #[test]
