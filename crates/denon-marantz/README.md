@@ -1223,7 +1223,7 @@ tools/fmt-comments.sh --check
 cargo clippy --locked --workspace --all-targets --all-features
 cargo test --locked --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
-cargo deny check
+cargo deny --locked check
 cargo audit
 ```
 

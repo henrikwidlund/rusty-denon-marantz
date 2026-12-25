@@ -40,9 +40,9 @@ jobs:
         run: cargo audit --file fuzz/Cargo.lock
       - name: Deny check
         if: ${{ !cancelled() }}
-        run: cargo deny check
+        run: cargo deny --locked check
       # The fuzz crate has no deny.toml, so cargo deny uses the rules in the
       # repository root.
       - name: Deny fuzz
         if: ${{ !cancelled() }}
-        run: cargo deny --manifest-path fuzz/Cargo.toml check
+        run: cargo deny --locked --manifest-path fuzz/Cargo.toml check

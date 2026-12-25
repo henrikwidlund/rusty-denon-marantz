@@ -63,7 +63,7 @@ behavior change reviewable next to the code.
   tests over the feature sets, the build with the minimum supported Rust version, the embedded
   build, the documentation build, the docs as docs.rs builds them, the checks of the fuzz
   targets, the publish dry run, the coverage limit ([CONTRIBUTING.md](../CONTRIBUTING.md)), the
-  OpenSpec validation of the open changes and the living specs
+  OpenSpec validation of the open changes, the living specs and the workflow schema
   ([openspec/README.md](../openspec/README.md#validation)) and
   `python3 tools/openspec-version.py`. A test with a real receiver is manual and never a required
   check.

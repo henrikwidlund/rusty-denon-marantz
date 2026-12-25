@@ -99,8 +99,8 @@ why they are needed.
     cargo test --locked -p denon-marantz --test telnet logs_hide
     cargo test --locked -p denon-marantz-heos --test client logs_hide
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
-    cargo deny check
-    cargo deny --manifest-path fuzz/Cargo.toml check
+    cargo deny --locked check
+    cargo deny --locked --manifest-path fuzz/Cargo.toml check
     cargo audit
     cargo audit --file fuzz/Cargo.lock
     for f in "" telnet http https discovery mdns telnet,http serde http,serde heos telnet,heos; do
@@ -113,6 +113,7 @@ why they are needed.
     cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets
     OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive
     OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive
+    OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 schema validate spec-driven-with-adr
     python3 tools/openspec-version.py
     ```
     - All checks must pass.
@@ -123,7 +124,7 @@ why they are needed.
       `cargo install cargo-deny cargo-audit`.
     - `tools/fmt-comments.sh` needs nightly rustfmt, see the
       [README](README.md#development).
-    - The two `openspec` lines need Node.js 22.20 or newer, see
+    - The three `openspec` lines need Node.js 22.20 or newer, see
       [openspec/README.md](openspec/README.md#working-on-it). The
       `openspec-version.py` line needs Python 3.
 7. Commit your changes.
