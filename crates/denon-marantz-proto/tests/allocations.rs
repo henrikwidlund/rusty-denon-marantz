@@ -700,12 +700,15 @@ fn finding_the_entry_of_a_sound_mode_does_not_allocate() {
             name(black_box("MULTI CH IN")),
             name(black_box("MCH STEREO")),
             list.as_slice()[1].code(),
+            list.entry_named(black_box("multi ch stereo"))
+                .map(|entry| entry.name.as_str()),
         ));
     });
     let expected = (
         Some("Multi Ch In"),
         Some("Multi Ch Stereo"),
         Some("MULTI CH IN"),
+        Some("Multi Ch Stereo"),
     );
     assert_eq!(found, Some(expected));
 }
