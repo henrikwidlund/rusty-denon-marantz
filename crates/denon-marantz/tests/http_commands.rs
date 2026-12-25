@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 mod common;
+#[path = "../../denon-marantz-heos/tests/common/local.rs"]
+mod local;
 
 use std::sync::Arc;
 use std::time::Duration;

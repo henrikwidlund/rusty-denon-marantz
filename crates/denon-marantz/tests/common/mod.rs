@@ -30,12 +30,6 @@ use tokio_rustls::rustls::SupportedProtocolVersion;
     reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
 )]
 mod closes;
-#[path = "../../../denon-marantz-heos/tests/common/local.rs"]
-#[allow(
-    clippy::duplicate_mod,
-    reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
-)]
-mod local;
 #[path = "../../../denon-marantz-heos/tests/common/logs.rs"]
 #[allow(
     clippy::duplicate_mod,
@@ -48,9 +42,11 @@ mod logs;
     reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
 )]
 mod wait;
-use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
 #[allow(unused_imports, reason = "each test file uses a part of this")]
-pub(crate) use local::{CLOSED_PORT, LOOPBACK, LOOPBACK_V6};
+pub(crate) use crate::local::{
+    CLOSED_PORT, LOOPBACK, LOOPBACK_V6, free_socket, listener, port_left, refused_port,
+};
+use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use logs::LogBuffer;
 #[allow(unused_imports, reason = "each test file uses a part of this")]
@@ -166,7 +162,7 @@ impl Fake {
         // Held until the end, so that the next bind gets another port.
         let mut skipped = Vec::new();
         let listener = loop {
-            let listener = TcpListener::bind(bind).await.unwrap();
+            let listener = listener(bind).await;
             if listener.local_addr().unwrap().port() % 1000 != 443 {
                 break listener;
             }
@@ -288,7 +284,11 @@ impl Fake {
 #[cfg(feature = "https")]
 async fn https_listener() -> TcpListener {
     for port in (20_443..=60_443).step_by(1000) {
-        if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+        // The list is read after the bind: a port that is bound cannot join
+        // the list.
+        if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
+            && !crate::local::must_stay_closed(port)
+        {
             return listener;
         }
     }
@@ -1085,7 +1085,7 @@ impl FakeTelnet {
 
     /// Like [`FakeTelnet::start`], on the address `bind`.
     pub(crate) async fn start_on(bind: &str) -> Self {
-        let listener = TcpListener::bind(bind).await.unwrap();
+        let listener = listener(bind).await;
         let port = listener.local_addr().unwrap().port();
         let fake = Self {
             port,

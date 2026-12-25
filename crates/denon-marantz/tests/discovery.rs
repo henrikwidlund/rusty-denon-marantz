@@ -3,6 +3,8 @@
 #![cfg(feature = "discovery")]
 
 mod common;
+#[path = "../../denon-marantz-heos/tests/common/local.rs"]
+mod local;
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};

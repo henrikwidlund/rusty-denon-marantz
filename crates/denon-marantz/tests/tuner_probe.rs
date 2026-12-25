@@ -3,6 +3,8 @@
 #![cfg(feature = "telnet")]
 
 mod common;
+#[path = "../../denon-marantz-heos/tests/common/local.rs"]
+mod local;
 
 use std::time::Duration;
 

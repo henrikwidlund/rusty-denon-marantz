@@ -6,13 +6,15 @@
 mod common;
 #[path = "../../denon-marantz-heos/tests/common/mod.rs"]
 mod heos_fake;
+#[path = "../../denon-marantz-heos/tests/common/local.rs"]
+mod local;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
     Fake as FakeReceiver, LogBuffer, assert_no_requests, avr_x_receiver, avr_x_receiver_with_info,
-    fake_builder, no_heos,
+    fake_builder, no_heos, refused_port,
 };
 use denon_marantz::heos::{
     Change, ConfigRule as HeosRule, Error as HeosError, Heos, HeosConfig, HeosStatus, PlayState,
@@ -676,15 +678,6 @@ fn retry_after(waits: &'static [Duration]) -> HeosRetry {
     retry
 }
 
-/// A local port that refuses connections until a fake starts on it.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 /// An `Avr` whose HEOS is on `port`, with `retry`. The connect limit is long
 /// enough for a refusal on Windows.
 async fn avr_retrying(port: u16, retry: HeosRetry) -> (Arc<Avr>, FakeReceiver) {
@@ -710,7 +703,7 @@ async fn status_failed(status: &mut watch::Receiver<HeosPlayerStatus>) {
 async fn a_failed_start_tries_again_until_heos_answers() {
     // Long enough to read the next try before it starts.
     const WAITS: &[Duration] = &[Duration::from_millis(500)];
-    let port = free_port();
+    let port = refused_port();
     let (avr, _http) = avr_retrying(port, retry_after(WAITS)).await;
     let mut status = avr.watch_heos_status();
     // The next try is there as soon as the status says that it failed.
@@ -748,7 +741,7 @@ async fn a_failed_start_tries_again_until_heos_answers() {
 async fn the_next_try_and_the_error_are_set_while_the_status_says_failed() {
     // Short waits give many tries in the test time.
     const WAITS: &[Duration] = &[Duration::from_millis(1)];
-    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let (avr, _http) = avr_retrying(refused_port(), retry_after(WAITS)).await;
     let mut status = avr.watch_heos_status();
     let mut started = avr.start_with(options()).await.unwrap();
     assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
@@ -778,7 +771,7 @@ async fn the_next_try_and_the_error_are_set_while_the_status_says_failed() {
 #[tokio::test]
 async fn a_disconnect_stops_the_tries_of_the_start() {
     const WAITS: &[Duration] = &[Duration::from_millis(100)];
-    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let (avr, _http) = avr_retrying(refused_port(), retry_after(WAITS)).await;
     let mut status = avr.watch_heos_status();
     let mut started = avr.start_with(options()).await.unwrap();
     assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
@@ -795,7 +788,7 @@ async fn a_disconnect_stops_the_tries_of_the_start() {
 async fn a_start_while_the_start_waits_to_try_again_does_not_connect() {
     // Longer than the test.
     const WAITS: &[Duration] = &[Duration::from_secs(600)];
-    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let (avr, _http) = avr_retrying(refused_port(), retry_after(WAITS)).await;
     let mut status = avr.watch_heos_status();
     let mut started = avr.start_with(options()).await.unwrap();
     assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
@@ -815,7 +808,7 @@ async fn a_start_while_the_start_waits_to_try_again_does_not_connect() {
 async fn a_connect_while_the_start_waits_ends_the_tries() {
     // Longer than a refusal on Windows, so the connect runs in the wait.
     const WAITS: &[Duration] = &[Duration::from_secs(5)];
-    let port = free_port();
+    let port = refused_port();
     let (avr, _http) = avr_retrying(port, retry_after(WAITS)).await;
     let mut status = avr.watch_heos_status();
     let mut started = avr.start_with(options()).await.unwrap();
@@ -840,7 +833,7 @@ async fn a_connect_while_the_start_waits_ends_the_tries() {
 async fn a_failed_connect_while_the_start_waits_keeps_the_tries() {
     // Longer than a refusal on Windows, so the connect runs in the wait.
     const WAITS: &[Duration] = &[Duration::from_secs(5)];
-    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let (avr, _http) = avr_retrying(refused_port(), retry_after(WAITS)).await;
     let mut status = avr.watch_heos_status();
     let mut started = avr.start_with(options()).await.unwrap();
     assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
@@ -859,7 +852,7 @@ async fn a_failed_connect_while_the_start_waits_keeps_the_tries() {
 #[tokio::test]
 async fn dropping_the_avr_stops_the_tries_of_the_start() {
     const WAITS: &[Duration] = &[Duration::from_millis(100)];
-    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let (avr, _http) = avr_retrying(refused_port(), retry_after(WAITS)).await;
     let mut status = avr.watch_heos_status();
     let mut started = avr.start_with(options()).await.unwrap();
     assert_eq!(started.basic_synced().await.heos, HeosStart::Started);
@@ -879,7 +872,7 @@ async fn dropping_the_avr_stops_the_tries_of_the_start() {
 #[tokio::test]
 async fn a_failed_connect_does_not_try_again() {
     const WAITS: &[Duration] = &[Duration::from_millis(100)];
-    let (avr, _http) = avr_retrying(free_port(), retry_after(WAITS)).await;
+    let (avr, _http) = avr_retrying(refused_port(), retry_after(WAITS)).await;
     let mut status = avr.watch_heos_status();
     avr.heos_connect().await.unwrap_err();
     assert!(matches!(

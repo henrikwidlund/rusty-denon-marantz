@@ -1,6 +1,8 @@
 //! The client against a fake HEOS device.
 
 mod common;
+#[path = "common/local.rs"]
+mod local;
 
 use std::ops::Range;
 use std::time::{Duration, Instant};

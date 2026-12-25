@@ -3,6 +3,8 @@
 #![cfg(feature = "http")]
 
 mod common;
+#[path = "../../denon-marantz-heos/tests/common/local.rs"]
+mod local;
 
 use common::{
     AVR_X_DIRAC_INFO, CLOSED_PORT, Fake, INVALID_PACING_RULE, OTHER_CLOSED_PORT, Reply,

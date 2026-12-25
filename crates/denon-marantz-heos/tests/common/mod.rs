@@ -15,17 +15,16 @@ use std::time::Duration;
 
 use denon_marantz_heos::{Change, Heos, HeosConfig, PlayerId};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 
 mod closes;
-mod local;
 mod logs;
 mod wait;
-use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
 #[allow(unused_imports, reason = "each test file uses a part of this")]
-pub(crate) use local::{CLOSED_PORT, LOOPBACK, LOOPBACK_V6};
+pub(crate) use crate::local::{CLOSED_PORT, LOOPBACK, LOOPBACK_V6};
+use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use logs::LogBuffer;
 pub(crate) use wait::{WAIT_LIMIT, wait_until};
@@ -176,7 +175,7 @@ impl Fake {
         bind: &str,
         handler: impl Fn(&str) -> Reply + Send + Sync + 'static,
     ) -> Self {
-        let listener = TcpListener::bind(bind).await.unwrap();
+        let listener = crate::local::listener(bind).await;
         let port = listener.local_addr().unwrap().port();
         let fake = Self {
             port,

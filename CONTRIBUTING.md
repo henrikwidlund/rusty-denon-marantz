@@ -74,6 +74,10 @@ why they are needed.
     - In a test that waits for something that must come, use `wait_until`
       and `WAIT_LIMIT` from
       `crates/denon-marantz-heos/tests/common/wait.rs`.
+    - A fake or a test that needs a free TCP port gets it from `listener`
+      or `free_socket` in
+      `crates/denon-marantz-heos/tests/common/local.rs`, so that it does not
+      get a port that another test needs closed.
     - If you change a parser, see [Fuzzing](#fuzzing).
 6. Run these checks. CI runs them too, and more (other systems, the
    minimum Rust version, an embedded build, the docs as docs.rs builds them

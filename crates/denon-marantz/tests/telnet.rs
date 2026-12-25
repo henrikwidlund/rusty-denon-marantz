@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 mod common;
+#[path = "../../denon-marantz-heos/tests/common/local.rs"]
+mod local;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -593,8 +595,10 @@ async fn closed_after_one_connection(
     reconnect_min: Duration,
     reconnect_max: Duration,
 ) -> (Avr, common::Fake, std::net::SocketAddr) {
-    let listener = tokio::net::TcpListener::bind(LOOPBACK).await.unwrap();
+    let listener = common::listener(LOOPBACK).await;
     let address = listener.local_addr().unwrap();
+    // No fake of another test gets the port after the listener is dropped.
+    common::port_left(address.port());
     let mut config = telnet_config(address.port());
     // A refused try ends within this time on every system.
     config.connect_timeout = Duration::from_millis(200);
@@ -4235,10 +4239,9 @@ async fn the_status_is_reset_when_the_avr_is_dropped_before_the_task_runs() {
 async fn a_stop_does_not_wait_for_a_write_that_is_blocked() {
     // A port that takes the connection and never reads, so the writes block
     // when the buffers are full.
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    let socket = common::free_socket(LOOPBACK);
     // Accepted sockets keep the small buffer.
     socket.set_recv_buffer_size(4096).unwrap();
-    socket.bind(LOOPBACK.parse().unwrap()).unwrap();
     let listener = socket.listen(1).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (written, first_bytes) = tokio::sync::oneshot::channel();

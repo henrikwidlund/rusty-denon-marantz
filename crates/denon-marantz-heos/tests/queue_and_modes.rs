@@ -2,6 +2,8 @@
 //! against a fake HEOS device.
 
 mod common;
+#[path = "common/local.rs"]
+mod local;
 
 use std::time::Duration;
 

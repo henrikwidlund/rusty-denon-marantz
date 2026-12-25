@@ -4,6 +4,8 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 mod common;
+#[path = "../../denon-marantz-heos/tests/common/local.rs"]
+mod local;
 
 use std::time::{Duration, Instant};
 
@@ -319,8 +321,7 @@ fn retrying(connect_retry: Duration) -> HttpConfig {
 /// other test can take it. Before `delay`, Linux and Windows refuse a
 /// connection and macOS lets it time out.
 fn answer_later(delay: Duration) -> u16 {
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind(common::LOOPBACK.parse().unwrap()).unwrap();
+    let socket = common::free_socket(common::LOOPBACK);
     let port = socket.local_addr().unwrap().port();
     tokio::spawn(async move {
         tokio::time::sleep(delay).await;

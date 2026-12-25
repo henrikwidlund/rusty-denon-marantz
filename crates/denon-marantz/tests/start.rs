@@ -5,6 +5,8 @@
 #![allow(clippy::unwrap_used, reason = "test code")]
 
 mod common;
+#[path = "../../denon-marantz-heos/tests/common/local.rs"]
+mod local;
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
@@ -1370,10 +1372,10 @@ async fn a_start_with_a_closed_telnet_port_reads_the_settings_over_http() {
 #[tokio::test]
 async fn a_start_while_telnet_connects_again_reads_the_settings_over_http() {
     let web = web_interface().await;
-    let listener = tokio::net::TcpListener::bind(common::LOOPBACK)
-        .await
-        .unwrap();
+    let listener = common::listener(common::LOOPBACK).await;
     let port = listener.local_addr().unwrap().port();
+    // No fake of another test gets the port after the listener is dropped.
+    common::port_left(port);
     let http = avr_x_receiver_with_info(AVR_X_SETTINGS_INFO).await;
     let avr = connected_with(&http, ReceiverType::AvrX, &web, telnet_config(port)).await;
     // One connection, then the port is closed, so the task keeps trying.
