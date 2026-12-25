@@ -170,28 +170,16 @@ pub fn selects_main_source(line: &str) -> bool {
     after(bytes(line), b"SI").is_some_and(|rest| !rest.eq(*b"?"))
 }
 
-impl Command<'_> {
-    /// Returns true if the command changes a speaker setting. The answer is
-    /// the one that [`changes_speaker_setting`] gives for the line of the
-    /// command, in each zone and for each brand. No text is written. A
-    /// command that has no line, for example with a value out of range, is
-    /// answered by its kind, and [`Command::Raw`] by its text.
-    #[must_use]
-    pub fn changes_speaker_setting(&self) -> bool {
-        // Each command has an arm, so that a new command gets an answer.
-        match *self {
-            Self::SetChannelVolume(_) => true,
-            Self::SetSoundSetting(value) => value.changes_speaker_setting(),
-            Self::Raw(text) => changes_speaker_setting(text),
-            Self::PowerOn
-            | Self::PowerStandby
-            | Self::DevicePowerOn
+/// The commands that no check of this file names: each check answers
+/// `false` for them. A new command goes here or gets an arm in each check.
+macro_rules! no_speaker_rule {
+    () => {
+        Self::PowerStandby
             | Self::DevicePowerStandby
             | Self::VolumeUp
             | Self::VolumeDown
             | Self::SetVolume(_)
             | Self::Mute(_)
-            | Self::SelectSource(_)
             | Self::SelectSoundMode(_)
             | Self::SoundModeNext
             | Self::SoundModePrevious
@@ -230,7 +218,6 @@ impl Command<'_> {
             | Self::SetContainmentAmount(_)
             | Self::ContainmentAmountUp
             | Self::ContainmentAmountDown
-            | Self::SetDiracFilter(_)
             | Self::AutoLipSync(_)
             | Self::SetTrigger(..)
             | Self::SetInputMode(_)
@@ -241,7 +228,32 @@ impl Command<'_> {
             | Self::SetVideoSetting(_)
             | Self::RemoteKey(_)
             | Self::DenonKeyCode(_)
-            | Self::MarantzKeyCode(_) => false,
+            | Self::MarantzKeyCode(_)
+    };
+}
+
+#[expect(
+    clippy::unnested_or_patterns,
+    reason = "`no_speaker_rule` gives a list of patterns"
+)]
+impl Command<'_> {
+    /// Returns true if the command changes a speaker setting. The answer is
+    /// the one that [`changes_speaker_setting`] gives for the line of the
+    /// command, in each zone and for each brand. No text is written. A
+    /// command that has no line, for example with a value out of range, is
+    /// answered by its kind, and [`Command::Raw`] by its text.
+    #[must_use]
+    pub fn changes_speaker_setting(&self) -> bool {
+        // Each command has an arm, so that a new command gets an answer.
+        match *self {
+            Self::SetChannelVolume(_) => true,
+            Self::SetSoundSetting(value) => value.changes_speaker_setting(),
+            Self::Raw(text) => changes_speaker_setting(text),
+            Self::PowerOn
+            | Self::DevicePowerOn
+            | Self::SelectSource(_)
+            | Self::SetDiracFilter(_)
+            | no_speaker_rule!() => false,
         }
     }
 
@@ -253,7 +265,12 @@ impl Command<'_> {
         match *self {
             Self::SetSoundSetting(value) => matches!(value, SoundSettingValue::SpeakerPreset(_)),
             Self::Raw(text) => selects_speaker_preset(text),
-            _ => false,
+            Self::SetChannelVolume(_)
+            | Self::PowerOn
+            | Self::DevicePowerOn
+            | Self::SelectSource(_)
+            | Self::SetDiracFilter(_)
+            | no_speaker_rule!() => false,
         }
     }
 
@@ -265,7 +282,12 @@ impl Command<'_> {
         match *self {
             Self::SetDiracFilter(filter) => filter != DiracFilter::Off,
             Self::Raw(text) => selects_dirac_slot(text),
-            _ => false,
+            Self::SetChannelVolume(_)
+            | Self::SetSoundSetting(_)
+            | Self::PowerOn
+            | Self::DevicePowerOn
+            | Self::SelectSource(_)
+            | no_speaker_rule!() => false,
         }
     }
 
@@ -280,7 +302,11 @@ impl Command<'_> {
             Self::PowerOn => zone == Zone::Main,
             Self::DevicePowerOn => true,
             Self::Raw(text) => turns_main_zone_on(text),
-            _ => false,
+            Self::SetChannelVolume(_)
+            | Self::SetSoundSetting(_)
+            | Self::SelectSource(_)
+            | Self::SetDiracFilter(_)
+            | no_speaker_rule!() => false,
         }
     }
 
@@ -300,7 +326,12 @@ impl Command<'_> {
                 zone == Zone::Main && !query
             }
             Self::Raw(text) => selects_main_source(text),
-            _ => false,
+            Self::SetChannelVolume(_)
+            | Self::SetSoundSetting(_)
+            | Self::PowerOn
+            | Self::DevicePowerOn
+            | Self::SetDiracFilter(_)
+            | no_speaker_rule!() => false,
         }
     }
 }
