@@ -36,7 +36,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 tokio = { version = "1.44", default-features = false }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "env-filter", "fmt"] }
-mdns-sd = { version = "0.22", default-features = false, features = ["async"] }
+mdns-sd = { version = "0.23", default-features = false, features = ["async"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
