@@ -12,7 +12,7 @@ pub(super) fn config() -> Arc<ClientConfig> {
     static CONFIG: LazyLock<Arc<ClientConfig>> = LazyLock::new(|| {
         #[expect(
             deprecated,
-            reason = "ring has no post-quantum key exchange, which a receiver on the local network does not need"
+            reason = "ring has no post-quantum key exchange; a local receiver does not need one"
         )]
         let provider = Arc::new(ring::default_provider());
         let schemes = provider

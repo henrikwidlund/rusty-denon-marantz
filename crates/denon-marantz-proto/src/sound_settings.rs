@@ -1035,7 +1035,7 @@ fn write_step(out: &mut String, step: SoundStep, direction: &str) -> Result<(), 
 
 #[allow(
     clippy::unnecessary_wraps,
-    reason = "the arms of `SoundSettingValue::write` return its result"
+    reason = "the arms of `SoundSettingValue::write_text` return its result"
 )]
 fn code(out: &mut String, start: &str, value: &str) -> Result<(), Error> {
     out.push_str(start);
