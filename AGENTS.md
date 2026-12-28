@@ -29,6 +29,9 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 - Add or update a fuzz target in `fuzz/fuzz_targets` when a change touches a parser.
 - In a test that waits for something that must come, use `wait_until` and `WAIT_LIMIT`
   (CONTRIBUTING.md).
+- A device test script sends each action itself when a command can do it, and logs each command
+  with its time. A person acts only where no command can do it, and only on a cue from the
+  script (CONTRIBUTING.md).
 - Treat examples and scripts as test tools, not production code: they get no edge-case
   hardening and no review rounds of their own. Tests, fake receivers, fake HEOS devices and fuzz
   targets are reviewed like library code.
