@@ -732,7 +732,7 @@ impl SoundSettingValue {
         result
     }
 
-    #[allow(clippy::too_many_lines)] // One arm for each setting.
+    #[allow(clippy::too_many_lines, reason = "one arm for each setting")]
     fn write_text(self, out: &mut String) -> Result<(), Error> {
         match self {
             Self::AudioRestorer(v) => code(out, "PSRSTR ", v.code()),
@@ -1033,7 +1033,10 @@ fn write_step(out: &mut String, step: SoundStep, direction: &str) -> Result<(), 
     Ok(())
 }
 
-#[allow(clippy::unnecessary_wraps)] // The arms of `SoundSettingValue::write` return its result.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the arms of `SoundSettingValue::write` return its result"
+)]
 fn code(out: &mut String, start: &str, value: &str) -> Result<(), Error> {
     out.push_str(start);
     out.push_str(value);

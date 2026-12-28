@@ -87,7 +87,11 @@ impl Volume {
     /// nearest 0.5 dB. Returns `None` if the value is out of range or not a
     /// number.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Range is checked before the cast.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "range is checked before the cast"
+    )]
     pub fn from_db_above_min_rounded(db: f32) -> Option<Self> {
         let steps = (db * 2.0).round();
         if (0.0..=196.0).contains(&steps) {
@@ -106,7 +110,7 @@ impl Volume {
     /// Volume in dB above -80 dB, from 0.0 to 98.0. Receivers show this form
     /// when the volume display is set to absolute.
     #[must_use]
-    #[allow(clippy::cast_lossless)] // `f32::from` is not const.
+    #[allow(clippy::cast_lossless, reason = "`f32::from` is not const")]
     pub const fn db_above_min(self) -> f32 {
         self.0 as f32 / 2.0
     }
@@ -129,7 +133,11 @@ impl Volume {
     /// lowest value of `range` is not used. A highest value below 0 gives
     /// [`Volume::MIN`].
     #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Range is checked before the cast.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "range is checked before the cast"
+    )]
     pub const fn clamped_to(self, range: ValueRange) -> Self {
         // Steps of 0.5 dB are 5 tenths. A partial step rounds down.
         let max = range.max_tenths / 5;

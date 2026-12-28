@@ -426,7 +426,10 @@ impl Started {
     ///
     /// Panics if the task of the start panicked before the report.
     pub async fn all_synced(&mut self) -> &StartReport {
-        #[cfg_attr(not(feature = "telnet"), expect(unused_variables))]
+        #[cfg_attr(
+            not(feature = "telnet"),
+            expect(unused_variables, reason = "only the telnet code reads it")
+        )]
         let telnet_open = self.basic_synced().await.telnet.is_open();
         if self
             .report
@@ -797,7 +800,11 @@ impl Avr {
     /// [`SignalState::needs_colorimetry_query`](denon_marantz_proto::SignalState::needs_colorimetry_query).
     #[cfg_attr(
         not(feature = "telnet"),
-        allow(clippy::unused_async, clippy::unused_self)
+        allow(
+            clippy::unused_async,
+            clippy::unused_self,
+            reason = "the body uses `self` only with the `telnet` feature"
+        )
     )]
     pub(super) async fn ask_colorimetry_if_unknown(&self) {
         #[cfg(feature = "telnet")]
@@ -832,7 +839,11 @@ impl Avr {
     // Without telnet there is nothing to forget, and the body is empty.
     #[cfg_attr(
         not(feature = "telnet"),
-        allow(clippy::missing_const_for_fn, clippy::unused_self)
+        allow(
+            clippy::missing_const_for_fn,
+            clippy::unused_self,
+            reason = "the body uses `self` only with the `telnet` feature"
+        )
     )]
     pub(super) fn forget_telnet_values(&self, result: &Result<PageStatus, Error>) {
         #[cfg(feature = "telnet")]

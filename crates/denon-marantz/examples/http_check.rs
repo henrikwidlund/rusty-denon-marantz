@@ -52,13 +52,13 @@
 //! them at the end and put them back. The output can have personal data, for
 //! example the name of the receiver.
 
-// A tool for hand tests: long functions and rounded numbers are fine here.
 #![allow(
     clippy::too_many_lines,
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::future_not_send
+    clippy::future_not_send,
+    reason = "a tool for hand tests: long functions and rounded numbers are fine here"
 )]
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -346,7 +346,7 @@ async fn effect(
 }
 
 /// Like `effect`, for a zone, and the state can take `limit` to change.
-#[allow(clippy::too_many_arguments)] // A test tool.
+#[allow(clippy::too_many_arguments, reason = "a test tool")]
 async fn effect_in(
     avr: &Avr,
     zone: Zone,

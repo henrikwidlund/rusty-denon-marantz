@@ -15,7 +15,7 @@ pub(crate) const BLUETOOTH_LEVELS: core::ops::RangeInclusive<u8> = 30..=90;
 /// The dB of a Bluetooth output level: 80 is 0 dB. `None` for a level
 /// outside 30 to 90.
 #[must_use]
-#[allow(clippy::cast_possible_wrap)] // The level is at most 90.
+#[allow(clippy::cast_possible_wrap, reason = "the level is at most 90")]
 pub const fn bluetooth_level_db(level: u8) -> Option<i8> {
     if level >= *BLUETOOTH_LEVELS.start() && level <= *BLUETOOTH_LEVELS.end() {
         Some(level as i8 - 80)

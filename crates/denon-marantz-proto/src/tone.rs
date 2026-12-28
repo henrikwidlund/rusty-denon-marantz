@@ -43,7 +43,7 @@ impl ToneLevel {
 
     /// Level in dB.
     #[must_use]
-    #[allow(clippy::cast_possible_wrap)] // The steps are at most 28.
+    #[allow(clippy::cast_possible_wrap, reason = "the steps are at most 28")]
     pub const fn db(self) -> i8 {
         self.0 as i8 - Self::MAX_DB
     }

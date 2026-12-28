@@ -73,7 +73,10 @@
 // CI checks the links with all features and with only telnet and heos.
 #![cfg_attr(
     not(all(feature = "telnet", feature = "heos")),
-    allow(rustdoc::broken_intra_doc_links)
+    allow(
+        rustdoc::broken_intra_doc_links,
+        reason = "links to items behind the telnet or heos feature cannot resolve"
+    )
 )]
 
 // The code examples of the README, as doc tests. They need these features.

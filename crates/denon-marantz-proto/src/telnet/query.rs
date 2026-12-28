@@ -412,7 +412,10 @@ const _: () = assert!(QUERIES.len() < NO_ENTRY as usize);
 /// in the order of [`Query::ALL`]. [`NO_ENTRY`] if the brand has no query.
 static ENTRY_OF: [[u8; 2]; Query::ALL.len()] = entry_of();
 
-#[allow(clippy::cast_possible_truncation)] // `QUERIES` is shorter than `NO_ENTRY`.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "`QUERIES` is shorter than `NO_ENTRY`"
+)]
 const fn entry_of() -> [[u8; 2]; Query::ALL.len()] {
     let mut table = [[NO_ENTRY; 2]; Query::ALL.len()];
     let mut i = 0;

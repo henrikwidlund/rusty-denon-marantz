@@ -4,7 +4,7 @@ use crate::types::{MediaType, SourceId};
 
 /// Transport controls that work for what plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[allow(clippy::struct_excessive_bools)] // One flag for each control.
+#[allow(clippy::struct_excessive_bools, reason = "one flag for each control")]
 pub struct Controls {
     /// Play.
     pub play: bool,

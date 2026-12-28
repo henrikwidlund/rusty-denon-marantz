@@ -81,7 +81,10 @@ impl ChannelLevel {
     /// Creates a level from dB. Returns `None` if the value is not a multiple of 0.5 or is out of
     /// range.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation)] // Range is checked before the cast.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "range is checked before the cast"
+    )]
     pub fn from_db(db: f32) -> Option<Self> {
         let doubled = db * 2.0;
         let steps = doubled.round();

@@ -56,6 +56,7 @@ unimplemented = "warn"
 unreachable = "warn"
 exit = "warn"
 unwrap_used = "warn"
+allow_attributes_without_reason = "warn"
 # Conflicts with the `unreachable_pub` lint.
 redundant_pub_crate = "allow"
 # Duplicates come from dependencies.

@@ -3249,7 +3249,13 @@ impl Avr {
     }
 
     /// The groups that telnet asks for after a connect. None without telnet.
-    #[cfg_attr(not(feature = "telnet"), allow(clippy::unused_self))]
+    #[cfg_attr(
+        not(feature = "telnet"),
+        allow(
+            clippy::unused_self,
+            reason = "the body uses `self` only with the `telnet` feature"
+        )
+    )]
     const fn telnet_groups(&self) -> &'static [QueryGroup] {
         #[cfg(feature = "telnet")]
         return self.telnet.query_groups();
@@ -3263,7 +3269,11 @@ impl Avr {
     /// does not.
     #[cfg_attr(
         not(feature = "telnet"),
-        allow(clippy::missing_const_for_fn, clippy::unused_self)
+        allow(
+            clippy::missing_const_for_fn,
+            clippy::unused_self,
+            reason = "the body uses `self` only with the `telnet` feature"
+        )
     )]
     #[must_use]
     pub fn is_telnet_connected(&self) -> bool {

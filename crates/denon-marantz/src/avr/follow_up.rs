@@ -151,7 +151,11 @@ impl Reader {
     // Without telnet it is always false.
     #[cfg_attr(
         not(feature = "telnet"),
-        allow(clippy::missing_const_for_fn, clippy::unused_self)
+        allow(
+            clippy::missing_const_for_fn,
+            clippy::unused_self,
+            reason = "the body uses `self` only with the `telnet` feature"
+        )
     )]
     fn telnet_open(&self) -> bool {
         #[cfg(feature = "telnet")]
@@ -164,7 +168,11 @@ impl Reader {
     /// with the old value is a real change.
     #[cfg_attr(
         not(feature = "telnet"),
-        allow(clippy::missing_const_for_fn, clippy::unused_self)
+        allow(
+            clippy::missing_const_for_fn,
+            clippy::unused_self,
+            reason = "the body uses `self` only with the `telnet` feature"
+        )
     )]
     fn forget_telnet_values(&self) {
         #[cfg(feature = "telnet")]

@@ -2055,7 +2055,10 @@ mod tests {
         state.apply_message(&Message::parse(line).unwrap())
     }
 
-    #[allow(clippy::unnecessary_wraps)] // The tests compare with `Option<Change>`.
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "the tests compare with `Option<Change>`"
+    )]
     fn change(zone: Option<Zone>, setting: Setting) -> Option<Change> {
         Some(Change { zone, setting })
     }
