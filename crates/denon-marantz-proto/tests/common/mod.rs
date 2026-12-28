@@ -1,6 +1,6 @@
 //! Helpers for the tests that read expected values from data files.
 
-#![allow(dead_code)] // Each test file uses a part of this.
+#![allow(dead_code, reason = "each test file uses a part of this")]
 
 use std::fs;
 use std::path::PathBuf;

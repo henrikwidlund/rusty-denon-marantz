@@ -2,7 +2,7 @@
 //!
 //! Addresses, ids and titles in the answers are placeholders.
 
-#![allow(dead_code)] // Each test file uses a part of this.
+#![allow(dead_code, reason = "each test file uses a part of this")]
 #![allow(clippy::unwrap_used, reason = "test code")]
 #![allow(
     clippy::disallowed_methods,
@@ -25,6 +25,8 @@ mod tasks;
 mod wait;
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use crate::local::{CLOSED_PORT, LOOPBACK, LOOPBACK_V6};
+#[allow(unused_imports, reason = "each test file uses a part of this")]
+pub(crate) use closes::is_plain_close_panic;
 use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use logs::LogBuffer;

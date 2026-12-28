@@ -1,7 +1,7 @@
 //! Fake receivers for tests: an HTTP server, a telnet port and an SSDP port.
 //! They answer with what a test says.
 
-#![allow(dead_code)] // Each test file uses a part of this.
+#![allow(dead_code, reason = "each test file uses a part of this")]
 #![allow(clippy::unwrap_used, reason = "test code")]
 #![allow(
     clippy::disallowed_methods,
@@ -52,6 +52,8 @@ mod wait;
 pub(crate) use crate::local::{
     CLOSED_PORT, LOOPBACK, LOOPBACK_V6, free_socket, listener, port_left, refused_port,
 };
+#[allow(unused_imports, reason = "each test file uses a part of this")]
+pub(crate) use closes::is_plain_close_panic;
 use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use logs::LogBuffer;

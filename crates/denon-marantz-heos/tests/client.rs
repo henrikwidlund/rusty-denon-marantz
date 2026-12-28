@@ -97,7 +97,10 @@ async fn a_dropped_socket_is_a_plain_close_for_the_fake() {
     wait_until("the close", || fake.closed() == 1).await;
     assert_eq!(fake.graceful(), 0);
     let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(fake)));
-    assert!(dropped.is_err(), "the fake did not see the plain close");
+    assert!(
+        dropped.is_err_and(|panic| common::is_plain_close_panic(&*panic)),
+        "the fake did not see the plain close"
+    );
 }
 
 #[tokio::test]

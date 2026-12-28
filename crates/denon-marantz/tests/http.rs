@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use common::{CLOSED_PORT, Fake, Reply, is_refused, test_http_config};
 use denon_marantz::{Error, HttpClient, HttpConfig, Pacing};
+use tokio::task::JoinHandle;
 
 fn fake_client(fake: &Fake, config: HttpConfig) -> HttpClient {
     HttpClient::new("127.0.0.1", fake.port, config).unwrap()
@@ -319,11 +320,12 @@ fn retrying(connect_retry: Duration) -> HttpConfig {
 /// Returns a port that accepts no connection until `delay` has passed, then
 /// answers one request with `ok`. The port stays bound the whole time, so no
 /// other test can take it. Before `delay`, Linux and Windows refuse a
-/// connection and macOS lets it time out.
-fn answer_later(delay: Duration) -> u16 {
+/// connection and macOS lets it time out. The test ends with [`answered`]
+/// on the task.
+fn answer_later(delay: Duration) -> (u16, JoinHandle<()>) {
     let socket = common::free_socket(common::LOOPBACK);
     let port = socket.local_addr().unwrap().port();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         tokio::time::sleep(delay).await;
         let listener = socket.listen(1).unwrap();
         let (mut socket, _) = listener.accept().await.unwrap();
@@ -337,14 +339,24 @@ fn answer_later(delay: Duration) -> u16 {
         .await
         .unwrap();
     });
-    port
+    (port, task)
+}
+
+/// Waits for the task of [`answer_later`]. Fails the test if the task
+/// panicked or does not end within [`WAIT_LIMIT`](common::WAIT_LIMIT).
+async fn answered(task: JoinHandle<()>) {
+    tokio::time::timeout(common::WAIT_LIMIT, task)
+        .await
+        .expect("the fake did not end")
+        .unwrap();
 }
 
 #[tokio::test]
 async fn a_connection_that_cannot_be_built_is_tried_again() {
-    let port = answer_later(Duration::from_millis(200));
+    let (port, task) = answer_later(Duration::from_millis(200));
     let client = HttpClient::new("127.0.0.1", port, retrying(Duration::from_secs(2))).unwrap();
     assert_eq!(&client.get("/x").await.unwrap()[..], b"ok");
+    answered(task).await;
 }
 
 #[tokio::test]
@@ -389,9 +401,10 @@ async fn a_request_that_was_sent_is_not_sent_again() {
 
 #[tokio::test]
 async fn a_connect_retry_without_end_works() {
-    let port = answer_later(Duration::from_millis(100));
+    let (port, task) = answer_later(Duration::from_millis(100));
     let client = HttpClient::new("127.0.0.1", port, retrying(Duration::MAX)).unwrap();
     assert_eq!(&client.get("/x").await.unwrap()[..], b"ok");
+    answered(task).await;
 }
 
 #[tokio::test]

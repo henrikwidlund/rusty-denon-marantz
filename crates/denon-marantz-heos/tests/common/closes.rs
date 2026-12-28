@@ -65,6 +65,13 @@ impl ClientCloses {
     }
 }
 
+/// True if `panic` is the panic of [`ClientCloses::check`].
+pub(crate) fn is_plain_close_panic(panic: &(dyn std::any::Any + Send)) -> bool {
+    panic
+        .downcast_ref::<String>()
+        .is_some_and(|message| message.ends_with("connection(s) without a graceful close"))
+}
+
 /// True if the client keeps reading after the end of its stream, as a
 /// graceful close does. The fake writes `filler` three times, 50 ms apart. A
 /// socket that the client closes answers the next write with a reset, so a
