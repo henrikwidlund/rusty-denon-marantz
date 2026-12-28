@@ -67,7 +67,7 @@ pub(crate) fn free_socket(bind: &str) -> TcpSocket {
 /// As `TcpListener::bind` does on Unix: a later listener can bind the port
 /// while connections of this one are still closing. On Windows, a socket with
 /// this option can bind a port that is in use, so it is not set there.
-fn reuse_address(socket: &TcpSocket) {
+pub(crate) fn reuse_address(socket: &TcpSocket) {
     #[cfg(not(windows))]
     socket.set_reuseaddr(true).unwrap();
     #[cfg(windows)]

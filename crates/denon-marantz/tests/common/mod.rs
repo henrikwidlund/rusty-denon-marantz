@@ -282,12 +282,20 @@ impl Fake {
 
 /// A listener on a free loopback port that ends in 443.
 #[cfg(feature = "https")]
+#[allow(
+    clippy::unused_async,
+    reason = "the fakes call it like `TcpListener::bind`"
+)]
 async fn https_listener() -> TcpListener {
     for port in (20_443..=60_443).step_by(1000) {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        crate::local::reuse_address(&socket);
         // The list is read after the bind: a port that is bound cannot join
-        // the list.
-        if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
+        // the list. A port of the list is bound only until this check, and it
+        // does not listen.
+        if socket.bind((Ipv4Addr::LOCALHOST, port).into()).is_ok()
             && !crate::local::must_stay_closed(port)
+            && let Ok(listener) = socket.listen(1024)
         {
             return listener;
         }
