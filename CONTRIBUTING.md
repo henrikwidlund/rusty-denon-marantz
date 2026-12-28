@@ -78,6 +78,11 @@ why they are needed.
       port gets it from `listener` or `free_socket` in
       `crates/denon-marantz-heos/tests/common/local.rs`, so that it does not
       get a port that another test needs closed.
+    - A shared fake (under `tests/common/`) starts its tasks with
+      `TaskPanics::spawn` from
+      `crates/denon-marantz-heos/tests/common/tasks.rs` and calls
+      `TaskPanics::check` when it is dropped, so that a panic in a task of
+      the fake fails the test.
     - If you change a parser, see [Fuzzing](#fuzzing).
 6. Run these checks. CI runs them too, and more (other systems, the
    minimum Rust version, an embedded build, the docs as docs.rs builds them

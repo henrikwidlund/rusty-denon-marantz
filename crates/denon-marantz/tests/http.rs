@@ -415,3 +415,17 @@ async fn only_a_connection_that_was_not_opened_is_not_sent() {
         .unwrap_err();
     assert!(error.is_timeout() && !error.is_not_sent(), "{error:?}");
 }
+
+#[tokio::test]
+async fn a_panic_in_a_task_of_the_fake_fails_its_drop() {
+    let fake = Fake::start(|_| panic!("the handler fails")).await;
+    fake_client(&fake, test_http_config())
+        .get("/x")
+        .await
+        .unwrap_err();
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(fake)));
+    assert!(
+        dropped.is_err_and(|panic| common::is_task_panic(&*panic)),
+        "the fake did not see the panic"
+    );
+}

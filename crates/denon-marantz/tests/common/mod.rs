@@ -36,6 +36,12 @@ mod closes;
     reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
 )]
 mod logs;
+#[path = "../../../denon-marantz-heos/tests/common/tasks.rs"]
+#[allow(
+    clippy::duplicate_mod,
+    reason = "tests/heos.rs loads the HEOS test helpers too, which load this file"
+)]
+mod tasks;
 #[path = "../../../denon-marantz-heos/tests/common/wait.rs"]
 #[allow(
     clippy::duplicate_mod,
@@ -49,6 +55,9 @@ pub(crate) use crate::local::{
 use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use logs::LogBuffer;
+use tasks::TaskPanics;
+#[allow(unused_imports, reason = "each test file uses a part of this")]
+pub(crate) use tasks::is_task_panic;
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use wait::{WAIT_LIMIT, wait_until};
 
@@ -145,6 +154,7 @@ pub(crate) struct Fake {
     pub(crate) port: u16,
     pub(crate) seen: Arc<Mutex<Vec<Seen>>>,
     pub(crate) connections: Arc<AtomicUsize>,
+    panics: Arc<TaskPanics>,
 }
 
 impl Fake {
@@ -234,7 +244,9 @@ impl Fake {
         let connections = Arc::new(AtomicUsize::new(0));
         let handler: Arc<dyn Fn(&Seen) -> Reply + Send + Sync> = Arc::new(handler);
         let (seen_for_task, connections_for_task) = (seen.clone(), connections.clone());
-        tokio::spawn(async move {
+        let panics = Arc::new(TaskPanics::default());
+        let panics_for_task = panics.clone();
+        panics.spawn(async move {
             loop {
                 let Ok((socket, _)) = listener.accept().await else {
                     return;
@@ -242,7 +254,7 @@ impl Fake {
                 connections_for_task.fetch_add(1, Ordering::SeqCst);
                 let (stream, handler, seen) =
                     (open(socket), handler.clone(), seen_for_task.clone());
-                tokio::spawn(async move {
+                panics_for_task.spawn(async move {
                     if let Some(stream) = stream.await {
                         serve(stream, handler, seen).await;
                     }
@@ -253,6 +265,7 @@ impl Fake {
             port,
             seen,
             connections,
+            panics,
         }
     }
 
@@ -277,6 +290,13 @@ impl Fake {
 
     pub(crate) fn connection_count(&self) -> usize {
         self.connections.load(Ordering::SeqCst)
+    }
+}
+
+/// A [`Fake`] panics when it is dropped after one of its tasks panicked.
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.panics.check();
     }
 }
 
@@ -1078,6 +1098,7 @@ pub(crate) struct FakeTelnet {
     connections: Arc<AtomicUsize>,
     closed_by_client: Arc<AtomicUsize>,
     client_closes: Arc<ClientCloses>,
+    panics: Arc<TaskPanics>,
     received: Arc<Mutex<Vec<u8>>>,
     control: Arc<Mutex<Option<mpsc::UnboundedSender<Control>>>>,
     /// Commands for the next connection: they came before the first
@@ -1100,6 +1121,7 @@ impl FakeTelnet {
             connections: Arc::new(AtomicUsize::new(0)),
             closed_by_client: Arc::new(AtomicUsize::new(0)),
             client_closes: Arc::default(),
+            panics: Arc::default(),
             received: Arc::new(Mutex::new(Vec::new())),
             control: Arc::new(Mutex::new(None)),
             backlog: Arc::new(Mutex::new(Vec::new())),
@@ -1112,7 +1134,8 @@ impl FakeTelnet {
             fake.control.clone(),
             fake.backlog.clone(),
         );
-        tokio::spawn(async move {
+        let panics = fake.panics.clone();
+        fake.panics.spawn(async move {
             loop {
                 let Ok((socket, _)) = listener.accept().await else {
                     return;
@@ -1134,7 +1157,7 @@ impl FakeTelnet {
                 drop(backlog);
                 *newest = close.is_none().then_some(sender);
                 drop(newest);
-                tokio::spawn(serve_telnet(
+                panics.spawn(serve_telnet(
                     socket,
                     commands,
                     received.clone(),
@@ -1235,9 +1258,11 @@ pub(crate) fn count_lines(sent: &[&str], query: &str) -> usize {
     sent.iter().filter(|line| **line == query).count()
 }
 
-/// Each clone of a [`FakeTelnet`] checks the closes when it is dropped.
+/// Each clone of a [`FakeTelnet`] checks the task panics and the closes when
+/// it is dropped.
 impl Drop for FakeTelnet {
     fn drop(&mut self) {
+        self.panics.check();
         self.client_closes.check();
     }
 }
@@ -1313,6 +1338,7 @@ async fn close_gracefully(mut socket: TcpStream, received: &Mutex<Vec<u8>>) {
 pub(crate) struct FakeSsdp {
     pub(crate) addr: SocketAddrV4,
     requests: Arc<Mutex<Vec<String>>>,
+    panics: Arc<TaskPanics>,
 }
 
 impl FakeSsdp {
@@ -1321,7 +1347,8 @@ impl FakeSsdp {
         let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, socket.local_addr().unwrap().port());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = requests.clone();
-        tokio::spawn(async move {
+        let panics = Arc::new(TaskPanics::default());
+        panics.spawn(async move {
             let mut buffer = [0_u8; 2048];
             while let Ok((length, sender)) = socket.recv_from(&mut buffer).await {
                 seen.lock()
@@ -1332,12 +1359,23 @@ impl FakeSsdp {
                 }
             }
         });
-        Self { addr, requests }
+        Self {
+            addr,
+            requests,
+            panics,
+        }
     }
 
     /// The search requests that came.
     pub(crate) fn requests(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
+    }
+}
+
+/// A [`FakeSsdp`] panics when it is dropped after its task panicked.
+impl Drop for FakeSsdp {
+    fn drop(&mut self) {
+        self.panics.check();
     }
 }
 

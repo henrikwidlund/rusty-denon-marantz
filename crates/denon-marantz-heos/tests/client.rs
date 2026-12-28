@@ -101,6 +101,35 @@ async fn a_dropped_socket_is_a_plain_close_for_the_fake() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a plain socket that connects and writes without the shared helpers"
+)]
+async fn a_panic_in_a_task_of_the_fake_fails_its_drop() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let fake = Fake::start(|_| panic!("the handler fails")).await;
+    let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", fake.port))
+        .await
+        .unwrap();
+    socket
+        .write_all(b"heos://player/get_players\r\n")
+        .await
+        .unwrap();
+    // The panic closes the connection without an answer.
+    let mut answer = Vec::new();
+    let _ = tokio::time::timeout(WAIT_LIMIT, socket.read_to_end(&mut answer))
+        .await
+        .expect("no close");
+    assert_eq!(answer, b"");
+    let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(fake)));
+    assert!(
+        dropped.is_err_and(|panic| common::is_task_panic(&*panic)),
+        "the fake did not see the panic"
+    );
+}
+
+#[tokio::test]
 async fn events_change_the_state() {
     let fake = Fake::start(from_data).await;
     let heos = connect(&fake).await;

@@ -21,12 +21,16 @@ use tokio::sync::broadcast;
 
 mod closes;
 mod logs;
+mod tasks;
 mod wait;
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use crate::local::{CLOSED_PORT, LOOPBACK, LOOPBACK_V6};
 use closes::{ClientCloses, DRAIN_WAIT, client_waits_for_close};
 #[allow(unused_imports, reason = "each test file uses a part of this")]
 pub(crate) use logs::LogBuffer;
+use tasks::TaskPanics;
+#[allow(unused_imports, reason = "each test file uses a part of this")]
+pub(crate) use tasks::is_task_panic;
 pub(crate) use wait::{WAIT_LIMIT, wait_until};
 
 /// Lines that an AVC-A10H sent.
@@ -160,6 +164,7 @@ pub(crate) struct Fake {
     connections: Arc<AtomicUsize>,
     closed: Arc<AtomicUsize>,
     client_closes: Arc<ClientCloses>,
+    panics: Arc<TaskPanics>,
     refusals: Arc<Refusals>,
     events: broadcast::Sender<String>,
     close: broadcast::Sender<()>,
@@ -183,6 +188,7 @@ impl Fake {
             connections: Arc::default(),
             closed: Arc::default(),
             client_closes: Arc::default(),
+            panics: Arc::default(),
             refusals: Arc::default(),
             events: broadcast::Sender::new(64),
             close: broadcast::Sender::new(4),
@@ -196,7 +202,8 @@ impl Fake {
             fake.refusals.clone(),
         );
         let (events, close) = (fake.events.clone(), fake.close.clone());
-        tokio::spawn(async move {
+        let panics = fake.panics.clone();
+        fake.panics.spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
                 connections.fetch_add(1, Ordering::SeqCst);
                 let served = serve(
@@ -209,7 +216,7 @@ impl Fake {
                     client_closes.clone(),
                 );
                 let closed = closed.clone();
-                tokio::spawn(async move {
+                panics.spawn(async move {
                     served.await;
                     closed.fetch_add(1, Ordering::SeqCst);
                 });
@@ -284,8 +291,10 @@ impl Fake {
     }
 }
 
+/// A [`Fake`] checks the task panics and the closes when it is dropped.
 impl Drop for Fake {
     fn drop(&mut self) {
+        self.panics.check();
         self.client_closes.check();
     }
 }
