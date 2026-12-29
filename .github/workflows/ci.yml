@@ -282,8 +282,11 @@ jobs:
       # Packages and builds all crates in one run. A crate that depends on another crate of
       # this workspace uses the packaged version, so this works before the crates are on
       # crates.io. A version that is already on crates.io gives only a warning.
+      # The same flags as the release workflow: no `-D warnings`.
       - name: Publish dry run
         run: cargo publish --dry-run --locked --workspace
+        env:
+          RUSTFLAGS: ""
 
   openspec:
     name: OpenSpec
