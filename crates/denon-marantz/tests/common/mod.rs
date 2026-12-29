@@ -1223,7 +1223,7 @@ impl FakeTelnet {
     /// one of these closes was not graceful, see
     /// [`ClientCloses::assert_closes`].
     pub(crate) async fn assert_closes(&self, count: usize) {
-        self.client_closes.assert_closes(count).await;
+        self.client_closes.assert_closes(count, &self.panics).await;
     }
 
     /// Lets the client close connections without a graceful close.

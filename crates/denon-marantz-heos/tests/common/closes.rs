@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
+use super::tasks::TaskPanics;
 use super::wait_until;
 
 /// How the client closed the connections. A fake panics when it is dropped
@@ -53,10 +54,15 @@ impl ClientCloses {
     /// Waits until the client has closed `count` connections. Fails if one
     /// of the closes counted by then was not graceful, or if more than
     /// `count` are counted by then. Fails the test after
-    /// [`WAIT_LIMIT`](super::WAIT_LIMIT).
-    pub(crate) async fn assert_closes(&self, count: usize) {
+    /// [`WAIT_LIMIT`](super::WAIT_LIMIT), or at once when a task in `panics`
+    /// panicked: the close of that task is never counted.
+    pub(crate) async fn assert_closes(&self, count: usize, panics: &TaskPanics) {
         let plain = || self.plain.load(Ordering::SeqCst);
-        wait_until("the client to close", || self.graceful() + plain() >= count).await;
+        wait_until("the client to close", || {
+            panics.check();
+            self.graceful() + plain() >= count
+        })
+        .await;
         assert_eq!(
             (self.graceful(), plain()),
             (count, 0),
