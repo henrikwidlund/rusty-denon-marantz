@@ -145,7 +145,6 @@ impl Answer {
     /// The parsed line. Each call parses the line.
     #[must_use]
     pub fn response(&self) -> Response<'_> {
-        // The task parsed the line before, so this works.
         #[allow(clippy::missing_panics_doc, reason = "the task parsed the line before")]
         Response::parse(&self.line).expect("the line was parsed before")
     }
