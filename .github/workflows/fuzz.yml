@@ -38,7 +38,10 @@ jobs:
       # run, also after one fails. No corpus is stored, so each run starts
       # with no inputs. A musl build of cargo-fuzz uses musl as its default
       # target, which the sanitizer does not support. So the target is set
-      # to the host of the nightly toolchain.
+      # to the host of the nightly toolchain. With no inputs, libFuzzer makes
+      # inputs of at most 4096 bytes. `-max_len` raises this above the telnet
+      # line limit of 8192 bytes, so a run can reach the code that drops a
+      # line that is too long.
       - name: Run each target for 60 s
         shell: bash
         run: |
@@ -55,7 +58,7 @@ jobs:
           failed=""
           for target in $targets; do
             echo "::group::$target"
-            if ! cargo +nightly fuzz run --target "$host" "$target" -- -max_total_time=60; then
+            if ! cargo +nightly fuzz run --target "$host" "$target" -- -max_total_time=60 -max_len=16384; then
               failed="$failed $target"
             fi
             echo "::endgroup::"
