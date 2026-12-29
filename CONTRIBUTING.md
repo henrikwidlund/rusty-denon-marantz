@@ -160,7 +160,10 @@ add or update a target. A new target needs a `[[bin]]` entry in
 Run a target with `cargo +nightly fuzz run <target>`. This needs `cargo-fuzz`.
 A weekly workflow (`.github/workflows/fuzz.yml`) runs each target for 60
 seconds. It runs `telnet_stream` a second time with an input that has lines
-above the telnet line limit.
+above the telnet line limit. It also runs most other targets a second time
+with seed inputs, because a run with no inputs does not reach the checks for
+parsed values. If you add a target or a check, see the comment in the
+workflow and add a seed input when the check needs one.
 
 ## Testing with real devices
 
