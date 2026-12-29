@@ -17,7 +17,7 @@ jobs:
   fuzz:
     name: Run fuzz targets
     runs-on: ubuntu-latest
-    # 60 s for each target, plus the builds.
+    # 60 s for each run, plus the builds.
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -40,12 +40,15 @@ jobs:
       # cargo-fuzz uses musl as its default target, which the sanitizer does
       # not support. So the target is set to the host of the nightly
       # toolchain.
-      # With no inputs, libFuzzer makes inputs of at most 4096 bytes and lets
-      # them grow slowly: a 60 s run stays far below the telnet line limit of
-      # 8192 bytes. So `telnet_stream` runs a second time with `-max_len`
-      # above the limit and `-len_control=0`, which makes long inputs from
-      # the start. It starts with the inputs of the first run. It makes far
-      # fewer inputs, so both runs are needed.
+      # With no inputs, libFuzzer lets the inputs grow slowly, and a long
+      # input that it makes holds many line ends: a 60 s run does not make a
+      # line above the telnet line limit of 8192 bytes. So `telnet_stream`
+      # runs a second time, with the inputs of its first run and one more
+      # input. The first 3 bytes of that input give chunks of 2 bytes. Then
+      # come a line of 8193 bytes, which passes the limit in the chunk that
+      # ends it, a line of 9000 bytes, which passes the limit before its
+      # end, and a short line. A run with this long input makes far fewer
+      # inputs, so the first run is needed too.
       - name: Run each target for 60 s
         shell: bash
         run: |
@@ -60,10 +63,10 @@ jobs:
             exit 1
           fi
           failed=""
-          # Runs the target $1 for 60 s with the libFuzzer options after it.
+          # Runs the target $1 for 60 s. $2 is a note for the log.
           run() {
             echo "::group::$*"
-            if ! cargo +nightly fuzz run --target "$host" "$1" -- -max_total_time=60 "${@:2}"; then
+            if ! cargo +nightly fuzz run --target "$host" "$1" -- -max_total_time=60; then
               failed="$failed $1"
             fi
             echo "::endgroup::"
@@ -71,7 +74,15 @@ jobs:
           for target in $targets; do
             run "$target"
           done
-          run telnet_stream -max_len=16384 -len_control=0
+          mkdir -p fuzz/corpus/telnet_stream
+          {
+            printf 'AAA'
+            head -c 8193 /dev/zero | tr '\0' A
+            printf '\r'
+            head -c 9000 /dev/zero | tr '\0' A
+            printf '\rPWON\r'
+          } > fuzz/corpus/telnet_stream/long_lines
+          run telnet_stream "(long lines)"
           if [ -n "$failed" ]; then
             echo "::error::Fuzz targets failed:$failed"
             exit 1
