@@ -82,9 +82,10 @@ jobs:
           failed=""
           # Runs the target $1 for 60 s. $2 is a note for the log.
           run() {
+            local name=$1
             echo "::group::$*"
-            if ! cargo +nightly fuzz run --target "$host" "$1" -- -max_total_time=60; then
-              failed="$failed $1"
+            if ! cargo +nightly fuzz run --target "$host" "$name" -- -max_total_time=60; then
+              failed="$failed $name"
             fi
             echo "::endgroup::"
           }

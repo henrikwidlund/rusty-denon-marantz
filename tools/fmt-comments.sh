@@ -25,7 +25,7 @@ usage() {
     exit 2
 }
 
-[ $# -le 1 ] || usage
+[[ $# -le 1 ]] || usage
 check=()
 case "${1-}" in
     "") ;;
