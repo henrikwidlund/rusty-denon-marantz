@@ -50,22 +50,10 @@ jobs:
       # end, and a short line. A run with this long input makes far fewer
       # inputs, so the first run is needed too.
       # With no inputs, a 60 s run of most other targets makes no input that
-      # the parser accepts in full, for example an XML page with values, a
-      # list with its end line or a HEOS event. The checks of the target for
-      # parsed values then do not run. So these targets also run a second
-      # time, with the inputs of their first run and seed inputs: test data
-      # of the crates, and short inputs that this step writes. The seed
-      # inputs follow the input layout of each target:
-      # - `appcommand_response`: the first byte is the number of items.
-      # - `status_page`: the input is split in the middle into two pages, so
-      #   a seed input is the same page twice.
-      # - `heos_stream`: `D?` at the start gives chunks of 64 bytes.
-      # - `telnet_state` and `telnet_answers`: the first byte is a flag. The
-      #   seed input starts with an empty line, so the first byte is the line
-      #   end. For `telnet_state` it is a carriage return, which sets a
-      #   receiver with one zone. For `telnet_answers` it is a line feed,
-      #   which selects Denon: the `MSSMART1` line is a Marantz answer that
-      #   must match `MS?` with Denon.
+      # the parser accepts in full. The checks of the target for parsed
+      # values then do not run. So these targets also run a second time, with
+      # the inputs of their first run and the seed inputs of
+      # `scripts/fuzz-seeds.sh`, which prints the names of these targets.
       - name: Run each target for 60 s
         shell: bash
         run: |
@@ -92,70 +80,12 @@ jobs:
           for target in $targets; do
             run "$target"
           done
-          mkdir -p fuzz/corpus/telnet_stream
-          {
-            printf 'AAA'
-            head -c 8193 /dev/zero | tr '\0' A
-            printf '\r'
-            head -c 9000 /dev/zero | tr '\0' A
-            printf '\rPWON\r'
-          } > fuzz/corpus/telnet_stream/long_lines
-          corpus=fuzz/corpus
-          xml=crates/denon-marantz-proto/tests/data/xml
-          heos=crates/denon-marantz-heos-proto/tests/data/a10h.jsonl
-          seeded="appcommand_response command_text device_xml heos_stream now_playing"
-          seeded="$seeded sound_mode_list ssdp status_page telnet_answers telnet_state"
-          seeded="$seeded web_interface_pages"
+          seeded=$(scripts/fuzz-seeds.sh)
+          if [ -z "$seeded" ]; then
+            echo "::error::No targets with seed inputs"
+            exit 1
+          fi
           for target in $seeded; do
-            mkdir -p "$corpus/$target"
-          done
-          cp "$xml"/*Deviceinfo*.xml "$xml"/*description*.xml "$corpus/device_xml/"
-          cp "$xml"/*formNetAudio*.xml "$xml"/*formTuner*.xml "$corpus/now_playing/"
-          cp "$xml"/*-web-*.xml "$corpus/web_interface_pages/"
-          for file in "$xml"/*AppCommand*.xml; do
-            # A file with no item makes grep fail.
-            items=$({ grep -o -e "<cmd" -e "<error" "$file" || true; } | wc -l)
-            {
-              printf "\\$(printf '%03o' "$items")"
-              cat "$file"
-            } > "$corpus/appcommand_response/$(basename "$file")"
-          done
-          for file in "$xml"/*Zone*Xml*.xml; do
-            cat "$file" "$file" > "$corpus/status_page/$(basename "$file")"
-          done
-          count=0
-          while IFS= read -r line; do
-            count=$((count + 1))
-            printf 'D?%s\r\n' "$line" > "$corpus/heos_stream/line_$count"
-          done < "$heos"
-          {
-            printf 'D?'
-            printf '{"heos": {"command": "player/%s", "result": "%s", "message": "%s"}}\r\n' \
-              get_volume success 'pid=1&level=20' \
-              get_mute success 'pid=1&state=on' \
-              get_volume fail 'eid=2&text=ID Not Valid&pid=1'
-          } > "$corpus/heos_stream/more"
-          printf '%s\r' 'OPSMLALL MOV011Stereo' 'OPSMLALL MOV020Multi Ch In' \
-            'OPSMLALL MUS030Multi Ch Stereo' 'OPSMLALL END' 'Stereo' 'MULTI CH IN' \
-            'MCH STEREO' 'Dolby Surround' 'MOVIE' > "$corpus/sound_mode_list/list"
-          printf '%s\r' '' 'PWON' 'MV50' 'SIDVD' 'Z2ON' 'Z2CD' 'Z250' 'CVFL 50' 'CVC 51' \
-            'CVSW 50' 'CVTTR 50' 'CVEND' 'SSLEVFL 505' 'SSLEV END' 'PSBAS 50' 'PSTRE 52' \
-            'Z2PSBAS 50' 'PSCLV 50' 'PSSWL 495' 'PSSWL2 50' 'BTLEV 30' 'MSQUICK1' \
-            'Z2QUICK2' 'SSQSNZMAQS1 Night' 'SSQSNZMA END' 'TFAN009040' 'TFHD008750' \
-            'TFANNAME BBC R4' 'TPAN05' 'OPTPN03KEXP     009250' 'SSTTRLEV 50' \
-            'OPDLSSL1TYP BC' 'Z2CVFL 50' 'Z2CVFR 50' 'OPDLSSL1NAME X' 'OPDLSSL1COLOR RED' \
-            'OPDLS END' 'SSINFAISFSV 48K' 'SSFUNSAT/CBL Sat' 'SSFUN END' '@1CD' \
-            '@RCD=Disc' > "$corpus/telnet_state/lines"
-          printf '%s\n' '' '>MV?' '>CV?' 'CVFL 50' 'CVC 50' '>TFAN?' 'TFANNAME BBC R4' \
-            'TFAN009040' 'CVEND' '>SSFUN ?' '>PW?' 'PWON' 'SSFUNCD CD' '<' 'SSFUN END' \
-            '>MS?' 'MSSMART1' '>DA ?' 'DADRC HLF' '<<' > "$corpus/telnet_answers/lists"
-          location='LOCATION: http://192.0.2.1:60006/upnp/desc.xml'
-          printf '%s\r\n' 'HTTP/1.1 200 OK' "$location" 'ST: upnp:rootdevice' \
-            'USN: uuid:1' 'SERVER: x' '' > "$corpus/ssdp/answer"
-          printf '%s\r\n' 'NOTIFY * HTTP/1.1' "$location" 'NT: upnp:rootdevice' \
-            'NTS: ssdp:alive' '' > "$corpus/ssdp/alive"
-          printf 'PSDIRAC 1' > "$corpus/command_text/dirac_slot"
-          for target in telnet_stream $seeded; do
             run "$target" "(with seed inputs)"
           done
           if [ -n "$failed" ]; then

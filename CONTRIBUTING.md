@@ -162,8 +162,30 @@ A weekly workflow (`.github/workflows/fuzz.yml`) runs each target for 60
 seconds. It runs `telnet_stream` a second time with an input that has lines
 above the telnet line limit. It also runs most other targets a second time
 with seed inputs, because a run with no inputs does not reach the checks for
-parsed values. If you add a target or a check, see the comment in the
-workflow and add a seed input when the check needs one.
+parsed values. `scripts/fuzz-seeds.sh` writes the seed inputs into
+`fuzz/corpus`, also for a local run. Its comment at the top gives the input
+layout of each target.
+
+If you add a check to a target, prove that the seed inputs reach it:
+
+1. Put a temporary `panic!` at the place where the check has a value to
+   test, for example inside the `if let` that gives the value.
+2. Run the target with the seed inputs alone, in an empty folder:
+    ```
+    scripts/fuzz-seeds.sh <folder>
+    cargo +nightly fuzz run <target> <folder>/<target> -- -runs=0
+    ```
+3. The run must fail at the `panic!`. If it passes, the check never gets a
+   value: add a seed input to `scripts/fuzz-seeds.sh`, or fix the target, and
+   run again.
+4. Remove the `panic!`.
+
+If you change the input layout of a target, change its seed inputs in
+`scripts/fuzz-seeds.sh` and repeat the proof for one check of the target.
+
+A new target is added to the list in `scripts/fuzz-seeds.sh` when it needs
+seed inputs. See
+[ADR 0026](docs/adr/0026-fuzz-targets-run-a-second-time-with-seed-inputs.md).
 
 ## Testing with real devices
 

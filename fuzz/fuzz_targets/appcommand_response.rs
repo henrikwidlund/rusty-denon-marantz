@@ -7,39 +7,47 @@ mod checks;
 
 use denon_marantz_proto::appcommand::{
     GET_ACTIVE_SPEAKER, GET_ALL_ZONE_MUTE_STATUS, GET_ALL_ZONE_POWER_STATUS, GET_ALL_ZONE_SOURCE,
-    GET_ALL_ZONE_VOLUME, GET_AUDIO_INFO, GET_AUDYSSEY, GET_AUTO_STANDBY, GET_DIMMER, GET_ECO,
-    GET_FRIENDLY_NAME, GET_INPUT_SIGNAL, GET_OUTPUT_SETTINGS, GET_SURROUND_MODE_STATUS,
-    GET_TONE_CONTROL, GET_VIDEO_INFO, GET_ZONE_NAME, Response, settings_lines,
+    GET_ALL_ZONE_VOLUME, GET_AUDIO_INFO, GET_AUDYSSEY, GET_AUTO_STANDBY, GET_DELETED_SOURCE,
+    GET_DIMMER, GET_ECO, GET_FRIENDLY_NAME, GET_INPUT_SIGNAL, GET_OUTPUT_SETTINGS,
+    GET_RENAME_SOURCE, GET_SURROUND_MODE_STATUS, GET_TONE_CONTROL, GET_VIDEO_INFO, GET_ZONE_NAME,
+    Response, settings_lines,
 };
 use denon_marantz_proto::telnet::Message;
 use denon_marantz_proto::{Brand, ChannelLayout, State, Zone};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let Some((&first, body)) = data.split_first() else {
+    let [count, start, body @ ..] = data else {
         return;
     };
-    let definitions = [
-        GET_ALL_ZONE_MUTE_STATUS,
+    // The first 11 commands are in the order of the update answers in the
+    // test data. The seed inputs of `scripts/fuzz-seeds.sh` use the places
+    // in this list.
+    let all = [
         GET_ALL_ZONE_POWER_STATUS,
-        GET_ALL_ZONE_SOURCE,
-        GET_ALL_ZONE_VOLUME,
-        GET_AUDYSSEY,
         GET_AUTO_STANDBY,
         GET_DIMMER,
         GET_ECO,
-        GET_FRIENDLY_NAME,
+        GET_ALL_ZONE_SOURCE,
+        GET_RENAME_SOURCE,
+        GET_DELETED_SOURCE,
         GET_SURROUND_MODE_STATUS,
         GET_TONE_CONTROL,
+        GET_ALL_ZONE_VOLUME,
+        GET_ALL_ZONE_MUTE_STATUS,
         GET_ZONE_NAME,
+        GET_FRIENDLY_NAME,
+        GET_AUDYSSEY,
         GET_VIDEO_INFO,
         GET_AUDIO_INFO,
         GET_INPUT_SIGNAL,
         GET_ACTIVE_SPEAKER,
         GET_OUTPUT_SETTINGS,
     ];
-    // The first byte sets how many commands the answer must have.
-    let expected = usize::from(first) % (definitions.len() + 1);
+    // The second byte sets the first command of the request. The first byte
+    // sets how many commands the request has.
+    let definitions = &all[usize::from(*start) % all.len()..];
+    let expected = usize::from(*count) % (definitions.len() + 1);
     if let Ok(response) = Response::parse_at_most(body, expected) {
         for (index, item) in response.matched(&definitions[..expected]) {
             assert!(index < expected);

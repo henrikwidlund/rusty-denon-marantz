@@ -55,3 +55,4 @@ and reviews them here. The design step of each change and its `adr` step follow 
 | [0023](0023-releases-come-from-tags.md) | Releases come from tags on `main`; the changelog is part of each release | Accepted |
 | [0024](0024-ci-jobs-and-test-waits-have-time-limits.md) | CI jobs and test waits have time limits | Accepted |
 | [0025](0025-logs-use-spans-and-hide-personal-data.md) | Logs use a span per receiver and leave out personal data without `sensitive-logs` | Accepted |
+| [0026](0026-fuzz-targets-run-a-second-time-with-seed-inputs.md) | Fuzz targets run a second time with seed inputs from a script | Accepted |
