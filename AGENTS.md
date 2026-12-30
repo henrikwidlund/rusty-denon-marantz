@@ -67,7 +67,7 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
   `sensitive-logs` feature: they can have personal data
   ([ADR 0025](docs/adr/0025-logs-use-spans-and-hide-personal-data.md)).
 - Put IP addresses, device names, email addresses or other details of a test setup into a file
-  that is committed.
+  that is committed. The model name of a receiver is allowed, for example in test data.
 - Edit an accepted ADR; supersede it with a new one instead.
 - Put a link to a session of a coding agent, or the id of one, into a commit message, a pull
   request or a comment.

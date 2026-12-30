@@ -38,7 +38,7 @@ A **change** under [`openspec/changes/`](../openspec/changes) is the plan for on
   signatures, decisions with alternatives, the bounds it introduces, a Failure Mode Analysis where
   the change touches a risky surface (the list is in `openspec/config.yaml`, rules for `design`),
   the fuzz targets a parser change needs, and the verification target.
-- `adr.md` — the ADR review list: which valid ADRs were read, which new ADRs were written.
+- `adr.md` — the ADR review manifest: which in-force ADRs were read, which new ADRs were written.
 - `tasks.md` — the phased checklist that `/openspec-apply-change` works through, including the
   unit tests, the fuzz targets, the rustdoc and the `CHANGELOG.md` entry.
 
@@ -107,8 +107,8 @@ library keeps, a boundary of the public API, or a thing that the project chose n
 A **change** describes _work to build_. An **ADR** records _a decision and its reason_. An
 accepted ADR is not changed. To change a decision, write a _new_ ADR whose `Supersedes:` field
 names the old one. The design and `adr` steps of the schema follow those links to find the
-decisions that are valid. When the field names only some parts of the old ADR, the rest of it
-stays valid ([docs/adr/README.md](adr/README.md)).
+decisions that are in force (still valid). When the field names only some parts of the old ADR,
+the rest of it stays in force ([docs/adr/README.md](adr/README.md)).
 
 ## Tooling
 

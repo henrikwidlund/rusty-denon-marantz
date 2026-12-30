@@ -99,7 +99,8 @@ why they are needed.
     cargo test --locked -p denon-marantz --test telnet logs_hide
     cargo test --locked -p denon-marantz-heos --test client logs_hide
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
-    cargo +1.100 check --locked --workspace --all-targets --all-features
+    msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+    cargo +"$msrv" check --locked --workspace --all-targets --all-features
     cargo deny --locked check
     cargo deny --locked --manifest-path fuzz/Cargo.toml check
     cargo audit
@@ -120,9 +121,10 @@ why they are needed.
     - The four `cargo test` lines with `https` and `logs_hide` run the tests
       and checks that apply only without the `https` or `sensitive-logs`
       feature. Each line must run at least one test.
-    - The `cargo +1.100` line checks the minimum Rust version. The version
-      is `rust-version` in the root `Cargo.toml`. Install the toolchain with
-      `rustup toolchain install 1.100`.
+    - The `cargo +"$msrv"` line checks the minimum Rust version. The line
+      before it reads the version from `rust-version` in the root
+      `Cargo.toml`. Install the toolchain with
+      `rustup toolchain install "$msrv"`.
     - `cargo deny` and `cargo audit` need
       `cargo install cargo-deny cargo-audit`.
     - `tools/fmt-comments.sh` needs nightly rustfmt, see the
