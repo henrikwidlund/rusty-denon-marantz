@@ -1,6 +1,3 @@
-**Copyright notice**
-This template is based on https://github.com/dotnet/runtime/blob/main/CONTRIBUTING.md
-
 # Contributing to `denon-marantz`
 
 You can contribute with issues and PRs. File an issue for a problem you find.
@@ -24,7 +21,8 @@ Please do:
 - **DO** follow the style of the file you change, even if it differs from the
   general guidelines.
 - **DO** run `tools/fmt-comments.sh` (needs nightly rustfmt of a fixed date,
-  see the [README](README.md#development), also for the pre-commit hook)
+  see the [README](crates/denon-marantz/README.md#development), also for the
+  pre-commit hook)
   and `cargo clippy` before you push.
 - **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for
   TCP connections. `clippy.toml` blocks the direct connect, write, flush and
@@ -88,26 +86,20 @@ why they are needed.
       `TaskPanics::check` when it is dropped, so that a panic in a task of
       the fake fails the test.
     - If you change a parser, see [Fuzzing](#fuzzing).
-6. Run these checks. CI runs them too, and more (other systems, the
-   minimum Rust version, an embedded build, the docs as docs.rs builds them
-   with the nightly toolchain, a publish dry run, coverage with
-   at least 90 % of the lines, and a SonarQube scan for PRs that do not come
-   from a fork). Each job of `ci.yml` stops after 30 minutes (45 for
-   coverage, 10 for OpenSpec), so a test or a step that hangs fails. The fuzz run
-   (`fuzz.yml`) stops after 60 minutes. CI runs `cargo deny` and
-   `cargo audit` when the dependencies change and once a day. The checks:
+6. Run these checks. All must pass.
     ```
     export RUSTFLAGS="-D warnings"
     cargo fmt --all --check
     tools/fmt-comments.sh --check
     cargo clippy --locked --workspace --all-targets --all-features
     cargo clippy --locked -p denon-marantz-heos --all-targets
-    cargo test --locked --workspace --all-features
+    cargo test --locked --workspace --all-features --no-fail-fast
     cargo test --locked -p denon-marantz --lib https
     cargo test --locked -p denon-marantz --test avr https
     cargo test --locked -p denon-marantz --test telnet logs_hide
     cargo test --locked -p denon-marantz-heos --test client logs_hide
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
+    cargo +1.100 check --locked --workspace --all-targets --all-features
     cargo deny --locked check
     cargo deny --locked --manifest-path fuzz/Cargo.toml check
     cargo audit
@@ -125,39 +117,55 @@ why they are needed.
     OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 schema validate spec-driven-with-adr
     python3 tools/openspec-version.py
     ```
-    - All checks must pass.
     - The four `cargo test` lines with `https` and `logs_hide` run the tests
       and checks that apply only without the `https` or `sensitive-logs`
       feature. Each line must run at least one test.
+    - The `cargo +1.100` line checks the minimum Rust version. The version
+      is `rust-version` in the root `Cargo.toml`. Install the toolchain with
+      `rustup toolchain install 1.100`.
     - `cargo deny` and `cargo audit` need
       `cargo install cargo-deny cargo-audit`.
     - `tools/fmt-comments.sh` needs nightly rustfmt, see the
-      [README](README.md#development).
+      [README](crates/denon-marantz/README.md#development).
     - The three `openspec` lines need Node.js 22.20 or newer, see
       [openspec/README.md](openspec/README.md#working-on-it). The
       `openspec-version.py` line needs Python 3.
+    - CI runs these checks too, and more: other systems, an embedded build,
+      the docs as docs.rs builds them with the nightly toolchain, a publish
+      dry run, coverage with at least 90 % of the lines, and a SonarQube scan
+      for PRs that do not come from a fork.
+    - Each job of `ci.yml` stops after 30 minutes (45 for coverage, 10 for
+      OpenSpec), so a test or a step that hangs fails. The fuzz run
+      (`fuzz.yml`) stops after 60 minutes.
+    - CI runs `cargo deny` and `cargo audit` when the dependencies change and
+      once a day.
 7. Commit your changes.
     - Follow [Commit Messages](#commit-messages).
 8. Create a PR against the **main** branch.
     - Describe the issue or improvement, the type of change and linked issues.
-    - Check that all CI checks pass.
+    - Check that all CI checks pass. If CI fails, fix your changes or ask for
+      help.
 9. Wait for feedback from the maintainers.
 10. When the maintainers approve and all checks pass, the PR is merged.
     - You can delete your branch after the merge.
+
+## Lock files
+
+`fuzz/` is its own workspace with its own `Cargo.lock`. `cargo update` in the
+repository root does not update `fuzz/Cargo.lock`. Use
+`scripts/update-locks.sh` to update both files. Each lock file gets only the
+crates it has, for example `scripts/update-locks.sh -p serde_json` or
+`scripts/update-locks.sh serde_json`. A lock file that has none of them is not
+updated. Each crate must be in at least one lock file, or the script fails.
+Without crates, the script updates all crates in both files. The script
+accepts only a few `cargo update` options; the comment at the top of the
+script lists them.
 
 ## Fuzzing
 
 The fuzz targets for the parsers are in `fuzz/fuzz_targets`. `checks.rs` and
 `chunks.rs` in that folder are not targets: they hold code that several
-targets share. `fuzz/` is its
-own workspace with its own `Cargo.lock`. `cargo update` in the repository root
-does not update `fuzz/Cargo.lock`. Use `scripts/update-locks.sh` to update
-both files. Each lock file gets only the crates it has, for example
-`scripts/update-locks.sh -p serde_json` or `scripts/update-locks.sh serde_json`.
-A lock file that has none of them is not updated. Each crate must be in at
-least one lock file, or the script fails. Without crates, the script updates
-all crates in both files. The script accepts only a few
-`cargo update` options; the comment at the top of the script lists them.
+targets share. `fuzz/` has its own lock file, see [Lock files](#lock-files).
 
 If you change a parser, check that a fuzz target covers the change. If not,
 add or update a target. A new target needs a `[[bin]]` entry in
@@ -233,11 +241,13 @@ Fix #42
 Keep commits focused. Do not mix unrelated changes in one commit. Do not split
 one change into many small commits.
 
-## PR - CI Process
+## PR Feedback
 
-CI runs the build, tests and checks for each PR. They must pass.
+Maintainers and community members review PRs. Community feedback is valued. At
+least one maintainer reviews every PR before merge.
 
-If CI fails, fix your changes or ask for help.
+Be clear and explicit in your feedback. Be patient with people who do not
+understand your approach at first.
 
 ## Release
 
@@ -305,10 +315,6 @@ only for a crate that exists, so the first release needs these steps:
 5. Push the tag. The workflow skips the published crates, attests the
    `.crate` files and creates the GitHub release.
 
-## PR Feedback
+## Copyright notice
 
-Maintainers and community members review PRs. Community feedback is valued. At
-least one maintainer reviews every PR before merge.
-
-Be clear and explicit in your feedback. Be patient with people who do not
-understand your approach at first.
+This template is based on https://github.com/dotnet/runtime/blob/main/CONTRIBUTING.md

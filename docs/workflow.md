@@ -1,12 +1,13 @@
-# Development workflow — plan first, then implement
+# Development workflow: plan first, then implement
 
-This project runs a **spec-driven** workflow on [OpenSpec](https://openspec.dev): no non-trivial
-change is implemented before it is written down as a _change_ that agents (and humans) build
-_against_, and the durable decisions made along the way are captured as
+This project plans work with [OpenSpec](https://openspec.dev). A change that is not trivial is
+written down as a _change_ before it is implemented. Agents and humans then build what the
+change says. Decisions that must last are recorded as
 [Architecture Decision Records (ADRs)](adr/README.md).
-This page is the overview; the details are in [openspec/README.md](../openspec/README.md)
-and the forked workflow schema at `openspec/schemas/spec-driven-with-adr/`. The decision to adopt
-it is [ADR 0001](adr/0001-adopt-openspec.md).
+
+This page is the overview. The details are in [openspec/README.md](../openspec/README.md) and in
+the workflow schema at `openspec/schemas/spec-driven-with-adr/`, which is a copy that this
+project keeps. [ADR 0001](adr/0001-adopt-openspec.md) records the decision to use OpenSpec.
 
 ## The flow
 
@@ -37,7 +38,7 @@ A **change** under [`openspec/changes/`](../openspec/changes) is the plan for on
   signatures, decisions with alternatives, the bounds it introduces, a Failure Mode Analysis where
   the change touches a risky surface (the list is in `openspec/config.yaml`, rules for `design`),
   the fuzz targets a parser change needs, and the verification target.
-- `adr.md` — the ADR review manifest: which in-force ADRs were read, which new ADRs were written.
+- `adr.md` — the ADR review list: which valid ADRs were read, which new ADRs were written.
 - `tasks.md` — the phased checklist that `/openspec-apply-change` works through, including the
   unit tests, the fuzz targets, the rustdoc and the `CHANGELOG.md` entry.
 
@@ -52,9 +53,9 @@ diff?". If yes, write a change.
 ## The living specs
 
 [`openspec/specs/`](../openspec/specs) describes what the library _does_, one capability per
-folder. You do not hand-edit it; it grows and changes when a change is archived. A change that
-alters released behavior carries a `MODIFIED` delta for the affected capability, which makes the
-behavior change reviewable next to the code.
+folder. Do not edit it by hand. It changes when a change is archived. A change that alters
+released behavior has a `MODIFIED` delta for the capability, so a reviewer sees the new behavior
+next to the code.
 
 ## Applying a change
 
@@ -71,9 +72,10 @@ behavior change reviewable next to the code.
   ([CONTRIBUTING.md](../CONTRIBUTING.md#testing-with-real-devices)).
 - When the code must differ from the change, the change's artifacts are updated **in the same
   PR**, so that the artifacts and the code say the same thing.
-- A change is **archived after its pull request has merged**, not in that pull request: archiving
-  merges its spec deltas into `openspec/specs/` and moves the folder to `openspec/changes/archive/`,
-  which would claim behavior that has not been merged.
+- A change is **archived after its pull request has merged**, not in that pull request.
+  Archiving merges its spec deltas into `openspec/specs/` and moves the folder to
+  `openspec/changes/archive/`. If the change is archived in the pull request, the living specs
+  describe behavior that is not merged yet.
 - `CHANGELOG.md` stays the user-facing record of every release; the archived change is the
   engineering record.
 
@@ -89,36 +91,38 @@ in order. Stop and ask if an Open Question or a missing approval blocks a task.
 
 ## Recording decisions (ADRs)
 
-Durable decisions are captured as **Architecture Decision Records** in
-[docs/adr/](adr/README.md) — one short file per decision (Context / Decision / Consequences).
-Write an ADR when a choice is worth being able to find later on its own: a technology or pattern
-the library commits to, a boundary of the public API, a "we are deliberately _not_ doing X".
+Decisions that must last are recorded as **Architecture Decision Records** in
+[docs/adr/](adr/README.md): one short file per decision (Context / Decision / Consequences).
+Write an ADR when someone will need to find the choice later: a technology or pattern that the
+library keeps, a boundary of the public API, or a thing that the project chose not to do.
 
 | What it is                                              | Where it goes                         |
 | ------------------------------------------------------- | ------------------------------------- |
 | Behavior a library user can observe                     | a spec delta, then `openspec/specs/`  |
-| How one change is built, with the alternatives weighed  | the change's `design.md`              |
+| How one change is built, with the alternatives compared | the change's `design.md`              |
 | A decision that binds future changes                    | a new ADR in `docs/adr/`              |
 | A convention every artifact has to follow               | `openspec/config.yaml`                |
 | What a user of the library notices in a release         | `CHANGELOG.md`                        |
 
-In short: a **change** describes _work to build_; an **ADR** records _a decision and its
-rationale_. ADRs are **immutable** once accepted. To change a decision, write a _new_ ADR whose
-`Supersedes:` field names the old one; the design and `adr` steps of the schema follow those links
-to find the decisions that are in force. When the field names only some parts of the old ADR, the
-rest of it stays in force ([docs/adr/README.md](adr/README.md)).
+A **change** describes _work to build_. An **ADR** records _a decision and its reason_. An
+accepted ADR is not changed. To change a decision, write a _new_ ADR whose `Supersedes:` field
+names the old one. The design and `adr` steps of the schema follow those links to find the
+decisions that are valid. When the field names only some parts of the old ADR, the rest of it
+stays valid ([docs/adr/README.md](adr/README.md)).
 
 ## Tooling
 
-**Reading needs nothing** — it is all Markdown. **Authoring** needs Node 22.20+ and the OpenSpec
-CLI (`npx @fission-ai/openspec@2.4.1`). OpenSpec works with many AI coding tools, and without
-any: `npx @fission-ai/openspec@2.4.1 init --tools <tool> --scope project` installs the skills for
-the tool you use (`npx @fission-ai/openspec@2.4.1 init --help` lists them): `/openspec-propose`,
-`/openspec-apply-change`, `/openspec-archive-change` and the `/openspec` router, which picks the
-skill for a request in plain words. The generated files are not tracked. See
-[openspec/README.md](../openspec/README.md),
-which also describes the [validation](../openspec/README.md#validation) a change has to pass and
-how the workflow schema is
-[matched to OpenSpec](../openspec/README.md#matching-the-workflow-schema-to-openspec): the schema
-is a copy, and updating the CLI does not update it. Every coding agent reads
-[AGENTS.md](../AGENTS.md) in the repository root (`CLAUDE.md` links to it).
+- **Reading** needs no tool: all files are Markdown.
+- **Authoring** needs Node 22.20+ and the OpenSpec CLI (`npx @fission-ai/openspec@2.4.1`).
+- **Skills for a coding tool** are optional. OpenSpec also works without one.
+  `npx @fission-ai/openspec@2.4.1 init --tools <tool> --scope project` installs the skills for
+  the tool you use (`npx @fission-ai/openspec@2.4.1 init --help` lists the tools):
+  `/openspec-propose`, `/openspec-apply-change`, `/openspec-archive-change` and `/openspec`,
+  which picks the skill for a request in plain words. The generated files are not tracked.
+- Every coding agent reads [AGENTS.md](../AGENTS.md) in the repository root (`CLAUDE.md` links
+  to it).
+
+[openspec/README.md](../openspec/README.md) has the details. It also describes the
+[validation](../openspec/README.md#validation) that a change must pass, and how the workflow
+schema is [matched to OpenSpec](../openspec/README.md#matching-the-workflow-schema-to-openspec):
+the schema is a copy, and an update of the CLI does not update it.

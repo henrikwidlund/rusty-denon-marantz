@@ -2,7 +2,7 @@ schema: spec-driven-with-adr
 
 # Project context — injected into every artifact so authors (human or agent) share it.
 context: |
-  rusty-denon is a Rust library to monitor and control Denon and Marantz AV receivers over the
+  `denon-marantz` is a Rust library to monitor and control Denon and Marantz AV receivers over the
   network. Crates: `denon-marantz-proto` (telnet lines, AppCommand XML, web interface pages,
   status pages and the receiver state; no IO), `denon-marantz-discovery` (SSDP and mDNS
   messages; no IO), `denon-marantz` (the tokio client `Avr`: identify, start, telnet, HTTP,
@@ -69,8 +69,9 @@ context: |
   Tests with a real receiver are manual. They prefer read-only queries. A command that writes
   (a setting, a name, power, a source) needs the approval of the owner of the receiver before it
   is sent. A query with a setting name in front of `?` can write a name on some receivers, so it
-  counts as a write. Never put IP addresses, device names, model names, serial numbers, MAC
-  addresses or other details of a test setup into a file that is committed. Examples use only
+  counts as a write. Never put IP addresses, device names, serial numbers, MAC addresses or
+  other details of a test setup into a file that is committed. The model name of a receiver is
+  allowed, for example in test data: it says which receiver the data is from. Examples use only
   documentation addresses: IPv4 192.0.2.0/24, 198.51.100.0/24 and 203.0.113.0/24 (RFC 5737),
   IPv6 2001:db8::/32 (RFC 3849), link-local forms such as fe80::1, and protocol constants such
   as the SSDP group 239.255.255.250.
