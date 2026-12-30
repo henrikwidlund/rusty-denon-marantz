@@ -183,6 +183,13 @@ If you add a check to a target, prove that the seed inputs reach it:
 If you change the input layout of a target, change its seed inputs in
 `scripts/fuzz-seeds.sh` and repeat the proof for one check of the target.
 
+A target that is not in the list of `scripts/fuzz-seeds.sh` has no seed
+inputs. For a new check in such a target, run the target for 60 seconds
+from an empty folder:
+`cargo +nightly fuzz run <target> <empty folder> -- -max_total_time=60`.
+The run must fail at the `panic!`. If it passes, add the target and a seed
+input to the script.
+
 A new target is added to the list in `scripts/fuzz-seeds.sh` when it needs
 seed inputs. See
 [ADR 0026](docs/adr/0026-fuzz-targets-run-a-second-time-with-seed-inputs.md).

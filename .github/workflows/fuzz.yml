@@ -43,12 +43,9 @@ jobs:
       # With no inputs, libFuzzer lets the inputs grow slowly, and a long
       # input that it makes holds many line ends: a 60 s run does not make a
       # line above the telnet line limit of 8192 bytes. So `telnet_stream`
-      # runs a second time, with the inputs of its first run and one more
-      # input. The first 3 bytes of that input give chunks of 2 bytes. Then
-      # come a line of 8193 bytes, which passes the limit in the chunk that
-      # ends it, a line of 9000 bytes, which passes the limit before its
-      # end, and a short line. A run with this long input makes far fewer
-      # inputs, so the first run is needed too.
+      # runs a second time, with the inputs of its first run and a seed input
+      # with long lines. A run with this long input makes far fewer inputs,
+      # so the first run is needed too.
       # With no inputs, a 60 s run of most other targets makes no input that
       # the parser accepts in full. The checks of the target for parsed
       # values then do not run. So these targets also run a second time, with
