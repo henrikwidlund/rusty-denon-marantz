@@ -13,7 +13,7 @@ it is [ADR 0001](adr/0001-adopt-openspec.md).
 ```mermaid
 flowchart TD
     T(["Trigger: GitHub issue, feature request, review finding"]) --> SMALL{"Trivial?"}
-    SMALL -->|"Yes: typo, simple fix"| PR["Fix, CHANGELOG entry, PR"]
+    SMALL -->|"Yes: typo, simple fix"| PR["Fix, CHANGELOG entry if users notice it, PR"]
     SMALL -->|"No"| PROP["Propose a change (/openspec-propose)"]
     PROP --> ART["Fill artifacts<br/>proposal → specs → design → adr → tasks"]
     ART --> IMPL["Apply in phases<br/>all CI checks pass"]
@@ -60,13 +60,15 @@ behavior change reviewable next to the code.
 
 - Complete the artifacts, then **apply** — work the `tasks.md` checklist. Every pull request
   passes the checks CI runs: `cargo fmt --all --check`, the comment wrap check, clippy and the
-  tests over the feature sets, the build with the minimum supported Rust version, the embedded
-  build, the documentation build, the docs as docs.rs builds them, the checks of the fuzz
-  targets, the publish dry run, the coverage limit ([CONTRIBUTING.md](../CONTRIBUTING.md)), the
-  OpenSpec validation of the open changes, the living specs and the workflow schema
+  doc tests over the feature sets, the tests with all features, the build with the minimum
+  supported Rust version, the embedded build, the documentation build, the docs as docs.rs
+  builds them, the checks of the fuzz targets, the publish dry run, the coverage limit
+  ([CONTRIBUTING.md](../CONTRIBUTING.md)), the OpenSpec validation of the open changes, the
+  living specs and the workflow schema
   ([openspec/README.md](../openspec/README.md#validation)) and
-  `python3 tools/openspec-version.py`. A test with a real receiver is manual and never a required
-  check.
+  `python3 tools/openspec-version.py`. CI cannot run a test with a real receiver. Run it by hand
+  when the change affects how the library talks to the device
+  ([CONTRIBUTING.md](../CONTRIBUTING.md#testing-with-real-devices)).
 - When the code must differ from the change, the change's artifacts are updated **in the same
   PR**, so that the artifacts and the code say the same thing.
 - A change is **archived after its pull request has merged**, not in that pull request: archiving

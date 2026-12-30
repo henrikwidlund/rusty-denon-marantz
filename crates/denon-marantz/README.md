@@ -153,7 +153,28 @@ denon-marantz = { git = "https://github.com/henrikwidlund/rusty-denon-marantz" }
 denon-marantz-heos = { git = "https://github.com/henrikwidlund/rusty-denon-marantz" }
 ```
 
+The library needs a tokio runtime. Add `features = ["heos"]` (or `mdns`,
+`https`, `serde`) to the `denon-marantz` line for the parts that are off by
+default, see [Features](#features-of-the-denon-marantz-crate). With the `heos`
+feature, `denon_marantz::heos` is the `denon-marantz-heos` crate, so the second
+line is not needed.
+
 ## Usage
+
+`discover` searches the network for receivers with SSDP:
+
+```rust,no_run
+use denon_marantz::{DiscoveryConfig, discover};
+
+async fn find() -> Result<(), denon_marantz::Error> {
+    for receiver in discover(&DiscoveryConfig::default()).await? {
+        println!("{} at {}", receiver.display_name(), receiver.host);
+    }
+    Ok(())
+}
+```
+
+Pass the `host` of a receiver, or an address that you know, to `Avr::builder`:
 
 ```rust,no_run
 use std::sync::Arc;
@@ -197,14 +218,16 @@ The waits do not wait for HEOS, see `Avr::watch_heos_status`.
 
 In the background, the start then reads:
 
-- On telnet first: what HTTP does not give (quick select, toggles, the sound
-  modes and the Dirac Live slots).
+- On telnet first, on a receiver that is read with `AppCommand`: what HTTP
+  does not give (quick select, toggles, the sound modes and the Dirac Live
+  slots). Other receivers get the [query groups](#telnet-queries).
 - Over HTTP, one after the other: the video signal page, the audio signal and
   the channels, the Audyssey settings, the video values and the HDMI output,
   and the web interface pages that say which settings are available. The
   channels page is read only if the audio signal request did not give the
   channels. A page that fails is asked once more.
-- On telnet: the signal values that the other requests did not give.
+- On telnet, if this start opened it and the receiver is read with
+  `AppCommand`: the signal values that the other requests did not give.
 
 A second `start` while one still runs gives `Error::StartRunning` and reads
 nothing.
@@ -214,7 +237,7 @@ Pass `StartOptions` to `avr.start_with(..)` to:
 - leave telnet or HEOS closed,
 - skip the signal pages or the
   [settings without telnet](#settings-without-telnet),
-- change how long `all_synced` waits.
+- change how long `all_synced` waits (`StartOptions::telnet_wait`, 10 s).
 
 More [query groups](#telnet-queries) in `TelnetConfig::query_groups` are asked
 after the first queries, and `all_synced()` then takes longer. Commands go
@@ -393,9 +416,15 @@ again by itself: call it again to see changes, for example on a timer.
 ### Method names and errors
 
 The names say which way a call uses. `update_*` reads over HTTP, `telnet_*` uses
-telnet, and `refresh*` picks the way for you. The setters are in the controls
-(`avr.zone(..)`, `sound()`, `device()` and others). The values that the setters
-take are in `denon_marantz::proto`.
+telnet, and `refresh`, `refresh_signal` and `refresh_now_playing` pick the way
+for you. `refresh_signal_pages` always reads over HTTP. The setters are in the
+controls: `avr.zone(..)`, `sound()`, `device()`, `tone()`, `tuner()`,
+`video()`, `audyssey()` and `dirac()`. The values that the setters take are in
+`denon_marantz::proto`.
+
+`Avr::send` sends a `Command`: on telnet while it is open, over HTTP if not.
+`Avr::telnet_send` and `Avr::http_send` always use one way.
+`Avr::telnet_status` gives a watch channel that tells if telnet is connected.
 
 The `update_*` calls that read pages say what happened to each page. A page
 that the receiver does not have or refuses is not an error. A receiver that
@@ -648,7 +677,8 @@ cargo run -p denon-marantz-heos --example heos_remote -- 192.0.2.20
 ```
 
 `http_check` tests commands over HTTP on a real receiver. It changes settings
-and can switch power, so read the header of the file before you run it.
+and can switch power, so read the header of the file before you run it. The
+header has the command to run it.
 
 `status` prints the serial number of the receiver, and `discover` prints the
 serial number and the MAC address of each receiver. Remove them before you
@@ -878,9 +908,17 @@ async fn connect() -> Result<Avr, denon_marantz::Error> {
 }
 ```
 
+`AvrBuilder` takes the configs with `telnet_config`, `http_config`,
+`web_interface_config`, `heos_config`, `heos_retry` and `follow_up_read`.
 For `AvrBuilder::web_interface_config`, start from
 `HttpConfig::web_interface()`. For `DiscoveryConfig::http`, start from
 `HttpConfig::description()`.
+
+The library spaces what it sends, so that a receiver is not overloaded.
+`HttpConfig::pacing` sets the time between HTTP requests: `Pacing::Fixed`, or
+`Pacing::Adaptive`, which follows how fast the receiver answers.
+`TelnetConfig::command_interval` and `TelnetConfig::query_interval` (50 ms
+each) set the shortest time between two telnet lines.
 
 Each config has `check()`. `AvrBuilder::connect`, discovery and
 `Heos::connect_with` check the configs first and return an `InvalidConfig`
@@ -993,7 +1031,8 @@ gives a `Probe`:
   For a connect without stored `Info`, store it and pass it to
   `AvrBuilder::quick_selects` if it is not `None`.
 
-The main zone must be on (`Error::MainZoneOff`). It sends one query for each
+Telnet must be open (`Error::NotConnected`) and the main zone must be on
+(`Error::MainZoneOff`). It sends one query for each
 value, so it takes many seconds, and longer while the receiver sends many
 lines. `probe.complete` is false if the time limit came first or the order of
 the answers is not proven (see `Probe::complete`): probe again then, with a

@@ -638,10 +638,11 @@ impl QueryGroup {
     /// All groups, the most important first. Fetch them all with
     /// `TelnetConfig::query_groups` or one by one when they are needed.
     ///
-    /// 1. [`Core`](Self::Core): power, source, volume and mute of the zones, and the sound mode.
-    /// 2. [`Names`](Self::Names): source names, sound mode list, friendly name, Dirac slots and the
-    ///    selected Dirac filter. The state needs the filter to know which commands the receiver
-    ///    ignores.
+    /// 1. [`Core`](Self::Core): power, source, volume and mute of the zones, the sound mode and the
+    ///    quick select.
+    /// 2. [`Names`](Self::Names): source names, hidden sources, quick select names, sound mode
+    ///    list, friendly name, Dirac slots and the selected Dirac filter. The state needs the
+    ///    filter to know which commands the receiver ignores.
     /// 3. [`Toggles`](Self::Toggles): on and off settings that clients toggle. A toggle needs the
     ///    current value.
     /// 4. [`Signal`](Self::Signal): video and audio signal information, which clients show.

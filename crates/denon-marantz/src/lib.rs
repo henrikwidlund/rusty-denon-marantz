@@ -80,7 +80,7 @@
 )]
 
 // The code examples of the README, as doc tests. They need these features.
-#[cfg(all(doctest, feature = "telnet", feature = "heos"))]
+#[cfg(all(doctest, feature = "telnet", feature = "heos", feature = "discovery"))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 

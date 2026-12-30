@@ -1,5 +1,10 @@
 # Architecture
 
+This document is for developers who change the library. It shows the crates,
+how data moves between a receiver and a program, where the code is, and how
+some parts work inside. The [README](../crates/denon-marantz/README.md) explains
+how to use the library.
+
 ## Crates
 
 The `*-proto` crates and `denon-marantz-discovery` have no IO. They parse and
@@ -29,8 +34,9 @@ flowchart TD
 
 ## Data flow in `denon-marantz`
 
-1. `discover` finds receivers with SSDP. With the `mdns` feature,
-   `discover_all` uses mDNS too. The program passes the host of a found
+1. `discover` finds receivers with SSDP and reads the device description of
+   each answer over HTTP. With the `mdns` feature, `discover_all` uses mDNS
+   too. The program passes the host of a found
    receiver to `Avr::builder`.
 2. `AvrBuilder::connect` reads `Deviceinfo.xml` and the device description
    over HTTP to find the kind of receiver, its HTTP port, brand and model.
@@ -42,7 +48,9 @@ flowchart TD
    11080 and, with the `https` feature, port 10443 at the same time.
 4. Every receiver value goes through `Channels`, which keeps the `State` and
    sends a `Change` for each change. HEOS has its own state and its own
-   changes.
+   changes: `HeosLink` holds a `Heos` client of the `denon-marantz-heos`
+   crate. The background task of that client owns two connections, one for
+   commands and one for events.
 5. Commands use telnet while it is open, and HTTP otherwise.
 
 `discover` needs the `discovery` feature, the telnet task needs `telnet`, a
@@ -53,7 +61,7 @@ a receiver with HEOS.
 flowchart LR
     subgraph receiver[Receiver]
         ssdp["SSDP 1900 / mDNS"]
-        http["HTTP: AppCommand, status pages,<br/>web interface 11080 or HTTPS 10443 (probed)"]
+        http["HTTP 80 or 8080: AppCommand, status pages,<br/>web interface 11080 or HTTPS 10443 (probed)"]
         telnet["Telnet 23"]
         heosport["HEOS 1255"]
     end
@@ -67,6 +75,10 @@ flowchart LR
         telnettask["Telnet task"]
         channels["Channels"]
         heoslink["HeosLink"]
+    end
+
+    subgraph heos[denon-marantz-heos]
+        heosclient["Heos<br/>(task with a command and<br/>an event connection)"]
     end
 
     subgraph proto[denon-marantz-proto]
@@ -87,7 +99,8 @@ flowchart LR
 
     httpclient <--> http
     telnettask <--> telnet
-    heoslink <--> heosport
+    heoslink --> heosclient
+    heosclient <--> heosport
 
     httpclient --> parsers --> state
     telnettask --> decoder --> state
@@ -97,6 +110,46 @@ flowchart LR
     avr --> heoslink
     heoslink -->|"heos, heos_changes"| app
 ```
+
+## Where the code is
+
+`denon-marantz` (`crates/denon-marantz/src`):
+
+| Files | Job |
+|---|---|
+| `lib.rs` | The public exports and the feature gates. |
+| `avr.rs` | `Avr` and `AvrBuilder`: connect, state, reads over HTTP, `send`. |
+| `avr/start.rs` | `Avr::start`, `Started` and the background reads of the start. |
+| `avr/follow_up.rs` | Reads of the values that a command over HTTP changed. |
+| `avr/probe.rs` | The firmware id and `Avr::telnet_probe`. |
+| `avr/web_interface.rs` | The client of the web interface, its port and its pages. |
+| `identify.rs` | Finds the kind of receiver on a host. |
+| `telnet.rs` | The telnet task: connection, queries, pacing, signal hints and checks. |
+| `tuner_probe.rs` | `probe_tuner`, with its own telnet connection. |
+| `http.rs`, `http/tls.rs`, `pacer.rs`, `priority.rs` | `HttpClient`, the spacing of requests, and commands before reads. |
+| `channels.rs` | Keeps the `State` and publishes each `Change`. |
+| `command.rs` | Commands as text, for telnet and for HTTP. |
+| `zone_control.rs`, `sound_control.rs`, `device_control.rs`, `tone_control.rs`, `tuner_control.rs`, `video_control.rs`, `audyssey.rs`, `dirac.rs` | The controls with the typed setters. |
+| `status.rs` | Tells if a setting can be changed now. |
+| `details.rs` | What happened to each page of a web interface read. |
+| `ids.rs` | Tells if two receivers are the same one. |
+| `discovery.rs`, `discovery/mdns.rs` | The receiver search. |
+| `heos_link.rs` | The HEOS connection of an `Avr`. |
+| `error.rs`, `log.rs` | Errors and log spans. |
+
+The other crates:
+
+| Crate | Files | Job |
+|---|---|---|
+| `denon-marantz-proto` | `telnet/` | Telnet lines: decoder, events, commands, queries and the query groups. |
+| | `appcommand/`, `status_page.rs` | The HTTP requests and answers for the state. |
+| | `device_info.rs`, `device_description.rs`, `capabilities.rs`, `spec.rs` | What a receiver is and what it offers. |
+| | `state.rs` | `State` and its `apply_*` functions. |
+| | the other files | Most hold one kind of value or one web interface page. Some are small helpers. |
+| `denon-marantz-discovery` | `ssdp.rs`, `mdns.rs` | SSDP search requests and answers, and the mDNS service records. |
+| `denon-marantz-heos` | `client.rs`, `worker.rs`, `state.rs` | `Heos`, its background task and the state of the players. |
+| `denon-marantz-heos-proto` | `command.rs`, `response.rs`, `event.rs`, `decoder.rs` | HEOS commands, answers and events. |
+| `denon-marantz-shared` | `tcp.rs`, `task.rs`, `host.rs`, `time.rs` | Helpers of the two IO crates. |
 
 ## Internals
 
@@ -187,8 +240,10 @@ by the start task (`HeosRetry`). During each wait, `Avr::heos_connect` and
 
 For telnet, the worker keeps the wait over connections: a connection shorter
 than `TelnetConfig::stable_after` makes the next wait twice the wait before
-it, and a longer one starts again at `reconnect_min`. The first connection of
-a task had no wait before it, so the wait after it starts at `reconnect_min`.
+it, and a longer one starts again at `reconnect_min`. The default of
+`stable_after` is zero, so every connection counts as long enough. The first
+connection of a task had no wait before it, so the wait after it starts at
+`reconnect_min`.
 `Avr::telnet_connect` and `Avr::start` end a telnet wait through a `Notify`
 that the worker listens to only while it waits, never sooner than
 `reconnect_min` after the loss or the last try. A call during a try is kept

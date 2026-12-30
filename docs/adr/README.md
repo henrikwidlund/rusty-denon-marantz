@@ -51,7 +51,7 @@ and reviews them here. The design step of each change and its `adr` step follow 
 | [0019](0019-a-typed-public-api.md) | The public API is typed: no raw strings for receiver values, unknown names kept, configs start from `Default` | Accepted |
 | [0020](0020-low-allocations-with-maintained-parsers.md) | Low allocations, not zero: maintained parsers, no own parser for XML or HTTP | Accepted |
 | [0021](0021-the-caller-stores-values-between-runs.md) | The caller stores what it learned about a receiver between runs; the library writes no files | Accepted |
-| [0022](0022-receiver-faults-need-evidence-public-reports-included.md) | A receiver fault gets a work-around only with evidence, public reports included | Accepted |
+| [0022](0022-receiver-faults-need-evidence-public-reports-included.md) | A receiver fault gets a work-around only with evidence, public reports included | Accepted, supersedes part of ADR-0013 |
 | [0023](0023-releases-come-from-tags.md) | Releases come from tags on `main`; the changelog is part of each release | Accepted |
 | [0024](0024-ci-jobs-and-test-waits-have-time-limits.md) | CI jobs and test waits have time limits | Accepted |
 | [0025](0025-logs-use-spans-and-hide-personal-data.md) | Logs use a span per receiver and leave out personal data without `sensitive-logs` | Accepted |

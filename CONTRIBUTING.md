@@ -23,7 +23,8 @@ Please do:
 
 - **DO** follow the style of the file you change, even if it differs from the
   general guidelines.
-- **DO** run `tools/fmt-comments.sh` (needs nightly rustfmt, see the README)
+- **DO** run `tools/fmt-comments.sh` (needs nightly rustfmt of a fixed date,
+  see the [README](README.md#development), also for the pre-commit hook)
   and `cargo clippy` before you push.
 - **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for
   TCP connections. `clippy.toml` blocks the direct connect, write, flush and
@@ -69,7 +70,10 @@ why they are needed.
 4. Make your changes on the branch.
     - For a change that is not trivial, plan it as an OpenSpec change first,
       see [docs/workflow.md](docs/workflow.md).
-    - If you work with a coding agent, it follows [AGENTS.md](AGENTS.md).
+    - Read the "Always" and "Never" lists in [AGENTS.md](AGENTS.md). They
+      hold for every contributor, for example the volume limit on a real
+      receiver, and no IP addresses or device names in a committed file.
+      A coding agent follows the whole file.
 5. Add tests for your change, if applicable.
     - In a test that waits for something that must come, use `wait_until`
       and `WAIT_LIMIT` from
@@ -143,7 +147,9 @@ why they are needed.
 
 ## Fuzzing
 
-The fuzz targets for the parsers are in `fuzz/fuzz_targets`. `fuzz/` is its
+The fuzz targets for the parsers are in `fuzz/fuzz_targets`. `checks.rs` and
+`chunks.rs` in that folder are not targets: they hold code that several
+targets share. `fuzz/` is its
 own workspace with its own `Cargo.lock`. `cargo update` in the repository root
 does not update `fuzz/Cargo.lock`. Use `scripts/update-locks.sh` to update
 both files. Each lock file gets only the crates it has, for example
@@ -164,7 +170,7 @@ above the telnet line limit. It also runs most other targets a second time
 with seed inputs, because a run with no inputs does not reach the checks for
 parsed values. `scripts/fuzz-seeds.sh` writes the seed inputs into
 `fuzz/corpus`, also for a local run. Its comment at the top gives the input
-layout of each target.
+layout of the targets that need a special one.
 
 If you add a check to a target, prove that the seed inputs reach it:
 
