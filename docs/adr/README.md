@@ -41,8 +41,8 @@ and reviews them here. The design step of each change and its `adr` step follow 
 | [0009](0009-signal-changes-are-found-by-hints-and-checks.md) | Signal changes that the receiver does not push are found by hints and a 5 s check, inside the library | Accepted |
 | [0010](0010-deviceinfo-and-the-spec-generation-decide-what-a-receiver-offers.md) | `Deviceinfo.xml` and the spec generation decide what a receiver offers | Accepted |
 | [0011](0011-absent-values-need-proof-and-the-caller-stores-them.md) | A value is marked absent only after proven silence, and the caller stores the set | Accepted |
-| [0012](0012-only-proven-commands-and-read-only-probes.md) | Only commands and queries with proof are sent; probes send only read queries | Accepted |
-| [0013](0013-no-work-around-without-proof-of-a-receiver-fault.md) | A receiver fault gets a work-around only with proof from a real receiver | Accepted; the proof rule and, for a report-only fault (ADR 0022), the consequences that need a log or a capture superseded by [0022](0022-receiver-faults-need-evidence-public-reports-included.md) |
+| [0012](0012-only-proven-commands-and-read-only-probes.md) | Only commands and queries with proof are sent; probes send only read queries | Accepted; the place for the untested texts (the README) superseded by [0027](0027-the-readme-is-for-users-device-notes-have-their-own-file.md) |
+| [0013](0013-no-work-around-without-proof-of-a-receiver-fault.md) | A receiver fault gets a work-around only with proof from a real receiver | Accepted; the proof rule and, for a report-only fault (ADR 0022), the consequences that need a log or a capture superseded by [0022](0022-receiver-faults-need-evidence-public-reports-included.md); the place for untested parts and suspected faults (the README) superseded by [0027](0027-the-readme-is-for-users-device-notes-have-their-own-file.md) |
 | [0014](0014-commands-the-receiver-would-ignore-are-refused.md) | A command that the receiver would ignore is refused when the state shows why | Accepted |
 | [0015](0015-setters-return-when-the-line-is-written.md) | Setters return when the command is written; they do not wait for an answer | Accepted |
 | [0016](0016-all-tcp-goes-through-one-timed-helper.md) | Telnet and HEOS TCP connects, writes and closes go through one helper with time limits, and a stop closes gracefully | Accepted |
@@ -56,3 +56,4 @@ and reviews them here. The design step of each change and its `adr` step follow 
 | [0024](0024-ci-jobs-and-test-waits-have-time-limits.md) | CI jobs and test waits have time limits | Accepted |
 | [0025](0025-logs-use-spans-and-hide-personal-data.md) | Logs use a span per receiver and leave out personal data without `sensitive-logs` | Accepted |
 | [0026](0026-fuzz-targets-run-a-second-time-with-seed-inputs.md) | Fuzz targets run a second time with seed inputs from a script | Accepted |
+| [0027](0027-the-readme-is-for-users-device-notes-have-their-own-file.md) | The README is for users; the device notes have their own file | Accepted, supersedes part of ADR-0012 and ADR-0013 |

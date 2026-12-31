@@ -35,9 +35,10 @@ Please do:
 - **DO** update the docs in the same commit when a change makes them wrong or
   adds something that belongs in them: rustdoc,
   `crates/denon-marantz/README.md`, the READMEs of the other crates,
-  `docs/ARCHITECTURE.md` and each other doc that the change makes wrong (for
-  example this file when a check changes). ADRs and `openspec/specs/` have
-  their own rules ([docs/workflow.md](docs/workflow.md)).
+  `docs/ARCHITECTURE.md`, `docs/device-notes.md` and each other doc that the
+  change makes wrong (for example this file when a check changes). ADRs and
+  `openspec/specs/` have their own rules
+  ([docs/workflow.md](docs/workflow.md)).
 - **DO** treat examples and scripts for device tests, and other scripts, as
   test tools, not production code: they get no edge-case hardening and no
   review rounds of their own. Tests, fake receivers, fake HEOS devices and
@@ -77,6 +78,8 @@ why they are needed.
     - Read the "Always" and "Never" lists in [AGENTS.md](AGENTS.md). They
       hold for every contributor, for example the volume limit on a real
       receiver, and no IP addresses or device names in a committed file.
+      The "Ask First" rule on device tests is for coding agents: you may test
+      with your own receiver without asking.
       A coding agent follows the whole file.
 5. Add tests for your change, if applicable.
     - In a test that waits for something that must come, use `wait_until`
