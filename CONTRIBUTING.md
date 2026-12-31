@@ -268,7 +268,8 @@ one change into many small commits.
 ## PR Feedback
 
 Maintainers and community members review PRs. Community feedback is valued. At
-least one maintainer reviews every PR before merge.
+least one maintainer reviews every PR before merge. The "Reviews" list in
+[AGENTS.md](AGENTS.md#reviews) says what a review of Rust code checks.
 
 Be clear and explicit in your feedback. Be patient with people who do not
 understand your approach at first.
