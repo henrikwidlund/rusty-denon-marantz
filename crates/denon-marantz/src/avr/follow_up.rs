@@ -39,6 +39,12 @@ use crate::telnet::{Telnet, TelnetStatus};
 /// volume command. The wait also ends when a late value is due; the values
 /// of the commands are read with it.
 ///
+/// The requests of a read wait while a command over HTTP waits or runs, see
+/// [`Avr::http_send`](crate::Avr::http_send). This wait has no time limit
+/// and is not part of `longest_wait`. So a read runs in the gap between two
+/// commands. No read runs while each new command is sent before the command
+/// before it has ended.
+///
 /// The receiver shows a new power state, source or sound mode late in its
 /// answers, up to a few seconds. So these are read again every `retry_every`,
 /// until a read shows a change, but not more than `retries` times after the
