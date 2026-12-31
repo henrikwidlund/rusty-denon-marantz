@@ -53,9 +53,10 @@ diff?". If yes, write a change.
 ## The living specs
 
 [`openspec/specs/`](../openspec/specs) describes what the library _does_, one capability per
-folder. Do not edit it by hand. It changes when a change is archived. A change that alters
-released behavior has a `MODIFIED` delta for the capability, so a reviewer sees the new behavior
-next to the code.
+folder. Do not edit it by hand, except the `## Purpose` of a spec (see the `specs` instruction
+in [the schema](../openspec/schemas/spec-driven-with-adr/schema.yaml)). The rest changes when a
+change is archived. A change that alters released behavior has a `MODIFIED` delta for the
+capability, so a reviewer sees the new behavior next to the code.
 
 ## Applying a change
 
@@ -109,6 +110,17 @@ accepted ADR is not changed. To change a decision, write a _new_ ADR whose `Supe
 names the old one. The design and `adr` steps of the schema follow those links to find the
 decisions that are in force (still valid). When the field names only some parts of the old ADR,
 the rest of it stays in force ([docs/adr/README.md](adr/README.md)).
+
+## Reviews of ADRs, docs and specs
+
+A review of prose can go on for many rounds and find only wording points. This rule stops that.
+When two review rounds in a row find only wording points, a later round blocks only on:
+
+- real errors,
+- text that is easy to misread,
+- gaps that could cause problems later.
+
+List pure wording points. Do not start a new round for them.
 
 ## Tooling
 

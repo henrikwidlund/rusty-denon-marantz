@@ -151,6 +151,108 @@ The other crates:
 | `denon-marantz-heos-proto` | `command.rs`, `response.rs`, `event.rs`, `decoder.rs` | HEOS commands, answers and events. |
 | `denon-marantz-shared` | `tcp.rs`, `task.rs`, `host.rs`, `time.rs` | Helpers of the two IO crates. |
 
+## Tasks
+
+- Telnet has one background task (`telnet.rs`). It owns the socket and
+  connects again after a loss
+  ([ADR 0017](adr/0017-connections-come-back-by-themselves.md)).
+- `Avr::start` starts one task that does the background reads of the start
+  (`avr/start.rs`). `Started` holds its handle. Dropping `Started` does not
+  stop the task; `Started::stop` does
+  ([ADR 0006](adr/0006-start-returns-after-one-http-read.md)).
+- One task reads the values that a command over HTTP changed
+  (`avr/follow_up.rs`).
+- A `Heos` client has one background task (`client.rs` and `worker.rs` of
+  `denon-marantz-heos`). It owns the command connection and the event
+  connection.
+- `HeosLink` starts one task that watches the player of an open `Heos`
+  client. For the start it opens HEOS in one more task, which also does the
+  tries after a failed connect (`heos_link.rs`,
+  [ADR 0018](adr/0018-heos-is-an-optional-part-opened-in-the-background.md)).
+- A receiver search runs its SSDP searches and its description reads as
+  tasks of a `JoinSet`. They end with the call. A search with mDNS
+  (`discover_mdns`, `discover_all`) also starts the browsing thread of
+  `mdns-sd`, which stops when the call ends.
+
+## TCP
+
+Every TCP connect and write of telnet and HEOS, and every close of a stop,
+goes through three functions in
+`crates/denon-marantz-shared/src/tcp.rs`. `clippy.toml` blocks the direct
+calls. HTTP keeps the connector of hyper. See
+[ADR 0016](adr/0016-all-tcp-goes-through-one-timed-helper.md).
+
+| Function | What it does |
+|---|---|
+| `tcp::connect` | Connects with a time limit, turns off Nagle's algorithm and turns on keepalive. |
+| `tcp::write_all` | Writes and flushes with a time limit. |
+| `tcp::close` | Shuts down the write side, then reads until the receiver closes its side, for at most `CLOSE_LIMIT` (1 s). |
+
+Keepalive finds a receiver that is gone without closing the connection, for
+example after a power loss.
+
+| Setting | Value | Where |
+|---|---|---|
+| Idle time before the first keepalive probe (`KEEPALIVE_TIME`) | 10 s | All systems |
+| Time between probes | 5 s | The systems that `with_probes` lists. Other systems keep their own values. |
+| Probes without an answer before the connection fails | 3 | The same systems |
+| Time that sent data can wait for an acknowledgement (`USER_TIMEOUT`) | 25 s | Linux and Android only |
+
+Options that the system refuses are skipped.
+
+## Limits
+
+This table has the sizes and counts of the connections and the searches. The
+parsers bound their lists in their own files. The time limits are in the
+configs (`TelnetConfig`, `HttpConfig`, `HeosConfig`) and in [TCP](#tcp).
+
+| Limit | Constant | Value | File |
+|---|---|---|---|
+| One telnet line from the receiver | `MAX_LINE` | 8192 bytes | `crates/denon-marantz-proto/src/telnet/decoder.rs` |
+| One telnet command | `MAX_LINE_LEN` | 135 bytes | `crates/denon-marantz-proto/src/telnet/command.rs` |
+| Telnet lines from callers that wait to be sent | `MAX_QUEUED` | 256 | `crates/denon-marantz/src/telnet.rs` |
+| Requests that wait for the telnet task | `REQUEST_CAPACITY` | 64 | `crates/denon-marantz/src/telnet.rs` |
+| Telnet events for a slow subscriber | `EVENT_CAPACITY` | 256 | `crates/denon-marantz/src/telnet.rs` |
+| Changes for a slow subscriber | `CHANGE_CAPACITY` | 256 | `crates/denon-marantz/src/channels.rs` |
+| HEOS changes of an `Avr` for a slow subscriber | `CHANGE_CAPACITY` | 256 | `crates/denon-marantz/src/heos_link.rs` |
+| One HTTP answer | `HttpConfig::max_response_bytes` | 4 MiB by default, 256 KiB for the web interface and the device description | `crates/denon-marantz/src/http.rs` |
+| One SSDP datagram | `DATAGRAM_BYTES` | 4096 bytes | `crates/denon-marantz/src/discovery.rs` |
+| SSDP answers that wait to be read | `ANSWER_QUEUE` | 32 | `crates/denon-marantz/src/discovery.rs` |
+| Locations of one search whose description is read | `MAX_LOCATIONS` | 64 | `crates/denon-marantz/src/discovery.rs` |
+| Services and addresses of one mDNS search that are used | `MAX_SERVICES` | 64 | `crates/denon-marantz/src/discovery/mdns.rs` |
+| One HEOS line | `MAX_LINE` | 256 KiB | `crates/denon-marantz-heos-proto/src/decoder.rs` |
+| HEOS jobs that wait to be sent | `MAX_QUEUED` | 256 | `crates/denon-marantz-heos/src/worker.rs` |
+| Requests that wait for the HEOS task | `REQUEST_CAPACITY` | 64 | `crates/denon-marantz-heos/src/client.rs` |
+| HEOS changes and events for a slow subscriber | `CHANGE_CAPACITY`, `EVENT_CAPACITY` | 256 each | `crates/denon-marantz-heos/src/state.rs` |
+
+- A telnet or HEOS line above its limit is dropped.
+- A telnet command above `MAX_LINE_LEN` gets `Error::InvalidCommandText` of
+  `denon-marantz-proto`. Nothing is sent.
+- A telnet line or a HEOS command beyond `MAX_QUEUED` gets `Error::QueueFull`.
+- A request beyond `REQUEST_CAPACITY` makes the caller wait.
+- A location or a service beyond its limit is skipped.
+- A larger SSDP datagram is not read whole.
+- While `ANSWER_QUEUE` answers wait, the search reads no more datagrams
+  until one is taken.
+- A larger HTTP answer gives `Error::ResponseTooLarge`.
+- A slow subscriber loses the oldest changes or events.
+
+## Tests and tools
+
+- The integration tests are in the `tests` folder of the crates that have
+  one. The fake receivers are in `crates/denon-marantz/tests/common`, the
+  fake HEOS device in `crates/denon-marantz-heos/tests/common`. The HEOS
+  folder also has the helpers that both IO crates use (`wait.rs`, `local.rs`,
+  `tasks.rs`, `closes.rs`, `logs.rs`).
+- The allocation tests are `tests/allocations.rs` of the two `*-proto`
+  crates.
+- The fuzz targets are in `fuzz/fuzz_targets`
+  ([ADR 0026](adr/0026-fuzz-targets-run-a-second-time-with-seed-inputs.md)).
+- The benchmarks are in `benches` of the two `*-proto` crates.
+- The examples are in `examples` of `denon-marantz` and `denon-marantz-heos`.
+  They are test tools, not production code.
+- [CONTRIBUTING.md](../CONTRIBUTING.md) has the rules and the commands.
+
 ## Internals
 
 The README gives a short form of these parts:

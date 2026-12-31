@@ -22,6 +22,7 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 
 - Keep changes small, focused, and traceable to a single feature, bug, or explicit request.
 - Match the existing code style and follow Rust best practices.
+- Use modern language features that `rust-version` in `Cargo.toml` allows.
 - Keep performance high and allocations low. A change on a hot path keeps its allocation test
   passing (`allocations.rs`).
 - Bound every queue, buffer and wait. Use `denon_marantz_shared::tcp` (`connect`, `write_all`,
@@ -35,8 +36,14 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 - Treat examples and scripts as test tools, not production code: they get no edge-case
   hardening and no review rounds of their own. Tests, fake receivers, fake HEOS devices and fuzz
   targets are reviewed like library code.
-- Run the checks CI runs (CONTRIBUTING.md) before opening a pull request.
+- Run the checks CI runs ([CONTRIBUTING.md](CONTRIBUTING.md#checks-before-a-pull-request)) before
+  opening a pull request.
 - Add a CHANGELOG.md entry for each change that users notice, in the same commit.
+- Update the docs in the same commit when a change makes them wrong or adds something that
+  belongs in them: rustdoc, `crates/denon-marantz/README.md`, the READMEs of the other crates,
+  `docs/ARCHITECTURE.md` and each other doc that the change makes wrong (for example
+  `CONTRIBUTING.md` when a check changes). ADRs and `openspec/specs/` have their own rules
+  ([docs/workflow.md](docs/workflow.md)).
 - If a change affects how the library talks to the device, test it with a real receiver. The pull
   request names the receiver model and firmware version (CONTRIBUTING.md). A fix for a
   report-only receiver fault follows
@@ -44,8 +51,17 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 - Send only commands with proof (a protocol spec, a capture, or a confirmed command list), and
   probe only with read-only queries
   ([ADR 0012](docs/adr/0012-only-proven-commands-and-read-only-probes.md)).
-- Write code, comments and docs in short, simple American English. Comments describe the code as
-  it is; they never refer to chats or to earlier versions of the code.
+- Write code, comments, docs, issues, pull request texts and reviews in short, simple American
+  English. Comments describe the code as it is; they never refer to chats or to earlier versions
+  of the code.
+- In issues, pull request texts and reviews, start each point with what goes wrong and why, then
+  the ask. On GitHub, write each paragraph as one line; do not wrap at a fixed width.
+- Make one commit per logical change. [Commit Messages](CONTRIBUTING.md#commit-messages) has the
+  form of the message.
+- A pull request says so when AI was used to write the change. Whether a commit message says so
+  is the choice of the developer.
+- When the work is done, delete what you made for it: scratch clones, temporary probe files,
+  helper scripts, temporary target folders, finished worktrees. Delete only what you made.
 
 ### Ask First
 
@@ -71,6 +87,36 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 - Edit an accepted ADR; supersede it with a new one instead.
 - Put a link to a session of a coding agent, or the id of one, into a commit message, a pull
   request or a comment.
+
+### Reviews
+
+- Review Rust code for: bugs, inconsistencies (docs and comments against code, parallel code
+  paths), edge cases, whether fuzzing is needed or a fuzz target needs an update, APIs that are
+  hard to use, performance and allocations. Read the full diff, tests included. Report each point,
+  also a point with no findings. This covers library code, tests, fake receivers, fake HEOS
+  devices and fuzz targets; examples and scripts get no review rounds (see Always).
+- Get a review before you offer a commit. After each fix round, get a full review again, until a
+  full review finds nothing new. Each review is done by a reviewer who did not write the change.
+- A reviewer changes no file and runs no build or test. It checks each finding against the spec
+  and the code before reporting it. When the same kind of finding comes again, find and fix its
+  cause.
+- Reviews of ADRs, docs and specs have a
+  [stop rule](docs/workflow.md#reviews-of-adrs-docs-and-specs).
+
+### Checks
+
+- Do not run cargo build, test or clippy while code is still being edited. During review rounds,
+  run only the checks for what changed. Run the full check set
+  ([CONTRIBUTING.md](CONTRIBUTING.md#checks-before-a-pull-request)) once, after a full review
+  finds nothing new. A failure there starts one more fix round.
+- Build with the dev profile. Use a release build only when the result depends on it. Run the
+  touched tests in one call per crate.
+- A change that only touches comments or docs needs no build or test run. Exceptions: code blocks
+  in doc comments and in `crates/denon-marantz/README.md` are doctests, `cargo doc` checks the
+  links in doc comments, and `tools/fmt-comments.sh --check` checks the wrap of comments. A
+  change to a file with an OpenSpec CLI command still needs `python3 tools/openspec-version.py`,
+  and a change under `openspec/` still needs the OpenSpec validate commands.
+- A git worktree uses the target folder of the main checkout (`CARGO_TARGET_DIR`).
 
 ---
 
@@ -108,6 +154,8 @@ artifact.
 - State your assumptions. If uncertain, ask.
 - If there are several readings of a request, present them; do not pick one silently.
 - If a simpler approach exists, say so and propose it.
+- Check a claim before you state it or act on it, also a claim from another agent, a README or a
+  doc. Until then, mark it as "not checked" and name its source.
 
 ### Simplicity First
 
@@ -122,3 +170,4 @@ artifact.
 - Never remove a comment unless what it says is resolved.
 - Remove imports, variables, or functions that **your** changes made unused. Mention other unused
   code in the pull request; do not delete it unless asked.
+- Report a problem that you find outside the request; do not fix it unless asked.

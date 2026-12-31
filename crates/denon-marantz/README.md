@@ -430,6 +430,38 @@ The `update_*` calls that read pages say what happened to each page. A page
 that the receiver does not have or refuses is not an error. A receiver that
 cannot be reached is an error, see `Error::is_unreachable`.
 
+`Error` has checks that tell what to do next:
+
+- `Error::is_transient`: another try can work. The receiver could not be
+  reached, telnet is not open now, or too many lines wait.
+- `Error::is_unreachable`: the receiver did not answer in time
+  (`is_timeout`) or the connection failed (`is_network`). Try again later.
+- `Error::is_not_connected`: telnet is not open, so nothing was sent. After
+  a lost connection the library opens it again by itself. If telnet was never
+  opened or the program closed it, call `Avr::telnet_connect`.
+- `Error::is_not_sent`: the request surely did not reach the receiver.
+  Sending it again cannot run a command twice.
+- `Error::is_invalid_input`: the value cannot be sent, for example a number
+  out of range. Nothing was sent. Fix the value.
+- `Error::is_invalid_config`: a setting is not valid. Fix the config.
+- `Error::is_blocked`: the state of the receiver does not allow the call,
+  for example tone control while a Dirac filter blocks it. Nothing was sent.
+  The error names the reason. Change the other setting, or turn on the main
+  zone, first.
+- `Error::is_state_unknown`: the call needs a value that the state does not
+  have yet, for example the value of a toggle. Try again after the receiver
+  reports it.
+- `Error::is_unsupported`: this receiver or zone does not have the function,
+  or the call is a query, which works only over telnet. Another try the same
+  way gives the same error.
+- `Error::is_not_possible`: the HEOS item that plays does not allow the
+  command, for example a pause of a station.
+- `Error::is_rejected`: the receiver answered that it did not do the
+  request: an HTTP error status (`is_status`, with `is_forbidden` for 403),
+  or a HEOS command that failed.
+- `Error::is_invalid_response`: the receiver answered, but the answer could
+  not be used, or a TLS error came before the answer.
+
 ## Without telnet
 
 The setters work over HTTP too. `avr.send(..)` and the controls use telnet while
@@ -661,6 +693,10 @@ The `denon-marantz-heos` crate does the same with `denon_marantz_heos::proto`.
 
 Minimum supported Rust version: 1.100.
 
+Client platforms: Linux, macOS and Windows, on x64 and arm64. CI builds and
+tests on Linux and Windows; macOS is not tested in CI. The `https` feature
+builds C code.
+
 ## Examples
 
 Run them from the repository root. Replace the address with the one of your
@@ -883,6 +919,10 @@ have not run on a receiver:
   zero, each such short connection makes the next wait longer.
 - A Dirac ART filter locks the channel levels, the dial page (HTTP status 500)
   and the crossovers.
+- After the subwoofers were turned off, a Denon AVC-A10H reported all Dirac
+  Live filter slots as empty and ignored a filter selection until it was
+  powered off and on. `denon_marantz_proto::telnet::changes_speaker_setting`
+  tells which commands change a speaker setting.
 - The library only reads from the web interface. It never writes to it.
 
 ## Details
@@ -1256,19 +1296,10 @@ checks it before each commit, once it is turned on with
 ```sh
 rustup toolchain install "$(tools/fmt-comments.sh --toolchain)" --profile minimal --component rustfmt
 git config core.hooksPath .githooks # optional: turns the pre-commit hook on
-export RUSTFLAGS="-D warnings"
-cargo fmt --all --check
-tools/fmt-comments.sh --check
-cargo clippy --locked --workspace --all-targets --all-features
-cargo test --locked --workspace --all-features
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
-cargo deny --locked check
-cargo audit
 ```
 
-[CONTRIBUTING.md][workflow] has the full list of
-checks to run before a PR, with the checks for each feature set and for the
-fuzz crate.
+[CONTRIBUTING.md][checks] has the full list of checks to run before a PR,
+with the checks for each feature set and for the fuzz crate.
 
 Fuzz targets for the parsers are in `fuzz/`. Benchmarks use `criterion`.
 
@@ -1295,5 +1326,5 @@ MIT ([LICENSE][license]).
 [contributing]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/CONTRIBUTING.md
 [security]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/SECURITY.md
 [architecture]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/docs/ARCHITECTURE.md
-[workflow]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/CONTRIBUTING.md#suggested-workflow
+[checks]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/CONTRIBUTING.md#checks-before-a-pull-request
 [license]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/LICENSE

@@ -32,6 +32,12 @@ Please do:
 - **DO** keep discussions focused. For a new topic, open a new issue.
 - **DO** add a `CHANGELOG.md` entry for each change that users notice, in the
   same commit.
+- **DO** update the docs in the same commit when a change makes them wrong or
+  adds something that belongs in them: rustdoc,
+  `crates/denon-marantz/README.md`, the READMEs of the other crates,
+  `docs/ARCHITECTURE.md` and each other doc that the change makes wrong (for
+  example this file when a check changes). ADRs and `openspec/specs/` have
+  their own rules ([docs/workflow.md](docs/workflow.md)).
 - **DO** treat examples and scripts for device tests, and other scripts, as
   test tools, not production code: they get no edge-case hardening and no
   review rounds of their own. Tests, fake receivers, fake HEOS devices and
@@ -86,70 +92,79 @@ why they are needed.
       `TaskPanics::check` when it is dropped, so that a panic in a task of
       the fake fails the test.
     - If you change a parser, see [Fuzzing](#fuzzing).
-6. Run these checks. All must pass.
-    ```
-    export RUSTFLAGS="-D warnings"
-    cargo fmt --all --check
-    tools/fmt-comments.sh --check
-    cargo clippy --locked --workspace --all-targets --all-features
-    cargo clippy --locked -p denon-marantz-heos --all-targets
-    cargo test --locked --workspace --all-features --no-fail-fast
-    cargo test --locked -p denon-marantz --lib https
-    cargo test --locked -p denon-marantz --test avr https
-    cargo test --locked -p denon-marantz --test telnet logs_hide
-    cargo test --locked -p denon-marantz-heos --test client logs_hide
-    RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
-    msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
-    cargo +"$msrv" check --locked --workspace --all-targets --all-features
-    cargo deny --locked check
-    cargo deny --locked --manifest-path fuzz/Cargo.toml check
-    cargo audit
-    cargo audit --file fuzz/Cargo.lock
-    for f in "" telnet http https discovery mdns telnet,http serde http,serde heos telnet,heos; do
-      cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
-      cargo check --locked -p denon-marantz --no-default-features --features "$f"
-      cargo test --locked -p denon-marantz --no-default-features --features "$f" --doc
-      RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features "$f"
-    done
-    cargo fmt --manifest-path fuzz/Cargo.toml --check
-    cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets
-    OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive
-    OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive
-    OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 schema validate spec-driven-with-adr
-    python3 tools/openspec-version.py
-    ```
-    - The four `cargo test` lines with `https` and `logs_hide` run the tests
-      and checks that apply only without the `https` or `sensitive-logs`
-      feature. Each line must run at least one test.
-    - The `cargo +"$msrv"` line checks the minimum Rust version. The line
-      before it reads the version from `rust-version` in the root
-      `Cargo.toml`. Install the toolchain with
-      `rustup toolchain install "$msrv"`.
-    - `cargo deny` and `cargo audit` need
-      `cargo install cargo-deny cargo-audit`.
-    - `tools/fmt-comments.sh` needs nightly rustfmt, see the
-      [README](crates/denon-marantz/README.md#development).
-    - The three `openspec` lines need Node.js 22.20 or newer, see
-      [openspec/README.md](openspec/README.md#working-on-it). The
-      `openspec-version.py` line needs Python 3.
-    - CI runs these checks too, and more: other systems, an embedded build,
-      the docs as docs.rs builds them with the nightly toolchain, a publish
-      dry run, coverage with at least 90 % of the lines, and a SonarQube scan
-      for PRs that do not come from a fork.
-    - Each job of `ci.yml` stops after 30 minutes (45 for coverage, 10 for
-      OpenSpec), so a test or a step that hangs fails. The fuzz run
-      (`fuzz.yml`) stops after 60 minutes.
-    - CI runs `cargo deny` and `cargo audit` when the dependencies change and
-      once a day.
+6. Run the [checks](#checks-before-a-pull-request). All must pass.
 7. Commit your changes.
     - Follow [Commit Messages](#commit-messages).
 8. Create a PR against the **main** branch.
     - Describe the issue or improvement, the type of change and linked issues.
+    - If AI was used to write the change, say so in the PR. Whether a commit
+      message says so is your choice.
     - Check that all CI checks pass. If CI fails, fix your changes or ask for
       help.
 9. Wait for feedback from the maintainers.
 10. When the maintainers approve and all checks pass, the PR is merged.
     - You can delete your branch after the merge.
+
+## Checks before a pull request
+
+Run these checks. All must pass. A change that only touches comments or docs
+needs fewer checks, see "Checks" in [AGENTS.md](AGENTS.md#checks).
+
+```
+export RUSTFLAGS="-D warnings"
+cargo fmt --all --check
+tools/fmt-comments.sh --check
+cargo clippy --locked --workspace --all-targets --all-features
+cargo clippy --locked -p denon-marantz-heos --all-targets
+cargo test --locked --workspace --all-features --no-fail-fast
+cargo test --locked -p denon-marantz --lib https
+cargo test --locked -p denon-marantz --test avr https
+cargo test --locked -p denon-marantz --test telnet logs_hide
+cargo test --locked -p denon-marantz-heos --test client logs_hide
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
+msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+cargo +"$msrv" check --locked --workspace --all-targets --all-features
+cargo deny --locked check
+cargo deny --locked --manifest-path fuzz/Cargo.toml check
+cargo audit
+cargo audit --file fuzz/Cargo.lock
+for f in "" telnet http https discovery mdns telnet,http serde http,serde heos telnet,heos; do
+  cargo clippy --locked -p denon-marantz --no-default-features --features "$f" --all-targets
+  cargo check --locked -p denon-marantz --no-default-features --features "$f"
+  cargo test --locked -p denon-marantz --no-default-features --features "$f" --doc
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked -p denon-marantz --no-deps --no-default-features --features "$f"
+done
+cargo fmt --manifest-path fuzz/Cargo.toml --check
+cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets
+OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --changes --strict --no-interactive
+OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 validate --specs --strict --no-interactive
+OPENSPEC_TELEMETRY=0 npx --yes --ignore-scripts @fission-ai/openspec@2.4.1 schema validate spec-driven-with-adr
+python3 tools/openspec-version.py
+```
+
+- The four `cargo test` lines with `https` and `logs_hide` run the tests
+  and checks that apply only without the `https` or `sensitive-logs`
+  feature. Each line must run at least one test.
+- The `cargo +"$msrv"` line checks the minimum Rust version. The line
+  before it reads the version from `rust-version` in the root
+  `Cargo.toml`. Install the toolchain with
+  `rustup toolchain install "$msrv"`.
+- `cargo deny` and `cargo audit` need
+  `cargo install cargo-deny cargo-audit`.
+- `tools/fmt-comments.sh` needs nightly rustfmt, see the
+  [README](crates/denon-marantz/README.md#development).
+- The three `openspec` lines need Node.js 22.20 or newer, see
+  [openspec/README.md](openspec/README.md#working-on-it). The
+  `openspec-version.py` line needs Python 3.
+- CI runs these checks too, and more: other systems, an embedded build,
+  the docs as docs.rs builds them with the nightly toolchain, a publish
+  dry run, coverage with at least 90 % of the lines, and a SonarQube scan
+  for PRs that do not come from a fork.
+- Each job of `ci.yml` stops after 30 minutes (45 for coverage, 10 for
+  OpenSpec), so a test or a step that hangs fails. The fuzz run
+  (`fuzz.yml`) stops after 60 minutes.
+- CI runs `cargo deny` and `cargo audit` when the dependencies change and
+  once a day.
 
 ## Lock files
 
@@ -200,11 +215,11 @@ If you change the input layout of a target, change its seed inputs in
 `scripts/fuzz-seeds.sh` and repeat the proof for one check of the target.
 
 A target that is not in the list of `scripts/fuzz-seeds.sh` has no seed
-inputs. For a new check in such a target, run the target for 60 seconds
-from an empty folder:
+inputs. For a new check in such a target, put the temporary `panic!` as in
+step 1 and run the target for 60 seconds from an empty folder:
 `cargo +nightly fuzz run <target> <empty folder> -- -max_total_time=60`.
 The run must fail at the `panic!`. If it passes, add the target and a seed
-input to the script.
+input to the script. Remove the `panic!` after.
 
 A new target is added to the list in `scripts/fuzz-seeds.sh` when it needs
 seed inputs. See
@@ -222,6 +237,10 @@ A device test script sends each action itself when a command can do it, and
 logs each command with its time. A person acts only where no command can do
 it, and only on a cue from the script, because a person cannot time an
 action to the second.
+
+Before a manual test run or a device test run, tell the person who runs it
+what to watch for and when. A longer manual run uses a guided script: the
+script shows one step at a time and waits for the person before it goes on.
 
 ## Commit Messages
 
@@ -260,6 +279,9 @@ Maintainers release all crates together, with one version.
    `[workspace.dependencies]`. Then update both lock files:
    `cargo update --workspace` and
    `cargo update --manifest-path fuzz/Cargo.toml -p denon-marantz-proto -p denon-marantz-discovery -p denon-marantz-heos-proto`.
+   If `rust-version` changed since the last release, check that the line
+   "Minimum supported Rust version" in the README of each crate has the new
+   value.
 2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`
    and add a new, empty `## [Unreleased]` section above it. At the end of the
    file, add the line `[X.Y.Z]: <repository>/releases/tag/vX.Y.Z` and point

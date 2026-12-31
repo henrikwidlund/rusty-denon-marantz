@@ -134,8 +134,12 @@ rules:
 operations:
   apply:
     guidance:
-      - Run the verification lines of the project context before marking a task done; report
+      - Run the checks for what a task changed before marking it done, and the verification
+        lines of the project context once before the pull request (AGENTS.md, "Checks"); report
         failures verbatim rather than summarizing them.
+      - When a task needs a test with a real receiver, ask the user before each run (AGENTS.md,
+        "Ask First"). Then run it within the rules of AGENTS.md ("Never", and the device test
+        script rule in "Always") and check the results before you mark the task done.
   archive:
     guidance:
       - Archive only after the implementing pull request has merged to `main`, and name the
