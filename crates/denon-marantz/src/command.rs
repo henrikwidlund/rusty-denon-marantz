@@ -53,6 +53,9 @@ pub(crate) fn http_path(line: &str) -> String {
 /// A set of [`Reads`], one bit for each.
 pub(crate) type ReadBits = u16;
 
+/// A [`ReadBits`] that several tasks change.
+pub(crate) type AtomicReadBits = std::sync::atomic::AtomicU16;
+
 /// What a command changes that the receiver reports over HTTP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reads {

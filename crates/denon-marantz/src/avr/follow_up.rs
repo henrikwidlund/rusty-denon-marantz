@@ -23,7 +23,7 @@ use super::{
     read_settings_request, read_status_pages,
 };
 use crate::channels::Channels;
-use crate::command::{ReadBits, Reads};
+use crate::command::{AtomicReadBits, ReadBits, Reads};
 use crate::error::{ConfigRule, Error};
 use crate::http::HttpClient;
 #[cfg(feature = "telnet")]
@@ -228,7 +228,34 @@ impl Request {
 /// Collects what commands over HTTP changed.
 #[derive(Debug)]
 pub(super) struct FollowUp {
-    wanted: mpsc::UnboundedSender<ReadBits>,
+    /// The kinds of values that the task has not taken yet. All commands
+    /// share this one value, so its size does not grow with their number.
+    wanted: Arc<AtomicReadBits>,
+    /// Wakes the task. It holds one wake at most, which is enough: the
+    /// values are in `wanted`.
+    wake: mpsc::Sender<()>,
+}
+
+/// The side of the task: takes what [`FollowUp::note`] collected.
+struct Queue {
+    wanted: Arc<AtomicReadBits>,
+    wake: mpsc::Receiver<()>,
+}
+
+impl Queue {
+    /// Waits for a command, and returns the kinds of values of all commands
+    /// since the last call. `None` when the [`FollowUp`] is dropped and
+    /// nothing is left to take.
+    async fn recv(&mut self) -> Option<ReadBits> {
+        loop {
+            self.wake.recv().await?;
+            let bits = self.wanted.swap(0, Ordering::SeqCst);
+            // The values of a wake can be taken with the wake before it.
+            if bits != 0 {
+                return Some(bits);
+            }
+        }
+    }
 }
 
 impl FollowUp {
@@ -308,17 +335,33 @@ impl FollowUp {
             }
             UpdateMethod::StatusPages => Vec::new(),
         };
-        let (wanted, queue) = mpsc::unbounded_channel();
+        let (follow_up, queue) = Self::channel();
         let span = reader.http.span().clone();
         tokio::spawn(run(config, reader, requests, queue).instrument(span));
-        Ok(Self { wanted })
+        Ok(follow_up)
+    }
+
+    /// A `FollowUp` and the queue that takes what it collects.
+    fn channel() -> (Self, Queue) {
+        let wanted = Arc::new(AtomicReadBits::new(0));
+        let (wake, woken) = mpsc::channel(1);
+        let queue = Queue {
+            wanted: Arc::clone(&wanted),
+            wake: woken,
+        };
+        (Self { wanted, wake }, queue)
     }
 
     /// Says that a command changed these kinds of values.
     pub(super) fn note(&self, reads: ReadBits) {
         if reads != 0 {
-            // There is an error if the task ended. Then nothing is read.
-            let _ = self.wanted.send(reads);
+            // `SeqCst`: the task must see these values when the wake below
+            // is refused.
+            self.wanted.fetch_or(reads, Ordering::SeqCst);
+            // There is an error if a wake already waits: that wake takes
+            // these values too. There is also an error if the task ended:
+            // then nothing is read.
+            let _ = self.wake.try_send(());
         }
     }
 }
@@ -411,12 +454,7 @@ impl Retries {
     }
 }
 
-async fn run(
-    config: FollowUpRead,
-    reader: Reader,
-    requests: Vec<Request>,
-    mut queue: mpsc::UnboundedReceiver<ReadBits>,
-) {
+async fn run(config: FollowUpRead, reader: Reader, requests: Vec<Request>, mut queue: Queue) {
     let mut retries = Retries::default();
     loop {
         let first = if let Some(at) = retries.next() {
@@ -665,6 +703,39 @@ mod tests {
                 Err(Error::InvalidConfig(ConfigRule::FollowUpZeroTime))
             ));
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn commands_before_a_read_are_merged_into_one_value() {
+        let (power, source, volume) =
+            (Reads::Power.bit(), Reads::Source.bit(), Reads::Volume.bit());
+        let (follow_up, mut queue) = FollowUp::channel();
+        for _ in 0..1000 {
+            follow_up.note(power);
+            follow_up.note(volume);
+            follow_up.note(0);
+        }
+        follow_up.note(source);
+        // The time is paused, so a wait that runs to its end costs no real
+        // time.
+        let wait = Duration::from_secs(3600);
+        let all = timeout(wait, queue.recv()).await;
+        assert_eq!(all, Ok(Some(power | volume | source)));
+        // Nothing is left of them.
+        assert!(timeout(wait, queue.recv()).await.is_err());
+        follow_up.note(volume);
+        assert_eq!(timeout(wait, queue.recv()).await, Ok(Some(volume)));
+        // A wake without values is skipped, and the queue ends with the
+        // `FollowUp`.
+        follow_up.wake.try_send(()).unwrap();
+        drop(follow_up);
+        assert_eq!(timeout(wait, queue.recv()).await, Ok(None));
+        // Values that wait when the `FollowUp` is dropped are still taken.
+        let (follow_up, mut queue) = FollowUp::channel();
+        follow_up.note(power);
+        drop(follow_up);
+        assert_eq!(timeout(wait, queue.recv()).await, Ok(Some(power)));
+        assert_eq!(timeout(wait, queue.recv()).await, Ok(None));
     }
 
     #[test]

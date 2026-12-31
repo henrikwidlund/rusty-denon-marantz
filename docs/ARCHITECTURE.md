@@ -215,6 +215,7 @@ configs (`TelnetConfig`, `HttpConfig`, `HeosConfig`) and in [TCP](#tcp).
 | Telnet events for a slow subscriber | `EVENT_CAPACITY` | 256 | `crates/denon-marantz/src/telnet.rs` |
 | Changes for a slow subscriber | `CHANGE_CAPACITY` | 256 | `crates/denon-marantz/src/channels.rs` |
 | HEOS changes of an `Avr` for a slow subscriber | `CHANGE_CAPACITY` | 256 | `crates/denon-marantz/src/heos_link.rs` |
+| Kinds of values that wait for a read after HTTP commands | none | one merged value | `crates/denon-marantz/src/avr/follow_up.rs` |
 | One HTTP answer | `HttpConfig::max_response_bytes` | 4 MiB by default, 256 KiB for the web interface and the device description | `crates/denon-marantz/src/http.rs` |
 | One SSDP datagram | `DATAGRAM_BYTES` | 4096 bytes | `crates/denon-marantz/src/discovery.rs` |
 | SSDP answers that wait to be read | `ANSWER_QUEUE` | 32 | `crates/denon-marantz/src/discovery.rs` |
@@ -234,6 +235,8 @@ configs (`TelnetConfig`, `HttpConfig`, `HeosConfig`) and in [TCP](#tcp).
 - A larger SSDP datagram is not read whole.
 - While `ANSWER_QUEUE` answers wait, the search reads no more datagrams
   until one is taken.
+- HTTP commands that come before a read are merged: the read has the values
+  of all of them.
 - A larger HTTP answer gives `Error::ResponseTooLarge`.
 - A slow subscriber loses the oldest changes or events.
 
