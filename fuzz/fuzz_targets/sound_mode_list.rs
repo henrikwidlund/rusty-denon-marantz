@@ -2,9 +2,10 @@
 //! and the group of each name, and for each line the entry as a reported mode and the
 //! group as a list name. Each name finds an entry with the same words. For each line,
 //! `entry_named` gives the first entry with the words of the line, and `entry_for` gives
-//! the same entry when there is one. The categories split the list, and case does not
-//! change the group of a list name or of a select code. A select code never gives the
-//! all zone stereo group.
+//! the same entry when there is one. `name_for` gives the name of that entry, and else a
+//! name that the list has, or a name only when no entry has the group of that name. The
+//! categories split the list, and case does not change the group of a list name or of a
+//! select code. A select code never gives the all zone stereo group.
 #![no_main]
 
 use denon_marantz_proto::telnet::Message;
@@ -48,6 +49,18 @@ fuzz_target!(|data: &[u8]| {
         let found = list.entry_for(line);
         if named.is_some() {
             assert_eq!(found, named, "{line:?}");
+        }
+        let name = list.name_for(line);
+        if let Some(entry) = named {
+            assert_eq!(name, Some(entry.name.as_str()), "{line:?}");
+        } else if let Some(name) = name {
+            let modes = list.as_slice();
+            let listed = modes.iter().any(|entry| entry.name == name);
+            let group = SoundModeGroup::from_list_name(name);
+            let in_group = modes
+                .iter()
+                .any(|entry| group.is_some() && entry.group() == group);
+            assert!(listed || !in_group, "{line:?} {name:?}");
         }
         if let Some(group) = SoundModeGroup::from_list_name(line) {
             let lower = line.to_ascii_lowercase();

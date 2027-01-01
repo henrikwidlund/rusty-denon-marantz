@@ -693,6 +693,8 @@ fn finding_the_entry_of_a_sound_mode_does_not_allocate() {
     assert_eq!(apply_lines(&mut state, &lines), list_changed);
     let list = &state.device().sound_modes;
     assert_eq!(list.as_slice().len(), 3);
+    let empty_state = State::new(false);
+    let empty = &empty_state.device().sound_modes;
     let mut found = None;
     assert_no_allocation("sound mode entries", || {
         let name = |raw| list.entry_for(raw).map(|entry| entry.name.as_str());
@@ -702,6 +704,8 @@ fn finding_the_entry_of_a_sound_mode_does_not_allocate() {
             list.as_slice()[1].code(),
             list.entry_named(black_box("multi ch stereo"))
                 .map(|entry| entry.name.as_str()),
+            list.name_for(black_box("MCH STEREO")),
+            empty.name_for(black_box("STEREO")),
         ));
     });
     let expected = (
@@ -709,6 +713,8 @@ fn finding_the_entry_of_a_sound_mode_does_not_allocate() {
         Some("Multi Ch Stereo"),
         Some("MULTI CH IN"),
         Some("Multi Ch Stereo"),
+        Some("Multi Ch Stereo"),
+        Some("Stereo"),
     );
     assert_eq!(found, Some(expected));
 }

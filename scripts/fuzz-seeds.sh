@@ -113,7 +113,8 @@ done < "$heos"
 } > "$corpus/heos_stream/more"
 printf '%s\r' 'OPSMLALL MOV011Stereo' 'OPSMLALL MOV020Multi Ch In' \
     'OPSMLALL MUS030Multi Ch Stereo' 'OPSMLALL END' 'Stereo' 'MULTI CH IN' \
-    'MCH STEREO' 'Dolby Surround' 'MOVIE' > "$corpus/sound_mode_list/list"
+    'MCH STEREO' 'Dolby Surround' 'MOVIE' 'PURE DIRECT' 'DOLBY ATMOS' \
+    > "$corpus/sound_mode_list/list"
 printf '%s\r' '' 'PWON' 'MV50' 'SIDVD' 'Z2ON' 'Z2CD' 'Z250' 'CVFL 50' 'CVC 51' \
     'CVSW 50' 'CVTTR 50' 'CVEND' 'SSLEVFL 505' 'SSLEV END' 'PSBAS 50' 'PSTRE 52' \
     'Z2PSBAS 50' 'PSCLV 50' 'PSSWL 495' 'PSSWL2 50' 'BTLEV 30' 'MSQUICK1' \

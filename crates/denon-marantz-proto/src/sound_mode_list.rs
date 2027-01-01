@@ -60,6 +60,24 @@ const LIST_NAMES: [(&str, SoundModeGroup); 23] = [
     ("Auto", SoundModeGroup::Auto),
 ];
 
+/// The list names for sound modes as the receiver reports them, for the time
+/// before the list arrives. Only pairs with proof: the list name was seen in an
+/// `OPSMLALL` answer, and the reported text in an `MS` event or a protocol spec.
+/// See [`SoundModeList::name_for`].
+const REPORTED_NAMES: [(&str, &str); 11] = [
+    ("STEREO", "Stereo"),
+    ("MULTI CH IN", "Multi Ch In"),
+    ("MCH STEREO", "Multi Ch Stereo"),
+    ("DIRECT", "Direct"),
+    ("PURE DIRECT", "Pure Direct"),
+    ("DOLBY ATMOS", "Dolby Atmos"),
+    ("VIDEO GAME", "Video Game"),
+    ("MATRIX", "Matrix"),
+    ("ROCK ARENA", "Rock Arena"),
+    ("JAZZ CLUB", "Jazz Club"),
+    ("MONO MOVIE", "Mono Movie"),
+];
+
 impl SoundModeGroup {
     /// The group whose code selects the mode with this name in the sound
     /// mode list of the receiver, for example [`Self::DolbyDigital`] for
@@ -159,6 +177,37 @@ impl SoundModeList {
         self.modes
             .iter()
             .find(|entry| words_eq_ignore_case(raw, &entry.name))
+    }
+
+    /// The list name for a sound mode as the receiver reports it in
+    /// [`ZoneState::sound_mode`](crate::ZoneState::sound_mode), for example
+    /// `Stereo` for `STEREO`. Also works before the list arrives.
+    ///
+    /// The name of [`Self::entry_named`] comes first. Otherwise the library
+    /// has a built-in name for some common modes, for example
+    /// `Multi Ch Stereo` for `MCH STEREO`. When the list has an entry with the
+    /// words of that name, the list spelling comes back. Otherwise that name
+    /// comes back when no entry of the list has its group (see
+    /// [`SoundModeGroup::from_list_name`]), for example while the list is
+    /// empty, or when the list is still the one of another input. When an
+    /// entry of the list has that group, the receiver writes the mode in
+    /// another way: `None`, and [`Self::entry_for`] finds that entry. `None`
+    /// for a mode that neither the list nor the library knows.
+    #[must_use]
+    pub fn name_for(&self, raw: &str) -> Option<&str> {
+        if let Some(entry) = self.entry_named(raw) {
+            return Some(&entry.name);
+        }
+        let &(_, name) = REPORTED_NAMES
+            .iter()
+            .find(|(reported, _)| words_eq_ignore_case(reported, raw))?;
+        if let Some(entry) = self.entry_named(name) {
+            return Some(&entry.name);
+        }
+        let Some(group) = SoundModeGroup::from_list_name(name) else {
+            return Some(name);
+        };
+        (!self.modes.iter().any(|entry| entry.group() == Some(group))).then_some(name)
     }
 
     /// Forgets the lines of a list that has not ended.
@@ -519,5 +568,101 @@ mod tests {
         let mut list = SoundModeList::default();
         feed(&mut list, &["SMLALL MOV011Something  New", "SMLALL END"]);
         assert_eq!(list.entry_for("SOMETHING NEW").unwrap().index, 11);
+    }
+
+    #[test]
+    fn each_reported_name_has_its_list_name_before_the_list_arrives() {
+        let list = SoundModeList::default();
+        for (reported, name) in REPORTED_NAMES {
+            assert_eq!(list.name_for(reported), Some(name), "{reported}");
+            assert_eq!(list.name_for(&reported.to_lowercase()), Some(name));
+        }
+        assert_eq!(list.name_for(" mch  stereo "), Some("Multi Ch Stereo"));
+    }
+
+    #[test]
+    fn the_list_spelling_wins() {
+        let mut list = SoundModeList::default();
+        feed(
+            &mut list,
+            &[
+                "SMLALL MOV011STEREO",
+                "SMLALL MOV030multi ch stereo",
+                "SMLALL END",
+            ],
+        );
+        assert_eq!(list.name_for("Stereo"), Some("STEREO"));
+        assert_eq!(list.name_for("MCH STEREO"), Some("multi ch stereo"));
+        assert_eq!(a10h_list().name_for("MCH STEREO"), Some("Multi Ch Stereo"));
+    }
+
+    #[test]
+    fn an_entry_of_the_group_in_other_words_gives_none() {
+        let mut list = SoundModeList::default();
+        feed(
+            &mut list,
+            &["SMLALL MOV030Multi Channel Stereo", "SMLALL END"],
+        );
+        assert_eq!(list.name_for("MCH STEREO"), None);
+        assert_eq!(
+            list.name_for("MULTI CHANNEL STEREO"),
+            Some("Multi Channel Stereo")
+        );
+        // No entry of the stereo group.
+        assert_eq!(list.name_for("STEREO"), Some("Stereo"));
+    }
+
+    #[test]
+    fn the_list_of_another_input_leaves_the_built_in_name() {
+        let mut list = SoundModeList::default();
+        feed(
+            &mut list,
+            &[
+                "SMLALL MOV011Stereo",
+                "SMLALL MOV021Dolby Atmos",
+                "SMLALL MOV030Multi Ch Stereo",
+                "SMLALL END",
+            ],
+        );
+        assert_eq!(list.name_for("MULTI CH IN"), Some("Multi Ch In"));
+        assert_eq!(list.name_for("PURE DIRECT"), Some("Pure Direct"));
+    }
+
+    #[test]
+    fn a_list_name_has_the_group_of_its_reported_mode() {
+        for (reported, name) in REPORTED_NAMES {
+            if let Some(group) = SoundModeGroup::from_list_name(name) {
+                assert_eq!(
+                    SoundModeGroup::from_raw(reported),
+                    Some(group),
+                    "{reported}"
+                );
+            }
+        }
+        // Dolby Atmos has no group of its own in the list names.
+        assert_eq!(SoundModeGroup::from_list_name("Dolby Atmos"), None);
+    }
+
+    #[test]
+    fn another_mode_of_the_same_group_leaves_the_built_in_name() {
+        let mut list = SoundModeList::default();
+        feed(
+            &mut list,
+            &[
+                "SMLALL MOV011Stereo",
+                "SMLALL MOV020Dolby Surround",
+                "SMLALL END",
+            ],
+        );
+        assert_eq!(list.name_for("DOLBY ATMOS"), Some("Dolby Atmos"));
+    }
+
+    #[test]
+    fn an_unknown_mode_has_no_list_name() {
+        let empty = SoundModeList::default();
+        for raw in ["DOLBY AUDIO-DSUR", "", " ", "MCH", "PURE", "STEREO STEREO"] {
+            assert_eq!(empty.name_for(raw), None, "{raw:?}");
+            assert_eq!(a10h_list().name_for(raw), None, "{raw:?}");
+        }
     }
 }

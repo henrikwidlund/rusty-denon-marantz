@@ -128,6 +128,9 @@ First release, version 0.1.0.
   that the receiver reports, or else the first entry of its group.
   `SoundModeList::entry_named` gives only an entry with the same words, for
   example `Dolby Atmos` for `DOLBY ATMOS`, and `None` for `MCH STEREO`.
+  `SoundModeList::name_for` gives the list name, also before the list
+  arrives: a built-in name for some common modes, for example `Stereo` for
+  `STEREO` and `Multi Ch Stereo` for `MCH STEREO`.
 
 **HEOS** (feature `heos`)
 
