@@ -31,33 +31,71 @@ pub struct SoundModeEntry {
     pub name: String,
 }
 
-/// The names of the list and the group whose code selects the mode. The names
-/// are the ones that receivers write in the list. Some receivers write the
-/// same mode in another way, so a name that is not here has no code.
-const LIST_NAMES: [(&str, SoundModeGroup); 23] = [
-    ("Stereo", SoundModeGroup::Stereo),
-    ("Dolby Surround", SoundModeGroup::DolbyDigital),
-    ("Dolby Digital", SoundModeGroup::DolbyDigital),
-    ("DTS Neural:X", SoundModeGroup::DtsSurround),
-    ("DTS Surround", SoundModeGroup::DtsSurround),
-    ("AURO-3D", SoundModeGroup::Auro3d),
-    ("AURO Surround", SoundModeGroup::Auro2dSurround),
-    ("Multi Ch Stereo", SoundModeGroup::McHStereo),
-    ("Multi Channel Stereo", SoundModeGroup::McHStereo),
-    ("Multi Ch In", SoundModeGroup::MultiChIn),
-    ("Mono Movie", SoundModeGroup::MonoMovie),
-    ("Rock Arena", SoundModeGroup::RockArena),
-    ("Jazz Club", SoundModeGroup::JazzClub),
-    ("Matrix", SoundModeGroup::Matrix),
-    ("Video Game", SoundModeGroup::VideoGame),
-    ("Super Stadium", SoundModeGroup::SuperStadium),
-    ("Classic Concert", SoundModeGroup::ClassicConcert),
-    ("Wide Screen", SoundModeGroup::WideScreen),
-    ("Virtual", SoundModeGroup::Virtual),
-    ("All Zone Stereo", SoundModeGroup::AllZoneStereo),
-    ("Direct", SoundModeGroup::Direct),
-    ("Pure Direct", SoundModeGroup::PureDirect),
-    ("Auto", SoundModeGroup::Auto),
+/// How an entry of the list stands for a sound mode that the receiver reports.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    /// For every mode of its group, also one that the receiver reports in
+    /// other words.
+    ForGroup,
+    /// Only for the mode with its own words.
+    ForItself,
+}
+
+/// A name of the list, the group whose code selects the mode, and how an
+/// entry with the name stands for a reported mode.
+struct ListName {
+    name: &'static str,
+    group: SoundModeGroup,
+    stands: Stands,
+}
+
+/// A list name that stands for every mode of its group.
+const fn by_group(name: &'static str, group: SoundModeGroup) -> ListName {
+    ListName {
+        name,
+        group,
+        stands: Stands::ForGroup,
+    }
+}
+
+/// A list name that stands only for the mode with its own words.
+const fn by_words(name: &'static str, group: SoundModeGroup) -> ListName {
+    ListName {
+        name,
+        group,
+        stands: Stands::ForItself,
+    }
+}
+
+/// The names that receivers write in the list. Some receivers write the same
+/// mode in another way, so a name that is not here has no code.
+const LIST_NAMES: [ListName; 24] = [
+    by_group("Stereo", SoundModeGroup::Stereo),
+    by_group("Dolby Surround", SoundModeGroup::DolbyDigital),
+    by_group("Dolby Digital", SoundModeGroup::DolbyDigital),
+    // The protocol specs list `DOLBY ATMOS` as an answer to `DOLBY DIGITAL`.
+    // It is another mode than `Dolby Surround`.
+    by_words("Dolby Atmos", SoundModeGroup::DolbyDigital),
+    by_group("DTS Neural:X", SoundModeGroup::DtsSurround),
+    by_group("DTS Surround", SoundModeGroup::DtsSurround),
+    by_group("AURO-3D", SoundModeGroup::Auro3d),
+    by_group("AURO Surround", SoundModeGroup::Auro2dSurround),
+    by_group("Multi Ch Stereo", SoundModeGroup::McHStereo),
+    by_group("Multi Channel Stereo", SoundModeGroup::McHStereo),
+    by_group("Multi Ch In", SoundModeGroup::MultiChIn),
+    by_group("Mono Movie", SoundModeGroup::MonoMovie),
+    by_group("Rock Arena", SoundModeGroup::RockArena),
+    by_group("Jazz Club", SoundModeGroup::JazzClub),
+    by_group("Matrix", SoundModeGroup::Matrix),
+    by_group("Video Game", SoundModeGroup::VideoGame),
+    by_group("Super Stadium", SoundModeGroup::SuperStadium),
+    by_group("Classic Concert", SoundModeGroup::ClassicConcert),
+    by_group("Wide Screen", SoundModeGroup::WideScreen),
+    by_group("Virtual", SoundModeGroup::Virtual),
+    by_group("All Zone Stereo", SoundModeGroup::AllZoneStereo),
+    by_group("Direct", SoundModeGroup::Direct),
+    by_group("Pure Direct", SoundModeGroup::PureDirect),
+    by_group("Auto", SoundModeGroup::Auto),
 ];
 
 /// The list names for sound modes as the receiver reports them, for the time
@@ -84,30 +122,54 @@ impl SoundModeGroup {
     /// `Dolby Surround`. Case and extra spaces do not matter. `None` if the
     /// library does not know the name. Use [`Self::select_code`] for the
     /// code to send: some groups have none. See [`SoundModeEntry::code`].
+    /// `Dolby Atmos` also gives [`Self::DolbyDigital`], but it is another
+    /// mode than `Dolby Surround`, see [`SoundModeList::entry_for`].
     ///
     /// Some group codes are not list names, for example `MCH STEREO`: use
     /// [`Self::from_select_code`] for a code, and [`Self::from_raw`] for the
     /// sound mode that the receiver reports.
     #[must_use]
     pub fn from_list_name(name: &str) -> Option<Self> {
-        LIST_NAMES
-            .iter()
-            .find(|(list_name, _)| words_eq_ignore_case(list_name, name))
-            .map(|&(_, group)| group)
+        list_name(name).map(|row| row.group)
     }
+}
+
+/// The entry of [`LIST_NAMES`] with the words of `name`.
+fn list_name(name: &str) -> Option<&'static ListName> {
+    LIST_NAMES
+        .iter()
+        .find(|row| words_eq_ignore_case(row.name, name))
+}
+
+/// The group of a list name when an entry with the name stands for every
+/// mode of the group, see [`Stands`]. Otherwise `None`.
+fn group_for_group_match(name: &str) -> Option<SoundModeGroup> {
+    list_name(name)
+        .filter(|row| row.stands == Stands::ForGroup)
+        .map(|row| row.group)
+}
+
+/// The list name of [`REPORTED_NAMES`] for a reported sound mode.
+fn reported_name(raw: &str) -> Option<&'static str> {
+    REPORTED_NAMES
+        .iter()
+        .find(|(reported, _)| words_eq_ignore_case(reported, raw))
+        .map(|&(_, name)| name)
 }
 
 impl SoundModeEntry {
     /// The group whose code selects this mode, if the library knows the name.
-    /// See [`SoundModeGroup::from_list_name`].
+    /// See [`SoundModeGroup::from_list_name`]. To find the entry of a reported
+    /// mode, use [`SoundModeList::entry_for`].
     #[must_use]
     pub fn group(&self) -> Option<SoundModeGroup> {
         SoundModeGroup::from_list_name(&self.name)
     }
 
     /// The code that selects this mode, for example `DOLBY DIGITAL` for
-    /// `Dolby Surround`. `None` if the library does not know the name, or
-    /// the group has no code, see [`SoundModeGroup::select_code`].
+    /// `Dolby Surround` and for `Dolby Atmos`. `None` if the library
+    /// does not know the name, or the group has no code, see
+    /// [`SoundModeGroup::select_code`].
     ///
     /// The code does not say the category: when a name is in more than one
     /// category (Movie, Music and Game), the receiver chooses the one that
@@ -153,16 +215,28 @@ impl SoundModeList {
     /// `MCH STEREO` gives `Multi Ch Stereo`.
     ///
     /// An entry with the same words comes first, see [`Self::entry_named`].
-    /// Otherwise the first entry of the same [`SoundModeGroup`]. The report
-    /// does not say the category, so a name that is in more than one category
-    /// gives the first one in the list. `None` if no entry fits.
+    /// Otherwise the first entry of the same [`SoundModeGroup`] whose name
+    /// stands for every mode of the group. `Dolby Atmos` is another mode
+    /// than `Dolby Surround`, so it is not found for a reported
+    /// `DOLBY AUDIO - DOLBY SURROUND`, and `DOLBY ATMOS` finds only an entry
+    /// with its words. The report does not say the category, so a name that
+    /// is in more than one category gives the first one in the list. `None`
+    /// if no entry fits.
     #[must_use]
     pub fn entry_for(&self, raw: &str) -> Option<&SoundModeEntry> {
         if let Some(entry) = self.entry_named(raw) {
             return Some(entry);
         }
+        let own_mode = reported_name(raw)
+            .and_then(list_name)
+            .is_some_and(|row| row.stands == Stands::ForItself);
+        if own_mode {
+            return None;
+        }
         let group = SoundModeGroup::from_raw(raw)?;
-        self.modes.iter().find(|entry| entry.group() == Some(group))
+        self.modes
+            .iter()
+            .find(|entry| group_for_group_match(&entry.name) == Some(group))
     }
 
     /// The first entry whose name has the same words as `raw`, without ASCII
@@ -191,23 +265,28 @@ impl SoundModeList {
     /// [`SoundModeGroup::from_list_name`]), for example while the list is
     /// empty, or when the list is still the one of another input. When an
     /// entry of the list has that group, the receiver writes the mode in
-    /// another way: `None`, and [`Self::entry_for`] finds that entry. `None`
-    /// for a mode that neither the list nor the library knows.
+    /// another way: `None`, and [`Self::entry_for`] finds that entry. The
+    /// group check counts only names that stand for every mode of their
+    /// group: `Dolby Atmos` is another mode than `Dolby Surround`, so neither
+    /// blocks the other. `None` for a mode that neither the list nor the
+    /// library knows.
     #[must_use]
     pub fn name_for(&self, raw: &str) -> Option<&str> {
         if let Some(entry) = self.entry_named(raw) {
             return Some(&entry.name);
         }
-        let &(_, name) = REPORTED_NAMES
-            .iter()
-            .find(|(reported, _)| words_eq_ignore_case(reported, raw))?;
+        let name = reported_name(raw)?;
         if let Some(entry) = self.entry_named(name) {
             return Some(&entry.name);
         }
-        let Some(group) = SoundModeGroup::from_list_name(name) else {
+        let Some(group) = group_for_group_match(name) else {
             return Some(name);
         };
-        (!self.modes.iter().any(|entry| entry.group() == Some(group))).then_some(name)
+        let blocked = self
+            .modes
+            .iter()
+            .any(|entry| group_for_group_match(&entry.name) == Some(group));
+        (!blocked).then_some(name)
     }
 
     /// Forgets the lines of a list that has not ended.
@@ -442,6 +521,9 @@ mod tests {
             entry(movie, "  dolby   SURROUND ").code(),
             Some("DOLBY DIGITAL")
         );
+        let atmos = entry(SoundModeCategory::Game, "Dolby Atmos");
+        assert_eq!(atmos.group(), Some(SoundModeGroup::DolbyDigital));
+        assert_eq!(atmos.code(), Some("DOLBY DIGITAL"));
         assert_eq!(entry(movie, "Something New").code(), None);
         assert_eq!(entry(movie, "").code(), None);
         assert_eq!(entry(movie, "Stereo").group(), Some(SoundModeGroup::Stereo));
@@ -457,7 +539,11 @@ mod tests {
             SoundModeGroup::from_list_name(" dolby  surround"),
             Some(SoundModeGroup::DolbyDigital)
         );
-        assert_eq!(SoundModeGroup::from_list_name("Dolby Atmos"), None);
+        // Its code selects it, but it is its own mode.
+        assert_eq!(
+            SoundModeGroup::from_list_name("dolby  ATMOS"),
+            Some(SoundModeGroup::DolbyDigital)
+        );
         // A group code that is not also a list name.
         assert_eq!(SoundModeGroup::from_list_name("MCH STEREO"), None);
     }
@@ -564,6 +650,45 @@ mod tests {
     }
 
     #[test]
+    fn dolby_atmos_finds_and_is_found_only_by_its_words() {
+        let surround = "DOLBY AUDIO - DOLBY SURROUND";
+        let mut list = SoundModeList::default();
+        feed(
+            &mut list,
+            &[
+                "SMLALL MOV011Stereo",
+                "SMLALL MOV021Dolby Atmos",
+                "SMLALL END",
+            ],
+        );
+        assert_eq!(list.entry_for(surround), None);
+        assert_eq!(list.entry_for("DOLBY ATMOS").unwrap().index, 21);
+        let mut list = SoundModeList::default();
+        feed(
+            &mut list,
+            &[
+                "SMLALL MOV021Dolby Atmos",
+                "SMLALL MOV022Dolby Surround",
+                "SMLALL END",
+            ],
+        );
+        assert_eq!(list.entry_for(surround).unwrap().index, 22);
+        let mut list = SoundModeList::default();
+        feed(
+            &mut list,
+            &[
+                "SMLALL MOV011Stereo",
+                "SMLALL MOV020Dolby Surround",
+                "SMLALL END",
+            ],
+        );
+        assert_eq!(list.entry_for("DOLBY ATMOS"), None);
+        assert_eq!(list.entry_for(" dolby atmos "), None);
+        // Another reported mode of the group finds the entry.
+        assert_eq!(list.entry_for("DOLBY AUDIO-DD").unwrap().index, 20);
+    }
+
+    #[test]
     fn spaces_in_a_name_of_the_list_do_not_matter() {
         let mut list = SoundModeList::default();
         feed(&mut list, &["SMLALL MOV011Something  New", "SMLALL END"]);
@@ -639,8 +764,17 @@ mod tests {
                 );
             }
         }
-        // Dolby Atmos has no group of its own in the list names.
-        assert_eq!(SoundModeGroup::from_list_name("Dolby Atmos"), None);
+    }
+
+    #[test]
+    fn each_list_name_of_its_own_mode_has_a_reported_name() {
+        // `entry_for` finds these names through `REPORTED_NAMES`.
+        for row in LIST_NAMES {
+            if row.stands == Stands::ForItself {
+                let reported = REPORTED_NAMES.iter().any(|&(_, name)| name == row.name);
+                assert!(reported, "{}", row.name);
+            }
+        }
     }
 
     #[test]

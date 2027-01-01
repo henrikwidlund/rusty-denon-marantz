@@ -125,7 +125,11 @@ First release, version 0.1.0.
   typed command. A line with a value in front of the `?`, such as
   `PSBSC 8?`, counts as a change.
 - `proto::SoundModeList::entry_for` gives the list entry for the sound mode
-  that the receiver reports, or else the first entry of its group.
+  that the receiver reports, or else the first entry of its group. The list
+  entry `Dolby Atmos` has the code `DOLBY DIGITAL`, so
+  `select_sound_mode_entry` selects it. It is its own mode: `entry_for`
+  does not give it for another mode of its group, and gives no other entry
+  for `DOLBY ATMOS`.
   `SoundModeList::entry_named` gives only an entry with the same words, for
   example `Dolby Atmos` for `DOLBY ATMOS`, and `None` for `MCH STEREO`.
   `SoundModeList::name_for` gives the list name, also before the list

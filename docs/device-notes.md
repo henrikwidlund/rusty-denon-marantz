@@ -185,6 +185,11 @@ have not run on a receiver:
   powered off and on. `denon_marantz_proto::telnet::changes_speaker_setting`
   tells which commands change a speaker setting.
 - The library only reads from the web interface. It never writes to it.
+- The sound mode list depends on the signal. With a Dolby Atmos signal, a
+  Denon AVC-A10H lists `Dolby Atmos`; with a PCM signal, it lists
+  `Dolby Surround` instead. With the list entry `Dolby Atmos`,
+  `MSDOLBY DIGITAL` selects Dolby Atmos, and the receiver reports
+  `DOLBY ATMOS`.
 
 ## Notes about HEOS
 
