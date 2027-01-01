@@ -44,3 +44,7 @@
 - [x] 2.2 Device test on an AVC-A10H, with the owner's OK before the run: with an Atmos signal,
   `select_sound_mode_entry` with the entry `Dolby Atmos` writes `MSDOLBY DIGITAL` and the
   receiver reports `DOLBY ATMOS`
+
+## Workflow follow-up
+
+- Committed to `main` as `04dc539`, without a pull request; archived in the next commit.
