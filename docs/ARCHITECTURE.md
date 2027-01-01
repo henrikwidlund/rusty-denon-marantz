@@ -258,9 +258,9 @@ configs (`TelnetConfig`, `HttpConfig`, `HeosConfig`) and in [TCP](#tcp).
 
 ## Internals
 
-The README gives a short form of these parts:
-[Telnet queries](../crates/denon-marantz/README.md#telnet-queries),
-[Signal changes](../crates/denon-marantz/README.md#signal-changes) and
+The user docs give a short form of these parts:
+[Telnet queries](usage-details.md#telnet-queries),
+[Signal changes](usage-details.md#signal-changes) and
 [Close](../crates/denon-marantz/README.md#close).
 
 ### Subwoofer query

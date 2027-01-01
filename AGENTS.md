@@ -41,14 +41,15 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 - Add a CHANGELOG.md entry for each change that users notice, in the same commit.
 - Update the docs in the same commit when a change makes them wrong or adds something that
   belongs in them: rustdoc, `crates/denon-marantz/README.md`, the READMEs of the other crates,
-  `docs/ARCHITECTURE.md`, `docs/device-notes.md` and each other doc that the change makes wrong
-  (for example `CONTRIBUTING.md` when a check changes). ADRs and `openspec/specs/` have their own
-  rules ([docs/workflow.md](docs/workflow.md)).
-  [ADR 0027](docs/adr/0027-the-readme-is-for-users-device-notes-have-their-own-file.md) says
-  what the README and `docs/device-notes.md` hold.
-- If a change affects how the library talks to the device, test it with a real receiver. The pull
-  request names the receiver model and firmware version (CONTRIBUTING.md). A fix for a
-  report-only receiver fault follows
+  `docs/ARCHITECTURE.md`, `docs/usage-details.md`, `docs/device-notes.md` and each other doc
+  that the change makes wrong (for example `CONTRIBUTING.md` when a check changes). ADRs and
+  `openspec/specs/` have their own rules ([docs/workflow.md](docs/workflow.md)).
+  [ADR 0027](docs/adr/0027-the-readme-is-for-users-device-notes-have-their-own-file.md) and
+  [ADR 0028](docs/adr/0028-usage-details-have-their-own-file.md) say what the README,
+  `docs/usage-details.md` and `docs/device-notes.md` hold.
+- If a change affects how the library talks to the device, test it with a real receiver. A coding
+  agent asks first (see [Ask First](#ask-first)). The pull request names the receiver model and
+  firmware version (CONTRIBUTING.md). A fix for a report-only receiver fault follows
   [ADR 0022](docs/adr/0022-receiver-faults-need-evidence-public-reports-included.md) instead.
 - Send only commands with proof (a protocol spec, a capture, or a confirmed command list), and
   probe only with read-only queries

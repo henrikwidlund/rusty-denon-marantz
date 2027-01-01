@@ -35,9 +35,9 @@ Please do:
 - **DO** update the docs in the same commit when a change makes them wrong or
   adds something that belongs in them: rustdoc,
   `crates/denon-marantz/README.md`, the READMEs of the other crates,
-  `docs/ARCHITECTURE.md`, `docs/device-notes.md` and each other doc that the
-  change makes wrong (for example this file when a check changes). ADRs and
-  `openspec/specs/` have their own rules
+  `docs/ARCHITECTURE.md`, `docs/usage-details.md`, `docs/device-notes.md` and
+  each other doc that the change makes wrong (for example this file when a
+  check changes). ADRs and `openspec/specs/` have their own rules
   ([docs/workflow.md](docs/workflow.md)).
 - **DO** treat examples and scripts for device tests, and other scripts, as
   test tools, not production code: they get no edge-case hardening and no

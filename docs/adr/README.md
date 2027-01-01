@@ -56,4 +56,5 @@ and reviews them here. The design step of each change and its `adr` step follow 
 | [0024](0024-ci-jobs-and-test-waits-have-time-limits.md) | CI jobs and test waits have time limits | Accepted |
 | [0025](0025-logs-use-spans-and-hide-personal-data.md) | Logs use a span per receiver and leave out personal data without `sensitive-logs` | Accepted |
 | [0026](0026-fuzz-targets-run-a-second-time-with-seed-inputs.md) | Fuzz targets run a second time with seed inputs from a script | Accepted |
-| [0027](0027-the-readme-is-for-users-device-notes-have-their-own-file.md) | The README is for users; the device notes have their own file | Accepted, supersedes part of ADR-0012 and ADR-0013 |
+| [0027](0027-the-readme-is-for-users-device-notes-have-their-own-file.md) | The README is for users; the device notes have their own file | Accepted, supersedes part of ADR-0012 and ADR-0013; the place for the details of the behavior (the README) superseded by [0028](0028-usage-details-have-their-own-file.md) |
+| [0028](0028-usage-details-have-their-own-file.md) | The usage details have their own file | Accepted, supersedes part of ADR-0027 |

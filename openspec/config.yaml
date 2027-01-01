@@ -83,6 +83,7 @@ context: |
   edit; a `Supersedes:` field that names only some parts of an ADR leaves the rest in force); how
   the crates work together in docs/ARCHITECTURE.md; user docs in
   crates/denon-marantz/README.md (the root README.md is a symbolic link to it) and the rustdoc;
+  options and behavior that most programs do not need in docs/usage-details.md (ADR 0028);
   what was tested on a receiver, what was not, and notes about receivers and HEOS devices in
   docs/device-notes.md (ADR 0027); behavior in openspec/. Commit messages as in CONTRIBUTING.md.
 
@@ -129,10 +130,10 @@ rules:
     - Every phase that adds or changes Rust code lists its unit tests; a bug fix lists a test
       that fails without the fix.
     - A phase that changes code on a hot path lists its allocation test (`allocations.rs`).
-    - Include the rustdoc for new public items, the README, docs/ARCHITECTURE.md and
-      docs/device-notes.md updates, the fuzz target updates and the `CHANGELOG.md` entry as
-      explicit checkboxes. A manual test with a real receiver is its own checkbox and names each
-      command in it that writes.
+    - Include the rustdoc for new public items, the README, docs/ARCHITECTURE.md,
+      docs/usage-details.md and docs/device-notes.md updates, the fuzz target updates and the
+      `CHANGELOG.md` entry as explicit checkboxes. A manual test with a real receiver is its own
+      checkbox and names each command in it that writes.
 
 operations:
   apply:
