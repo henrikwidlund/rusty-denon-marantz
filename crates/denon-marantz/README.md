@@ -505,7 +505,9 @@ A program that does not want telnet never opens it: use
   `None` turns the reads off):
 
   - The read waits until no command came for 500 ms, and not longer than
-    2 s, so a held key causes few reads.
+    2 s, so a held key causes few reads. A read that is due also waits
+    while a command over HTTP waits or runs. This wait has no time limit,
+    so the read runs in the next gap between two commands.
   - A call whose future is dropped before the request has ended gets no
     read.
   - The receiver shows a new power state, source or sound mode late. So

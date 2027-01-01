@@ -34,10 +34,11 @@ use crate::telnet::{Telnet, TelnetStatus};
 /// The read waits until no command came for `quiet`, so a key that is held
 /// down causes one read, not one for each command. It does not wait longer
 /// than `longest_wait` after the first command that is taken for a read, so
-/// the state also changes while commands keep coming. The read has only the
-/// values that the command changed: for example the volume and mute for a
-/// volume command. The wait also ends when a late value is due; the values
-/// of the commands are read with it.
+/// a read also becomes due while commands keep coming. It then runs in the
+/// next gap between two commands, see the next paragraph. The read has only
+/// the values that the command changed: for example the volume and mute for
+/// a volume command. The wait also ends when a late value is due; the
+/// values of the commands are read with it.
 ///
 /// The requests of a read wait while a command over HTTP waits or runs, see
 /// [`Avr::http_send`](crate::Avr::http_send). This wait has no time limit
