@@ -5,6 +5,7 @@ The HEOS crates read what plays on HEOS devices and control the playback.
 
 Contents:
 
+- [Terms](#terms)
 - [What it does](#what-it-does)
 - [Supported receivers](#supported-receivers)
 - [Receiver setup](#receiver-setup)
@@ -31,6 +32,39 @@ Contents:
   - [Connection settings](#connection-settings)
 - [Links](#links), [Development](#development), [Credits](#credits) and
   [License](#license)
+
+## Terms
+
+- **`AppCommand`**: XML requests that a receiver answers over HTTP. One
+  request asks for several values. The library sends them to
+  `AppCommand.xml` and, for more settings of receivers from about 2016, to
+  `AppCommand0300.xml`.
+- **Status pages**: XML pages that older receivers give over HTTP, for
+  example `formMainZone_MainZoneXmlStatus.xml`. The library reads a receiver
+  without `AppCommand` from them. What plays is also read from a status page
+  (network audio, HD radio, tuner).
+- **Device information** (`Deviceinfo.xml`): an XML file that a receiver
+  gives over HTTP. It names the model, the zones and `CommApiVers`. On newer
+  receivers it also lists the features, the value ranges and the `AppCommand`
+  queries that the receiver answers.
+- **Device description**: the UPnP description of a receiver
+  (for example `description.xml`). It names the manufacturer, the model, the
+  serial number and the name that the user sees. It is not the same as the
+  device information.
+- **Web interface**: pages that a receiver gives over HTTP on a separate
+  port (11080, or 10443 with HTTPS). They have values that telnet and
+  `AppCommand` do not give. The library only reads them.
+- **`CommApiVers`**: the version of the communication API of a receiver, for
+  example `0301`. It is a value of the device information
+  (`Info::comm_api_version`). With the brand, it tells which protocol
+  specifications the receiver follows.
+- **Quick select**: a numbered slot of a zone in which the receiver stores
+  the current settings of the zone. A command calls them again. Marantz
+  receivers call it SMART select. HEOS has its own quick selects, see
+  [HEOS](#heos).
+- **Query group** (`QueryGroup`): a group of telnet queries that ask for
+  related values, for example `Core` or `Signal`. A program chooses which
+  groups the telnet connection asks.
 
 ## What it does
 
@@ -794,25 +828,16 @@ error if a value is not valid.
   behavior.
 - [docs/device-notes.md][device-notes]: what was tested, what was not, and
   notes about receivers and HEOS devices.
+- [docs/adr/README.md][adr]: the decisions and their reasons.
+- [docs/workflow.md][workflow]: how work is planned.
+- [openspec/README.md][openspec]: the specs of the behavior.
+- [AGENTS.md][agents]: rules for coding agents and contributors.
 - API documentation: run `cargo doc --open --all-features` in the repository.
 
 ## Development
 
-Comments wrap at 100 columns. Stable rustfmt cannot do this, so
-`tools/fmt-comments.sh` formats the code and wraps the comments with nightly
-rustfmt of a fixed date. CI checks it. The pre-commit hook in `.githooks`
-checks it before each commit, once it is turned on with
-`git config core.hooksPath .githooks`.
-
-```sh
-rustup toolchain install "$(tools/fmt-comments.sh --toolchain)" --profile minimal --component rustfmt
-git config core.hooksPath .githooks # optional: turns the pre-commit hook on
-```
-
-[CONTRIBUTING.md][checks] has the full list of checks to run before a PR,
-with the checks for each feature set and for the fuzz crate.
-
-Fuzz targets for the parsers are in `fuzz/`. Benchmarks use `criterion`.
+For developers. How to set up the tools and which checks to run:
+[CONTRIBUTING.md, Setup][setup].
 
 ## Credits
 
@@ -849,5 +874,9 @@ MIT ([LICENSE][license]).
 [device-notes]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/docs/device-notes.md
 [not-tested]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/docs/device-notes.md#not-tested
 [heos-notes]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/docs/device-notes.md#notes-about-heos
-[checks]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/CONTRIBUTING.md#checks-before-a-pull-request
+[setup]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/CONTRIBUTING.md#setup
+[adr]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/docs/adr/README.md
+[workflow]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/docs/workflow.md
+[openspec]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/openspec/README.md
+[agents]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/AGENTS.md
 [license]: https://github.com/henrikwidlund/rusty-denon-marantz/blob/main/LICENSE

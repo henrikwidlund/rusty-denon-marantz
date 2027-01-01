@@ -5,6 +5,102 @@ how data moves between a receiver and a program, where the code is, and how
 some parts work inside. The [README](../crates/denon-marantz/README.md) explains
 how to use the library.
 
+The reasons for the design are in the [ADR index](adr/README.md). The
+behavior is specified in [the specs](../openspec/README.md#the-specs).
+
+Contents:
+
+- [Terms](#terms): the words that this document, the ADRs and the specs use
+- [Crates](#crates): the crates and which one depends on which
+- [Data flow in `denon-marantz`](#data-flow-in-denon-marantz): how values
+  move between a receiver and a program
+- [Where the code is](#where-the-code-is): which file does what
+- [Tasks](#tasks): the background tasks and what starts and stops them
+- [TCP](#tcp): how telnet and HEOS connect, write and close
+- [Limits](#limits): the sizes and counts, and what happens above them
+- [Tests and tools](#tests-and-tools): where the tests, the fuzz targets and
+  the examples are
+- [Internals](#internals): how some parts work inside
+  - [Subwoofer query](#subwoofer-query)
+  - [Signal hints and checks](#signal-hints-and-checks)
+  - [Close and connect again](#close-and-connect-again)
+
+## Terms
+
+- **`AppCommand`**, **status pages**, **device information**
+  (`Deviceinfo.xml`), **device description**, **web interface**,
+  **`CommApiVers`**, **quick select**, **query group**: see
+  [Terms](../crates/denon-marantz/README.md#terms) in the README.
+- **State**: the values of one receiver that are known now. The type is
+  `State` in `crates/denon-marantz-proto/src/state.rs`. A value of `None`
+  means that the receiver has not reported it yet, or does not have the
+  setting. HEOS has its own state: `PlayerState` in
+  `crates/denon-marantz-heos/src/state.rs`, one for each player.
+- **Change**: a message that a value of the state changed. `Change` in
+  `crates/denon-marantz-proto/src/state.rs` names the setting and the zone,
+  not the new value. `denon-marantz-heos` has its own `Change` in its
+  `state.rs`. An OpenSpec change is something else: the plan for one piece
+  of work under `openspec/changes/`
+  ([docs/workflow.md](workflow.md#what-is-a-change)).
+- **`Info`**: what is known about a receiver after the connect, for example
+  its type, its model and what it offers
+  (`crates/denon-marantz/src/avr.rs`). A program can store it.
+- **`Channels`**: the place in `denon-marantz` that keeps the `State` and
+  sends each `Change` (`channels.rs`). In the parts about the signal, "the
+  channels" are the audio channels of the signal.
+- **Control**: a type with the typed setters of one area, for example
+  `ZoneControl` from `avr.zone(..)`.
+- **Command** and **query**: a command changes a setting. A query asks for
+  a value. A telnet query is a line that ends with `?`. `Query` in
+  `crates/denon-marantz-proto/src/telnet/query.rs` names each value that a
+  receiver can be asked for on telnet. An `AppCommand` query is one item of
+  an `AppCommand` request.
+- **Probe**: this word has four uses.
+  - The telnet probe (`Avr::telnet_probe`, `avr/probe.rs`) asks each value on
+    telnet to find the values that a receiver does not have.
+  - The tuner probe (`probe_tuner`, `tuner_probe.rs`) asks on its own telnet
+    connection if a receiver has a tuner.
+  - The port probe of the web interface (`avr/web_interface.rs`) finds the
+    port of the web interface.
+  - A keepalive probe is a TCP packet that tests if the other side is still
+    there, see [TCP](#tcp).
+- **Hint**: a telnet line that can mean that the signal changed, see
+  [Signal hints and checks](#signal-hints-and-checks).
+- **Check**: this word has three uses.
+  - The signal check: the telnet connection of `denon-marantz` asks for the
+    signal again every `TelnetConfig::signal_check`.
+  - `check()` of a config, for example `TelnetConfig::check`, tells if the
+    values of the config are valid.
+  - A CI check is a command that CI runs for each pull request
+    ([CONTRIBUTING.md](../CONTRIBUTING.md#checks-before-a-pull-request)).
+- **Absent**: a value that a receiver does not have, so it never answers
+  the query for it. `Info::absent` holds the set of these queries.
+- **Missing**: a page or a file that a receiver does not have over HTTP
+  (`MissingSources`). "Absent" is for telnet values.
+- **Follow-up read**: a read over HTTP of the values that a command over
+  HTTP changed (`avr/follow_up.rs`, config `FollowUpRead`).
+- **Pacing**: the time that `denon-marantz` keeps between two things that
+  it sends to a receiver. Telnet: `TelnetConfig::command_interval`,
+  `query_interval` and `query_quiet`. HTTP: `Pacing` and `Pacer` in
+  `pacer.rs`.
+- **Fake receiver**: test code that answers like a receiver: an HTTP
+  server, a telnet port and an SSDP port
+  (`crates/denon-marantz/tests/common`). The fake HEOS device is in
+  `crates/denon-marantz-heos/tests/common`.
+- **Spec**: this word has two uses.
+  - A protocol spec is a protocol specification for the Denon or Marantz
+    receivers of some years, or the HEOS CLI protocol specification.
+  - An OpenSpec spec is a file under `openspec/specs/` that says what the
+    crates do.
+- **Spec generation**: the protocol specs that a receiver follows, from
+  `CommApiVers` and the brand. The type is `SpecGeneration` in
+  `crates/denon-marantz-proto/src/spec.rs`.
+- **HEOS player**: an entry in the list of players that a HEOS device
+  gives, with a name and a player id. `denon-marantz-heos` keeps a
+  `PlayerState` for each player. `HeosPlayer` in
+  `crates/denon-marantz/src/heos_link.rs` is the player of the receiver of
+  an `Avr`.
+
 ## Crates
 
 The `*-proto` crates and `denon-marantz-discovery` have no IO. They parse and
@@ -295,8 +391,8 @@ connection are not hints.
 - When the answer has no input resolution yet (`---` or empty), telnet asks
   for the video signal once more after 1 s.
 
-The exact rules, also for a hint while a read is already due, are in
-`openspec/specs/signal-tracking/spec.md`.
+The exact rules, also for a hint while a read is already due, are in the spec
+[signal-tracking](../openspec/specs/signal-tracking/spec.md).
 
 **Checks.** Some changes come without any line, for example a PCM start
 without a sample rate, or SDR to Dolby Vision with the same audio. So on

@@ -5,6 +5,22 @@ Code contributions are welcome.
 
 Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
+Contents:
+
+- [What is merged](#what-is-merged)
+- [Rules](#rules)
+- [Breaking Changes](#breaking-changes)
+- [Suggested Workflow](#suggested-workflow)
+- [Setup](#setup)
+- [Checks before a pull request](#checks-before-a-pull-request)
+- [Lock files](#lock-files)
+- [Fuzzing](#fuzzing)
+- [Testing with real devices](#testing-with-real-devices)
+- [Commit Messages](#commit-messages)
+- [PR Feedback](#pr-feedback)
+- [Release](#release)
+- [Copyright notice](#copyright-notice)
+
 ## What is merged
 
 Maintainers merge changes that improve the project.
@@ -21,9 +37,8 @@ Please do:
 - **DO** follow the style of the file you change, even if it differs from the
   general guidelines.
 - **DO** run `tools/fmt-comments.sh` (needs nightly rustfmt of a fixed date,
-  see the [README](crates/denon-marantz/README.md#development), also for the
-  pre-commit hook)
-  and `cargo clippy` before you push.
+  see [Setup](#setup), also for the pre-commit hook) and `cargo clippy`
+  before you push.
 - **DO** use `denon_marantz_shared::tcp` (`connect`, `write_all`, `close`) for
   TCP connections. `clippy.toml` blocks the direct connect, write, flush and
   shutdown calls.
@@ -108,6 +123,25 @@ why they are needed.
 10. When the maintainers approve and all checks pass, the PR is merged.
     - You can delete your branch after the merge.
 
+## Setup
+
+Comments wrap at 100 columns. Stable rustfmt cannot do this, so
+`tools/fmt-comments.sh` formats the code and wraps the comments with nightly
+rustfmt of a fixed date. CI checks it. The pre-commit hook in `.githooks`
+checks it before each commit, once it is turned on with
+`git config core.hooksPath .githooks`.
+
+```sh
+rustup toolchain install "$(tools/fmt-comments.sh --toolchain)" --profile minimal --component rustfmt
+git config core.hooksPath .githooks # optional: turns the pre-commit hook on
+```
+
+[Checks before a pull request](#checks-before-a-pull-request) has the full
+list of checks to run before a PR, with the checks for each feature set and
+for the fuzz crate.
+
+Fuzz targets for the parsers are in `fuzz/`. Benchmarks use `criterion`.
+
 ## Checks before a pull request
 
 Run these checks. All must pass. A change that only touches comments or docs
@@ -154,8 +188,7 @@ python3 tools/openspec-version.py
   `rustup toolchain install "$msrv"`.
 - `cargo deny` and `cargo audit` need
   `cargo install cargo-deny cargo-audit`.
-- `tools/fmt-comments.sh` needs nightly rustfmt, see the
-  [README](crates/denon-marantz/README.md#development).
+- `tools/fmt-comments.sh` needs nightly rustfmt, see [Setup](#setup).
 - The three `openspec` lines need Node.js 22.20 or newer, see
   [openspec/README.md](openspec/README.md#working-on-it). The
   `openspec-version.py` line needs Python 3.

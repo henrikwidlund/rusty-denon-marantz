@@ -18,10 +18,14 @@ flowchart TD
     SMALL -->|"No"| PROP["Propose a change (/openspec-propose)"]
     PROP --> ART["Fill artifacts<br/>proposal → specs → design → adr → tasks"]
     ART --> IMPL["Apply in phases<br/>all CI checks pass"]
-    IMPL --> ARCH["Archive after the merge (/openspec-archive-change)<br/>deltas merge into openspec/specs/"]
+    IMPL --> MERGE["Pull request<br/>review, then merge to main"]
+    MERGE --> ARCH["Archive after the merge (/openspec-archive-change)<br/>deltas merge into openspec/specs/"]
     ART -. "durable decisions" .-> ADR["Record as ADRs<br/>docs/adr/NNNN"]
     IMPL -. "durable decisions" .-> ADR
 ```
+
+The `/openspec-...` names are skills of a coding agent, see [Tooling](#tooling). Without an agent,
+use the CLI commands in [openspec/README.md](../openspec/README.md#working-on-it).
 
 ## What is a change
 
@@ -61,15 +65,9 @@ capability, so a reviewer sees the new behavior next to the code.
 ## Applying a change
 
 - Complete the artifacts, then **apply** — work the `tasks.md` checklist. Every pull request
-  passes the checks CI runs: `cargo fmt --all --check`, the comment wrap check, clippy and the
-  doc tests over the feature sets, the tests with all features, the build with the minimum
-  supported Rust version, the embedded build, the documentation build, the docs as docs.rs
-  builds them, the checks of the fuzz targets, the publish dry run, the coverage limit
-  ([CONTRIBUTING.md](../CONTRIBUTING.md)), the OpenSpec validation of the open changes, the
-  living specs and the workflow schema
-  ([openspec/README.md](../openspec/README.md#validation)) and
-  `python3 tools/openspec-version.py`. CI cannot run a test with a real receiver. Run it by hand
-  when the change affects how the library talks to the device
+  passes the checks in [CONTRIBUTING.md](../CONTRIBUTING.md#checks-before-a-pull-request); CI
+  runs them and more. CI cannot run a test with a real receiver. Run it by hand when the change
+  affects how the library talks to the device
   ([CONTRIBUTING.md](../CONTRIBUTING.md#testing-with-real-devices)).
 - When the code must differ from the change, the change's artifacts are updated **in the same
   PR**, so that the artifacts and the code say the same thing.

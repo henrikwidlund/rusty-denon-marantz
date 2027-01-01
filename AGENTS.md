@@ -1,4 +1,4 @@
-# Repository Guidelines for Agents
+# Repository Guidelines
 
 This document gives project rules for AI agents and human developers who work on
 `denon-marantz`, the Rust library to monitor and control Denon and Marantz AV receivers over the
@@ -36,8 +36,8 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 - Treat examples and scripts as test tools, not production code: they get no edge-case
   hardening and no review rounds of their own. Tests, fake receivers, fake HEOS devices and fuzz
   targets are reviewed like library code.
-- Run the checks CI runs ([CONTRIBUTING.md](CONTRIBUTING.md#checks-before-a-pull-request)) before
-  opening a pull request.
+- Run the checks in [CONTRIBUTING.md](CONTRIBUTING.md#checks-before-a-pull-request) before opening
+  a pull request. CI runs them and more.
 - Add a CHANGELOG.md entry for each change that users notice, in the same commit.
 - Update the docs in the same commit when a change makes them wrong or adds something that
   belongs in them: rustdoc, `crates/denon-marantz/README.md`, the READMEs of the other crates,
