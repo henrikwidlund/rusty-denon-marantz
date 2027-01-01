@@ -190,6 +190,9 @@ have not run on a receiver:
   `Dolby Surround` instead. With the list entry `Dolby Atmos`,
   `MSDOLBY DIGITAL` selects Dolby Atmos, and the receiver reports
   `DOLBY ATMOS`.
+- The sound mode list comes in many lines and can be complete some seconds
+  after the connect. `SoundModeList::name_for` gives the list name of a
+  reported sound mode before the list is there.
 
 ## Notes about HEOS
 
