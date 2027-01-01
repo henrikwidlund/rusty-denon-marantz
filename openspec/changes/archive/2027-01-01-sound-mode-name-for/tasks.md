@@ -29,3 +29,7 @@
 ## 2. Checks
 
 - [x] 2.1 The verification lines of the project context pass
+
+## Workflow follow-up
+
+- Committed to `main` as `b4c7ffa`, without a pull request; archived in the next commit.
