@@ -49,8 +49,9 @@ done
 
 # Prints the byte with the value $1.
 byte() {
+    local value=$1
     # shellcheck disable=SC2059
-    printf "\\$(printf '%03o' "$1")"
+    printf "\\$(printf '%03o' "$value")"
 }
 
 # Prints the place of the first command of the AppCommand answer file $1 in
