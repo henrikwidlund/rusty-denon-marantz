@@ -21,7 +21,7 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 ### Always
 
 - Keep changes small, focused, and traceable to a single feature, bug, or explicit request.
-- Match the existing code style and follow Rust best practices.
+- Match the existing code style. The lints in `Cargo.toml` and `clippy.toml` must pass.
 - Use modern language features that `rust-version` in `Cargo.toml` allows.
 - Keep performance high and allocations low. A change on a hot path keeps its allocation test
   passing (`allocations.rs`).
@@ -114,11 +114,17 @@ Also read [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
   finds nothing new. A failure there starts one more fix round.
 - Build with the dev profile. Use a release build only when the result depends on it. Run the
   touched tests in one call per crate.
-- A change that only touches comments or docs needs no build or test run. Exceptions: code blocks
-  in doc comments and in `crates/denon-marantz/README.md` are doctests, `cargo doc` checks the
-  links in doc comments, and `tools/fmt-comments.sh --check` checks the wrap of comments. A
-  change to a file with an OpenSpec CLI command still needs `python3 tools/openspec-version.py`,
-  and a change under `openspec/` still needs the OpenSpec validate commands.
+- A change that only touches comments or docs needs no build or test run, except for the checks
+  in this table. Run the checks of each row that applies. The commands are in
+  [CONTRIBUTING.md](CONTRIBUTING.md#checks-before-a-pull-request).
+
+  | The change touches | Run |
+  | --- | --- |
+  | A code block in a doc comment or in `crates/denon-marantz/README.md` | The doctests (`cargo test --doc`) |
+  | A link in a doc comment | `cargo doc` |
+  | A comment in Rust code | `tools/fmt-comments.sh --check` |
+  | A file with an OpenSpec CLI command | `python3 tools/openspec-version.py` |
+  | A file under `openspec/` | The OpenSpec validate commands |
 - A git worktree uses the target folder of the main checkout (`CARGO_TARGET_DIR`).
 
 ---
