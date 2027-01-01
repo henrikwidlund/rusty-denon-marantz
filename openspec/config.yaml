@@ -128,6 +128,7 @@ rules:
       explicitly.
     - Every phase that adds or changes Rust code lists its unit tests; a bug fix lists a test
       that fails without the fix.
+    - A phase that changes code on a hot path lists its allocation test (`allocations.rs`).
     - Include the rustdoc for new public items, the README, docs/ARCHITECTURE.md and
       docs/device-notes.md updates, the fuzz target updates and the `CHANGELOG.md` entry as
       explicit checkboxes. A manual test with a real receiver is its own checkbox and names each

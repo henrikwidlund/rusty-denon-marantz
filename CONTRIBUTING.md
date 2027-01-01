@@ -236,6 +236,9 @@ tested with. A fix for a report-only receiver fault follows
 [ADR 0022](docs/adr/0022-receiver-faults-need-evidence-public-reports-included.md)
 instead.
 
+A test result that users need goes into `docs/device-notes.md`
+([ADR 0027](docs/adr/0027-the-readme-is-for-users-device-notes-have-their-own-file.md)).
+
 A device test script sends each action itself when a command can do it, and
 logs each command with its time. A person acts only where no command can do
 it, and only on a cue from the script, because a person cannot time an
